@@ -1,0 +1,38 @@
+# CMake and compiler output
+/build/
+/build_out/
+/cmake-build-*/
+CMakeUserPresets.json
+compile_commands.json
+*.o
+*.a
+*.so
+
+# CANN packages, profiler output, and generated code
+*.run
+*.zip
+/autogen/
+/profiles/
+PROF_*/
+msprof_*/
+
+# Python build and test output
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+dist/
+*.egg-info/
+
+# Local copies of official materials
+/third_party/official-s9/*
+!/third_party/official-s9/README.md
+
+# Submission staging is reproducible and must not be committed.
+/submissions/*
+!/submissions/.gitkeep
+
+# Editors and OS metadata
+.DS_Store
+.idea/
+.vscode/

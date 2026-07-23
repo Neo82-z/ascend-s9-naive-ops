@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 19,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "metadata",
+      "displayName": "Repository metadata check",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/metadata",
+      "cacheVariables": {
+        "ASCEND_S9_METADATA_ONLY": {
+          "type": "BOOL",
+          "value": true
+        },
+        "ASCEND_S9_OPERATOR": {
+          "type": "STRING",
+          "value": "greater"
+        }
+      }
+    },
+    {
+      "name": "910b-release",
+      "displayName": "CANN 8.5.0 / Ascend 910B",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/greater-910b",
+      "cacheVariables": {
+        "ASCEND_S9_METADATA_ONLY": {
+          "type": "BOOL",
+          "value": false
+        },
+        "ASCEND_S9_OPERATOR": {
+          "type": "STRING",
+          "value": "greater"
+        },
+        "ASCEND_COMPUTE_UNIT": {
+          "type": "STRING",
+          "value": "ascend910b"
+        },
+        "vendor_name": {
+          "type": "STRING",
+          "value": "s9naive"
+        }
+      }
+    }
+  ]
+}

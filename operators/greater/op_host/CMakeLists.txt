@@ -1,0 +1,48 @@
+set(greater_host_sources "${CMAKE_CURRENT_SOURCE_DIR}/greater.cpp")
+
+npu_op_code_gen(
+  SRC ${greater_host_sources}
+  PACKAGE "${package_name}"
+  OUT_DIR "${ASCEND_AUTOGEN_PATH}"
+)
+
+file(GLOB greater_autogen_aclnn_sources "${ASCEND_AUTOGEN_PATH}/aclnn_*.cpp")
+file(GLOB greater_autogen_proto_sources "${ASCEND_AUTOGEN_PATH}/op_proto.cc")
+file(GLOB greater_autogen_fallback_sources "${ASCEND_AUTOGEN_PATH}/fallback_*.cpp")
+
+set_source_files_properties(
+  ${greater_autogen_aclnn_sources}
+  ${greater_autogen_proto_sources}
+  ${greater_autogen_fallback_sources}
+  PROPERTIES GENERATED TRUE
+)
+
+npu_op_library(greater_opapi ACLNN ${greater_autogen_aclnn_sources})
+npu_op_library(
+  greater_opproto
+  GRAPH
+  ${greater_host_sources}
+  ${greater_autogen_proto_sources}
+)
+npu_op_library(
+  greater_optiling
+  TILING
+  ${greater_host_sources}
+  ${greater_autogen_fallback_sources}
+)
+
+target_compile_options(greater_opapi PRIVATE -fvisibility=hidden)
+target_compile_options(greater_opproto PRIVATE -fvisibility=hidden)
+target_compile_options(greater_optiling PRIVATE -fvisibility=hidden)
+target_include_directories(
+  greater_optiling
+  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+
+npu_op_package_add(
+  "${package_name}"
+  LIBRARY
+    greater_opapi
+    greater_opproto
+    greater_optiling
+)

@@ -1,0 +1,12 @@
+# Greater results
+
+每次可比较的优化实验增加一条简短记录，至少包含：
+
+- Git commit
+- CANN 与设备信息
+- official runner case
+- `time_use`
+- 相对上一版的变化
+- accuracy 是否通过
+
+大型 msprof 原始目录放在被忽略的 `profiles/`；需要复盘的纯文本日志由 `scripts/benchmark.sh` 写到本目录。

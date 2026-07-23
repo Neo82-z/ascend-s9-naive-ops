@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "configurePresets": [
+    {
+      "name": "local-910b",
+      "displayName": "Local CANN 8.5.0 / Ascend 910B",
+      "inherits": "910b-release",
+      "cacheVariables": {
+        "ASCEND_CANN_PACKAGE_PATH": {
+          "type": "PATH",
+          "value": "/usr/local/Ascend/ascend-toolkit/latest"
+        }
+      }
+    }
+  ]
+}

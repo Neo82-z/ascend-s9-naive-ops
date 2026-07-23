@@ -1,0 +1,75 @@
+cmake_minimum_required(VERSION 3.19)
+
+project(ascend_s9_naive_ops LANGUAGES C CXX)
+
+set(ASCEND_S9_OPERATOR "greater" CACHE STRING "Operator to configure")
+set_property(CACHE ASCEND_S9_OPERATOR PROPERTY STRINGS greater)
+
+option(
+  ASCEND_S9_METADATA_ONLY
+  "Validate repository metadata without loading the CANN toolchain"
+  OFF
+)
+option(
+  ASCEND_S9_SAVE_KERNEL_TEMPS
+  "Keep intermediate kernel compiler files for inspection"
+  OFF
+)
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AscendS9Operators.cmake")
+ascend_s9_resolve_operator("${ASCEND_S9_OPERATOR}" ASCEND_S9_OPERATOR_DIR)
+
+foreach(required_path
+    "${ASCEND_S9_OPERATOR_DIR}/CMakeLists.txt"
+    "${ASCEND_S9_OPERATOR_DIR}/op_host/CMakeLists.txt"
+    "${ASCEND_S9_OPERATOR_DIR}/op_kernel/CMakeLists.txt")
+  if(NOT EXISTS "${required_path}")
+    message(FATAL_ERROR "Operator layout is incomplete: ${required_path}")
+  endif()
+endforeach()
+
+if(ASCEND_S9_METADATA_ONLY)
+  message(STATUS "Metadata check: ${ASCEND_S9_OPERATOR}")
+  message(STATUS "Operator directory: ${ASCEND_S9_OPERATOR_DIR}")
+  add_custom_target(
+    metadata ALL
+    COMMAND
+      "${CMAKE_COMMAND}" -E echo
+      "Ascend S9 metadata is valid for ${ASCEND_S9_OPERATOR}"
+    VERBATIM
+  )
+  return()
+endif()
+
+if(APPLE OR NOT UNIX)
+  message(FATAL_ERROR "Device builds require a Linux CANN development host")
+endif()
+
+set(vendor_name "s9naive" CACHE STRING "Custom operator vendor name")
+set(ASCEND_COMPUTE_UNIT "ascend910b" CACHE STRING "Ascend compute unit")
+
+if(NOT DEFINED ASCEND_CANN_PACKAGE_PATH OR ASCEND_CANN_PACKAGE_PATH STREQUAL "")
+  message(
+    FATAL_ERROR
+    "Set ASCEND_CANN_PACKAGE_PATH to the CANN 8.5.0 installation root"
+  )
+endif()
+
+find_package(
+  ASC
+  REQUIRED
+  HINTS
+    "${ASCEND_CANN_PACKAGE_PATH}/compiler/tikcpp/ascendc_kernel_cmake"
+)
+
+set(package_name "${vendor_name}")
+npu_op_package(
+  "${package_name}"
+  TYPE RUN
+  CONFIG
+    ENABLE_SOURCE_PACKAGE True
+    ENABLE_BINARY_PACKAGE True
+    INSTALL_PATH "${CMAKE_BINARY_DIR}"
+)
+
+add_subdirectory("${ASCEND_S9_OPERATOR_DIR}" "operators/${ASCEND_S9_OPERATOR}")

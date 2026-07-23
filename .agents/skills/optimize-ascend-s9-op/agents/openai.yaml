@@ -1,0 +1,4 @@
+interface:
+  display_name: "Optimize Ascend S9 Operator"
+  short_description: "Build, benchmark, and optimize an Ascend S9 operator"
+  default_prompt: "Use $optimize-ascend-s9-op to implement and benchmark the next Ascend S9 operator change."
