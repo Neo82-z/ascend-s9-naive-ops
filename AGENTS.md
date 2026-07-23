@@ -19,6 +19,13 @@ This repository is an optimization lab for the Ascend Operator Challenge S9. Kee
 
 Never hard-code hidden or visible contest cases. A fast path may recognize a legitimate shape class, but it must have a correct fallback and corresponding tests.
 
+## Authoring boundary
+
+- Leave the first `Greater` kernel implementation to the repository owner.
+- Do not create or replace `operators/greater/op_kernel/greater.cpp` unless the user explicitly asks for implementation.
+- Before that explicit request, help with Ascend C concepts, host/tiling scaffolding, code review, tests, diagnostics, profiling, and benchmark interpretation.
+- Once the owner provides a first draft, preserve its learning value: explain proposed changes and keep optimization patches narrow.
+
 ## Ascend C rules
 
 - Prefer `TPipe` and `TQue` for the first implementation. Their queue operations already express the normal MTE2 → Vector/Cube → MTE3 dependencies.

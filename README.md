@@ -20,7 +20,7 @@ third_party/official-s9/  官方 starter 的下载说明；不提交下载物
 .agents/skills/           仓库级 Codex 工作流
 ```
 
-`Greater` 的工程槽位已经建立，device 源码会作为下一步 v0 实现加入。在源码存在之前，device preset 会明确失败；不会把未经 910B 验证的占位实现伪装成可用算子。
+`Greater` 的工程槽位已经建立。第一版 kernel 由仓库作者亲手完成，agent 默认负责讲解、review、测试与后续优化。在源码存在之前，device preset 会明确失败；不会把未经 910B 验证的占位实现伪装成可用算子。
 
 ## 本机检查
 
