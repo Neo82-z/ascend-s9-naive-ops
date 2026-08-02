@@ -2,10 +2,6 @@
 
 ## Scope of this cleanup
 
-This cleanup intentionally preserves the author's original kernel structure and
-algorithm sketch. It only fixes spelling, malformed identifiers, missing parentheses,
-unbalanced braces, and prose that had accidentally been placed in C++ source.
-
 The following items are deliberately **not** solved by this cleanup. They are the next
 compile-, correctness-, and profiling-driven tasks on the Ascend 910B machine.
 
