@@ -42,7 +42,7 @@
         },
         "vendor_name": {
           "type": "STRING",
-          "value": "s9naive"
+          "value": "customize"
         }
       }
     }

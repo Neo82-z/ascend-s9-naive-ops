@@ -48,6 +48,20 @@ export ASCEND_CANN_PACKAGE_PATH=/usr/local/Ascend/ascend-toolkit/latest
 
 需要固定个人路径时，可以复制 `CMakeUserPresets.json.example` 为 `CMakeUserPresets.json` 后修改。
 
+### 只编译 kernel 草稿
+
+在 host/tiling 尚未完成时，可以先让 CANN 8.5.0 的融合编译器实例化并检查当前
+`Greater<float>`：
+
+```bash
+source /usr/local/Ascend/cann-8.5.0/set_env.sh
+./scripts/build-kernel-probe.sh
+```
+
+这个 probe 不运行算子，也不生成提交包；它只用于尽早发现 C++ 语法和 Ascend C
+API 签名错误。当前开发机环境与目标名映射记录在
+[docs/environment-910b2c.md](docs/environment-910b2c.md)。
+
 ## Benchmark
 
 下载官方 S9 starter 后，使用它的 case runner：
@@ -68,7 +82,14 @@ export ASCEND_CANN_PACKAGE_PATH=/usr/local/Ascend/ascend-toolkit/latest
 ```bash
 ./scripts/stage-submission.sh \
   --op greater \
-  --run /path/to/custom_s9naive_linux_aarch64.run
+  --run /path/to/custom_customize_linux_aarch64.run
 ```
 
-脚本只生成带 commit 与哈希的暂存目录。最终 ZIP 仍使用主办方提供的打包工具，见 [docs/submission.md](docs/submission.md)。
+脚本只生成带 commit 与哈希的暂存目录。确认内容后，使用按主办方示例适配的脚本生成最终 ZIP：
+
+```bash
+./scripts/zip_op.sh greater /path/to/custom_customize_linux_aarch64.run
+```
+
+详细目录约定见 [docs/submission.md](docs/submission.md)。ModelArts 910B4
+环境指纹见 [env.md](env.md)。

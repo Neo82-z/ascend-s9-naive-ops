@@ -70,4 +70,14 @@ mkdir -p "${result_dir}"
   )
 } 2>&1 | tee "${log_path}"
 
+if grep -Eq '\[ERROR\] result error|verify result failed' "${log_path}"; then
+  echo "accuracy failed; see ${log_path}" >&2
+  exit 1
+fi
+
+if ! grep -q 'verify result pass' "${log_path}"; then
+  echo "accuracy result marker is missing; see ${log_path}" >&2
+  exit 1
+fi
+
 echo "benchmark log: ${log_path}"

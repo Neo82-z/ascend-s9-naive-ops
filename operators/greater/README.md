@@ -15,6 +15,17 @@ y = x1 > x2
 5. 在 910B 上构建、安装、跑官方 accuracy。
 6. 记录第一份 benchmark，之后再改 buffer、tile 或同步。
 
+当前 correctness baseline：
+
+- FP16 / FP32。
+- `self` 与 `other` 同形状。
+- 单 AI Core、单 buffer。
+- `TPipe` / `TQue` 管理 MTE2 → Vector → MTE3 依赖。
+- 逻辑尾块只访问有效 GM 字节，Vector 计算长度在 UB 内对齐到 256B。
+
+广播、BF16、INT32、INT8、多核和双缓冲将在基线通过后逐项加入。当前
+host tiling 会拒绝尚未实现的广播与 dtype，不允许静默产生错误结果。
+
 源码约定：
 
 ```text
@@ -23,4 +34,4 @@ op_host/greater_tiling.h
 op_kernel/greater.cpp
 ```
 
-这些文件会在 v0 实现时加入；当前 CMake 会对缺失文件给出明确错误。
+当前 CMake 会对这些文件缺失给出明确错误。

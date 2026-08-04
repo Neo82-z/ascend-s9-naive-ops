@@ -96,4 +96,5 @@ hash_file() {
 } > "${stage_dir}/MANIFEST.txt"
 
 echo "submission staged: ${stage_dir}"
-echo "next: inspect MANIFEST.txt, then use the organizer-provided ZIP tool"
+echo "next: inspect MANIFEST.txt, then run:"
+echo "  ${repo_root}/scripts/zip_op.sh ${operator_name} ${run_file}"

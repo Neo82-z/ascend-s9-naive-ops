@@ -1,0 +1,39 @@
+# Greater kernel compile probe
+
+This target compiles and instantiates the author's current `Greater<float>`
+implementation without requiring `op_host/greater.cpp` or
+`op_host/greater_tiling.h`. It is a compiler diagnostic target, not a runnable
+operator and not a submission artifact.
+
+On the verified 910B2C machine:
+
+```bash
+source /usr/local/Ascend/cann-8.5.0/set_env.sh
+./scripts/build-kernel-probe.sh
+```
+
+The output object is written below:
+
+```text
+build/greater-probe-Ascend910B2C/out/fatbin/greater_compile_probe/
+```
+
+To test another concrete 910B stepping with fused compilation, override the
+probe-only SoC value:
+
+```bash
+ASCENDC_NPU_SOC=Ascend910B2 ./scripts/build-kernel-probe.sh
+```
+
+The package build intentionally continues to use the organizer-facing generic
+compute unit `ascend910b`. `ASCENDC_NPU_SOC` applies only to this standalone
+compile probe.
+
+The smallest manual upload preserving include paths contains:
+
+```text
+scripts/build-kernel-probe.sh
+operators/greater/compile_probe/
+operators/greater/op_kernel/greater.cpp
+```
+

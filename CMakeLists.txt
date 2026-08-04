@@ -45,7 +45,7 @@ if(APPLE OR NOT UNIX)
   message(FATAL_ERROR "Device builds require a Linux CANN development host")
 endif()
 
-set(vendor_name "s9naive" CACHE STRING "Custom operator vendor name")
+set(vendor_name "customize" CACHE STRING "Custom operator vendor name")
 set(ASCEND_COMPUTE_UNIT "ascend910b" CACHE STRING "Ascend compute unit")
 
 if(NOT DEFINED ASCEND_CANN_PACKAGE_PATH OR ASCEND_CANN_PACKAGE_PATH STREQUAL "")

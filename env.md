@@ -1,3 +1,37 @@
+# ModelArts Ascend 910B4 环境
+
+这份记录来自 S9 赛季使用的华为云 ModelArts Notebook，采集于
+2026-08-03。它用于复现编译与正确性测试环境；正式性能数据仍应同时记录
+代码 commit、测试 case、runner 配置和计时结果。
+
+## 环境摘要
+
+| 项目 | 观测值 |
+| --- | --- |
+| NPU | Ascend 910B4 V1，单卡，32 GiB HBM |
+| 设备状态 | `OK` |
+| 驱动 | 25.5.1 |
+| CANN Toolkit | 8.5.0 |
+| CANN Ops | `Ascend-cann-910b-ops` 8.5.0 |
+| BiSheng | Clang 15.0.5 |
+| CANN 根目录 | `/home/ma-user/Ascend/cann-8.5.0` |
+| 操作系统 | EulerOS 2.0 SP10，aarch64 |
+| CPU | Kunpeng 920 |
+
+## 目标名称
+
+- 硬件型号与 ATC SoC 名称：`Ascend910B4`。
+- Ascend C 平台枚举：`ASCEND910B`，覆盖 910B1～910B4、910B2C 等型号。
+- `NPU ID: 7` 是 Notebook 透传的逻辑设备编号，不表示实例拥有八张卡。
+- 容器中显示的 192 核和 1.5 TiB 内存可能是宿主机视图，不应直接当作
+  Notebook 的实际 CPU/内存配额。
+
+## 原始检查输出
+
+<details>
+<summary>展开完整终端记录</summary>
+
+```text
 [ma-user work]$npu-smi info -l
         Total Count                    : 1
 
@@ -192,3 +226,6 @@ Flags:                           fp asimd evtstrm aes pmull sha1 sha2 crc32 atom
               total        used        free      shared  buff/cache   available
 Mem:          1.5Ti        32Gi       1.1Ti       130Mi       322Gi       1.4Ti
 Swap:            0B          0B          0B
+```
+
+</details>
