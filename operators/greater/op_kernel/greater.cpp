@@ -1,7 +1,7 @@
 #include "kernel_operator.h"
 #include "../op_host/greater_tiling.h"
 
-namespace greater {
+namespace greater_kernel {
 
 constexpr uint32_t BUFFER_NUM = 1;
 constexpr uint32_t UB_ALIGN_BYTES = 32;
@@ -144,7 +144,7 @@ private:
     uint32_t tileLength = 0;
 };
 
-}  // namespace greater
+}  // namespace greater_kernel
 
 extern "C" __global__ __aicore__ void greater(
     GM_ADDR self,
@@ -156,7 +156,7 @@ extern "C" __global__ __aicore__ void greater(
     REGISTER_TILING_DEFAULT(GreaterTilingData);
     GET_TILING_DATA(tilingData, tiling);
 
-    greater::KernelGreater<DTYPE_SELF> op;
+    greater_kernel::KernelGreater<DTYPE_SELF> op;
     op.Init(self, other, output, tilingData.totalLength, tilingData.tileLength);
     op.Process();
 }
