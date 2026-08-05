@@ -66,7 +66,26 @@ public:
         }
     }
 
+    __aicore__ inline void ProcessAlignedOneTile()
+    {
+        CopyInAlignedOneTile();
+        Compute();
+        CopyOutAlignedOneTile();
+    }
+
 private:
+    __aicore__ inline void CopyInAlignedOneTile()
+    {
+        AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
+
+        AscendC::DataCopy(selfLocal, selfGm, tileLength);
+        AscendC::DataCopy(otherLocal, otherGm, tileLength);
+
+        selfQueue.EnQue(selfLocal);
+        otherQueue.EnQue(otherLocal);
+    }
+
     __aicore__ inline void CopyIn(uint64_t offset, uint32_t validLength)
     {
         AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
@@ -131,6 +150,14 @@ private:
         outputQueue.FreeTensor(outputLocal);
     }
 
+    __aicore__ inline void CopyOutAlignedOneTile()
+    {
+        AscendC::LocalTensor<uint8_t> outputLocal =
+            outputQueue.DeQue<uint8_t>();
+        AscendC::DataCopy(outputGm, outputLocal, tileLength);
+        outputQueue.FreeTensor(outputLocal);
+    }
+
 private:
     AscendC::TPipe pipe;
     AscendC::TQue<AscendC::TPosition::VECIN, BUFFER_NUM> selfQueue;
@@ -160,5 +187,9 @@ extern "C" __global__ __aicore__ void greater(
 
     greater_kernel::KernelGreater<DTYPE_SELF> op;
     op.Init(self, other, output, tilingData.totalLength, tilingData.tileLength);
-    op.Process();
+    if (TILING_KEY_IS(1)) {
+        op.ProcessAlignedOneTile();
+    } else if (TILING_KEY_IS(0)) {
+        op.Process();
+    }
 }

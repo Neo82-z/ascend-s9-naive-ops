@@ -8,7 +8,10 @@ namespace {
 
 constexpr uint32_t FIRST_VERSION_BLOCK_DIM = 1;
 constexpr uint32_t VECTOR_BYTES = 256;
+constexpr uint32_t DATA_COPY_ALIGN_BYTES = 32;
 constexpr uint32_t MAX_INPUT_TILE_BYTES = 16 * 1024;
+constexpr uint64_t GENERAL_TILING_KEY = 0;
+constexpr uint64_t ALIGNED_ONE_TILE_TILING_KEY = 1;
 
 bool ShapesEqual(const gert::Shape &lhs, const gert::Shape &rhs)
 {
@@ -79,6 +82,15 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     tiling->totalLength = totalLength;
     tiling->tileLength = tileLength;
 
+    const bool inputBytesAligned =
+        totalLength * typeSize % DATA_COPY_ALIGN_BYTES == 0;
+    const bool outputBytesAligned =
+        totalLength % DATA_COPY_ALIGN_BYTES == 0;
+    const bool useAlignedOneTile =
+        totalLength == tileLength && inputBytesAligned && outputBytesAligned;
+
+    context->SetTilingKey(
+        useAlignedOneTile ? ALIGNED_ONE_TILE_TILING_KEY : GENERAL_TILING_KEY);
     context->SetBlockDim(FIRST_VERSION_BLOCK_DIM);
     size_t *workspaceSizes = context->GetWorkspaceSizes(1);
     workspaceSizes[0] = 0;
