@@ -9,7 +9,6 @@ endif()
 npu_op_kernel_sources(
   greater_kernels
   OP_TYPE Greater
-  COMPUTE_UNIT "${ASCEND_COMPUTE_UNIT}"
   KERNEL_FILE greater.cpp
 )
 

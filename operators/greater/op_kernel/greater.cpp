@@ -72,7 +72,7 @@ private:
 
         AscendC::DataCopyExtParams copyParams{
             1,
-            validLength * sizeof(T),
+            validLength * static_cast<uint32_t>(sizeof(T)),
             0,
             0,
             0,
