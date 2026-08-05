@@ -30,21 +30,23 @@ public:
 
         const uint32_t inputBytes = tileLength * sizeof(T);
         const uint32_t maskBytes = AlignUp((tileLength + 7U) / 8U, UB_ALIGN_BYTES);
+        const uint32_t selectBytes = tileLength * sizeof(half);
         const uint32_t outputBytes = AlignUp(tileLength, UB_ALIGN_BYTES);
 
         // UB budget for one tile:
-        //   2 * inputBytes + 2 * inputBytes + maskBytes + outputBytes.
-        // The two extra input-sized buffers hold Select's constant and result.
+        //   2 * inputBytes + 2 * selectBytes + maskBytes + outputBytes.
+        // Select materializes boolean values through half because dav-c220 has
+        // no direct float-to-uint8 Cast path.
         pipe.InitBuffer(selfQueue, BUFFER_NUM, inputBytes);
         pipe.InitBuffer(otherQueue, BUFFER_NUM, inputBytes);
         pipe.InitBuffer(outputQueue, BUFFER_NUM, outputBytes);
         pipe.InitBuffer(maskBuffer, maskBytes);
-        pipe.InitBuffer(onesBuffer, inputBytes);
-        pipe.InitBuffer(selectBuffer, inputBytes);
+        pipe.InitBuffer(onesBuffer, selectBytes);
+        pipe.InitBuffer(selectBuffer, selectBytes);
 
         AscendC::Duplicate(
-            onesBuffer.Get<T>(),
-            static_cast<T>(1),
+            onesBuffer.Get<half>(),
+            static_cast<half>(1),
             tileLength);
     }
 
@@ -91,8 +93,8 @@ private:
         AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
         AscendC::LocalTensor<uint8_t> outputLocal = outputQueue.AllocTensor<uint8_t>();
         AscendC::LocalTensor<uint8_t> maskLocal = maskBuffer.Get<uint8_t>();
-        AscendC::LocalTensor<T> onesLocal = onesBuffer.Get<T>();
-        AscendC::LocalTensor<T> selectLocal = selectBuffer.Get<T>();
+        AscendC::LocalTensor<half> onesLocal = onesBuffer.Get<half>();
+        AscendC::LocalTensor<half> selectLocal = selectBuffer.Get<half>();
 
         // The count overload requires 256-byte-aligned input storage on 910B.
         // tileLength is aligned by the host. For the logical tail, DataCopyPad
@@ -107,7 +109,7 @@ private:
             selectLocal,
             maskLocal,
             onesLocal,
-            static_cast<T>(0),
+            static_cast<half>(0),
             AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
             tileLength);
         AscendC::Cast(
