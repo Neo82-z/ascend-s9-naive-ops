@@ -10,3 +10,7 @@
 - accuracy 是否通过
 
 大型 msprof 原始目录放在被忽略的 `profiles/`；需要复盘的纯文本日志由 `scripts/benchmark.sh` 写到本目录。
+
+已冻结的实验记录：
+
+- [`v0`](v0/README.md): 单核、单 buffer、同形状 FP16/FP32 correctness baseline。

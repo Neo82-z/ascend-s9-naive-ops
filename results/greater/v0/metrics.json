@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "operator": "Greater",
+  "baseline_commit": "716d5f2",
+  "environment": {
+    "device": "Ascend 910B4 V1",
+    "cann": "8.5.0",
+    "compile_target": "ascend910b",
+    "simulator": "Ascend910B1"
+  },
+  "official_runner_case_1": {
+    "dtype": "float16",
+    "shape": [32, 64],
+    "accuracy": "pass",
+    "sample_count": 30,
+    "discarded_prefix": 10,
+    "scored_sample_count": 20,
+    "minimum_us": 3.08,
+    "median_us": 3.49,
+    "mean_us": 3.48105,
+    "maximum_us": 3.921,
+    "time_use": 3490000
+  },
+  "pipe_utilization": {
+    "task_duration_us": 3.860077,
+    "block_dim": 1,
+    "aiv_time_us": 3.343636,
+    "aiv_total_cycles": 5517,
+    "aiv_scalar_time_us": 1.958182,
+    "aiv_scalar_ratio": 0.585644,
+    "aiv_mte2_time_us": 0.584848,
+    "aiv_mte2_ratio": 0.174914,
+    "aiv_mte2_active_bw_gb_s": 13.248908,
+    "aiv_vector_time_us": 0.124242,
+    "aiv_vector_ratio": 0.037158,
+    "aiv_mte3_time_us": 0.14,
+    "aiv_mte3_ratio": 0.041871,
+    "aiv_mte3_active_bw_gb_s": 13.623919,
+    "aiv_icache_miss_rate": 0.160784
+  },
+  "instruction_simulation": {
+    "kernel": "Greater_0be8981c4e1d312ebe09a9b4a1e6ad7e_0",
+    "core": "core0.veccore0",
+    "kernel_span_us": 1.746999,
+    "setup_before_main_input_us": 0.971001,
+    "main_input_window_us": 0.245002,
+    "vector_compute_window_us": 0.088001,
+    "output_window_us": 0.133,
+    "main_data_path_window_us": 0.576005,
+    "drain_after_output_us": 0.199994,
+    "source_mapped_event_count": 0,
+    "key_vector_instructions": [
+      {"name": "VCMPV", "start_us": 1.224003, "duration_us": 0.029},
+      {"name": "VSEL", "start_us": 1.272999, "duration_us": 0.017},
+      {"name": "VCONV", "start_us": 1.291004, "duration_us": 0.021}
+    ],
+    "sync_flow_distance_us": {
+      "MTE2ToVECTOR_0": 0.000809,
+      "MTE2ToVECTOR_1": 0.00135,
+      "VECTORToMTE3": 0.092705,
+      "MTE3ToVECTOR": 0.152702,
+      "VECTORToMTE2_0": 0.069466,
+      "VECTORToMTE2_1": 0.268921
+    }
+  },
+  "raw_evidence": {
+    "git_ignored_path": "profiles/greater/v0/raw/greater-v0-b1-first-kernel-trace.tgz",
+    "sha256": "fe7c63fae12be8946f2b683404c50bc2484bfe4fdbcdfaddfbe5c5c00dd9e711"
+  }
+}
