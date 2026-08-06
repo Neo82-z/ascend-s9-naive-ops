@@ -38,6 +38,26 @@ fi
 
 "${repo_root}/scripts/doctor.sh" --device
 
+custom_opp_env="${repo_root}/.local-opp/vendors/customize/bin/set_env.bash"
+if [[ ! -f "${custom_opp_env}" ]]; then
+  echo "Greater custom OPP is not installed: ${custom_opp_env}" >&2
+  echo "Build and install the latest custom_*.run package before testing." >&2
+  exit 1
+fi
+
+# shellcheck disable=SC1090
+source "${custom_opp_env}"
+
+custom_opapi=$(find "${repo_root}/.local-opp" -type f \
+  -path '*/op_api/lib/libcust_opapi.so' -print -quit)
+if [[ -z "${custom_opapi}" ]]; then
+  echo "libcust_opapi.so not found under ${repo_root}/.local-opp" >&2
+  exit 1
+fi
+
+echo "ASCEND_CUSTOM_OPP_PATH=${ASCEND_CUSTOM_OPP_PATH:-}"
+echo "Greater custom op-api: ${custom_opapi}"
+
 args=()
 if [[ ${quick} -eq 1 ]]; then
   args+=(--quick)
