@@ -4,9 +4,10 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 case_dir=""
 quick=0
+large=0
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--quick]" >&2
+  echo "usage: $0 --case-dir PATH [--quick] [--large]" >&2
 }
 
 while [[ $# -gt 0 ]]; do
@@ -17,6 +18,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --quick)
       quick=1
+      shift
+      ;;
+    --large)
+      large=1
       shift
       ;;
     *)
@@ -45,8 +50,11 @@ if [[ ! -f "${custom_opp_env}" ]]; then
   exit 1
 fi
 
+# Generated set_env scripts may read ASCEND_CUSTOM_OPP_PATH before defining it.
+set +u
 # shellcheck disable=SC1090
 source "${custom_opp_env}"
+set -u
 
 custom_opapi=$(find "${repo_root}/.local-opp" -type f \
   -path '*/op_api/lib/libcust_opapi.so' -print -quit)
@@ -62,6 +70,9 @@ export ASCEND_S9_CUSTOM_OPAPI="${custom_opapi}"
 args=()
 if [[ ${quick} -eq 1 ]]; then
   args+=(--quick)
+fi
+if [[ ${large} -eq 1 ]]; then
+  args+=(--large)
 fi
 
 (

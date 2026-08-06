@@ -4,12 +4,13 @@
 
 #include "greater_tiling.h"
 #include "register/op_def_registry.h"
+#include "tiling/platform/platform_ascendc.h"
 
 namespace {
 
-// 当前仍是正确性优先的单核版本。VECTOR_BYTES 用于保证 Vector 指令的
-// 计算长度满足 256B 对齐；DATA_COPY_ALIGN_BYTES 对应 GM/UB 搬运的 32B 对齐。
-constexpr uint32_t FIRST_VERSION_BLOCK_DIM = 1;
+// VECTOR_BYTES 用于保证 Vector 指令的计算长度满足 256B 对齐；
+// DATA_COPY_ALIGN_BYTES 对应 GM/UB 搬运的 32B 对齐。
+constexpr uint32_t FALLBACK_BLOCK_DIM = 1;
 constexpr uint32_t VECTOR_BYTES = 256;
 constexpr uint32_t DATA_COPY_ALIGN_BYTES = 32;
 constexpr uint32_t MAX_INPUT_TILE_BYTES = 16 * 1024;
@@ -79,6 +80,38 @@ uint32_t TypeSize(ge::DataType dataType)
 uint64_t AlignUp(uint64_t value, uint64_t alignment)
 {
     return (value + alignment - 1U) / alignment * alignment;
+}
+
+uint64_t CeilDiv(uint64_t value, uint64_t divisor)
+{
+    return value / divisor + static_cast<uint64_t>(value % divisor != 0);
+}
+
+uint32_t ConfigureMultiCoreTiling(
+    gert::TilingContext *context,
+    GreaterTilingData &tiling,
+    uint32_t vectorElements)
+{
+    // 每个核至少分到约一个完整 UB tile，避免小 tensor 为了“用满核”而
+    // 产生大量启动开销。blockLength 对齐到 Vector 元素数，因此普通核的
+    // 输入起点满足 256B 对齐，bool 输出起点也自然满足 32B 对齐。
+    auto platform =
+        platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
+    const uint32_t availableAiv =
+        std::max<uint32_t>(platform.GetCoreNumAiv(), FALLBACK_BLOCK_DIM);
+    const uint64_t usefulCoreCount =
+        std::max<uint64_t>(tiling.totalLength / tiling.tileLength, 1);
+    const uint32_t targetCoreCount = static_cast<uint32_t>(
+        std::min<uint64_t>(availableAiv, usefulCoreCount));
+
+    const uint64_t logicalBlockLength =
+        CeilDiv(tiling.totalLength, targetCoreCount);
+    tiling.blockLength = AlignUp(logicalBlockLength, vectorElements);
+
+    // 对齐可能让最后一个计划中的核变成空核，因此根据最终 blockLength
+    // 再计算一次真正需要启动的逻辑核数。
+    return static_cast<uint32_t>(
+        CeilDiv(tiling.totalLength, tiling.blockLength));
 }
 
 bool MultiplyWithoutOverflow(uint64_t lhs, uint64_t rhs, uint64_t &result)
@@ -397,9 +430,10 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     // 空 tensor 仍然需要成功完成 shape/tiling 推导，但 kernel 入口会在
     // 访问 GM 或分配 UB 之前直接返回。
     if (totalLength == 0) {
+        tiling->blockLength = 0;
         tiling->tileLength = 0;
         context->SetTilingKey(GetTilingKey(pattern, false));
-        context->SetBlockDim(FIRST_VERSION_BLOCK_DIM);
+        context->SetBlockDim(FALLBACK_BLOCK_DIM);
         size_t *workspaceSizes = context->GetWorkspaceSizes(1);
         workspaceSizes[0] = 0;
         return ge::GRAPH_SUCCESS;
@@ -422,10 +456,10 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     const bool useAlignedOneTile = shapesEqual &&
         totalLength == tileLength && inputBytesAligned && outputBytesAligned;
 
-    // 目前先固定单核，后续多核版本需要在 tiling data 中补充每核起点、
-    // 普通核长度和尾核长度，而不能只修改 SetBlockDim。
+    const uint32_t blockDim =
+        ConfigureMultiCoreTiling(context, *tiling, vectorElements);
     context->SetTilingKey(GetTilingKey(pattern, useAlignedOneTile));
-    context->SetBlockDim(FIRST_VERSION_BLOCK_DIM);
+    context->SetBlockDim(blockDim);
     size_t *workspaceSizes = context->GetWorkspaceSizes(1);
     workspaceSizes[0] = 0;
     return ge::GRAPH_SUCCESS;

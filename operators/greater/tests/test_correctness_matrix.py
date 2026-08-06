@@ -132,6 +132,20 @@ BOUNDARY_LENGTHS = (
     16387,
 )
 
+# Optional device-heavy cases modeled after the public specification. Keep
+# these out of the default matrix so the fast correctness loop stays useful.
+LARGE_CASES = (
+    MatrixCase("large-same-2024x3000", (2024, 3000), (2024, 3000)),
+    MatrixCase("large-row-broadcast", (2024, 3000), (3000,)),
+    MatrixCase("large-scalar-broadcast", (2024, 3000), ()),
+    MatrixCase("large-two-sided-broadcast", (2024, 1), (1, 3000)),
+    MatrixCase(
+        "large-nd-same",
+        (2, 3, 4, 5, 100, 100),
+        (2, 3, 4, 5, 100, 100),
+    ),
+)
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
@@ -140,10 +154,15 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="run a smoke subset before the full correctness matrix",
     )
+    parser.add_argument(
+        "--large",
+        action="store_true",
+        help="append large-shape cases from the public specification",
+    )
     return parser.parse_args()
 
 
-def selected_cases(quick: bool) -> Iterable[MatrixCase]:
+def selected_cases(quick: bool, large: bool) -> Iterable[MatrixCase]:
     if quick:
         yield MatrixCase("visible-case", (32, 64), (32, 64))
         yield MatrixCase("scalar", (), ())
@@ -156,12 +175,16 @@ def selected_cases(quick: bool) -> Iterable[MatrixCase]:
         yield MatrixCase("two-sided", (1, 3, 1), (2, 1, 5))
         yield MatrixCase("fp32-tile-tail", (4097,), (4097,))
         yield MatrixCase("fp16-tile-tail", (8193,), (8193,))
+        if large:
+            yield from LARGE_CASES
         return
 
     yield from SAME_SHAPE_CASES
     yield from BROADCAST_CASES
     for length in BOUNDARY_LENGTHS:
         yield MatrixCase(f"length-{length}", (length,), (length,))
+    if large:
+        yield from LARGE_CASES
 
 
 def element_count(shape: tuple[int, ...]) -> int:
@@ -262,7 +285,7 @@ def main() -> int:
     args = parse_args()
     print(f"custom op-api loaded: {custom_opapi._name}")
     print(f"custom_ops_lib origin: {getattr(custom_ops_lib, '__file__', 'unknown')}")
-    cases = tuple(selected_cases(args.quick))
+    cases = tuple(selected_cases(args.quick, args.large))
     dtypes = (
         torch.float16,
         torch.float32,

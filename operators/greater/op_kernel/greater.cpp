@@ -59,6 +59,7 @@ public:
         uint64_t selfLength,
         uint64_t otherLength,
         uint64_t totalLength,
+        uint64_t blockLength,
         uint32_t tileLength)
     {
         // Policy 决定三类计算路径：原类型直接 Compare、先 Cast 后 Compare，
@@ -70,6 +71,18 @@ public:
         this->otherLength = otherLength;
         this->totalLength = totalLength;
         this->tileLength = tileLength;
+
+        // 所有 AIV 执行同一份 kernel，通过 block_idx 取得各自负责的扁平
+        // 输出区间。最后一个核只处理剩余元素，不会越过 totalLength。
+        const uint64_t blockIndex =
+            static_cast<uint64_t>(AscendC::GetBlockIdx());
+        this->blockOffset = blockIndex * blockLength;
+        if (this->blockOffset < totalLength) {
+            const uint64_t blockRemaining = totalLength - this->blockOffset;
+            this->coreLength = blockRemaining < blockLength
+                ? blockRemaining
+                : blockLength;
+        }
 
         selfGm.SetGlobalBuffer((__gm__ T *)self, selfLength);
         otherGm.SetGlobalBuffer((__gm__ T *)other, otherLength);
@@ -130,9 +143,10 @@ public:
     {
         // 同 shape 的通用多 tile 路径。validLength 是本轮真实元素数，
         // tileLength 是 UB/Vector 对齐长度；最后一轮通常二者不同。
-        uint64_t offset = 0;
-        while (offset < totalLength) {
-            const uint64_t remaining = totalLength - offset;
+        uint64_t offset = blockOffset;
+        const uint64_t blockEnd = blockOffset + coreLength;
+        while (offset < blockEnd) {
+            const uint64_t remaining = blockEnd - offset;
             const uint32_t validLength = remaining < tileLength
                 ? static_cast<uint32_t>(remaining)
                 : tileLength;
@@ -157,9 +171,10 @@ public:
     {
         // self 只有一个元素：每个 tile 用 Duplicate 在 UB 中展开 self，
         // other 仍从连续 GM 区间搬入。
-        uint64_t offset = 0;
-        while (offset < totalLength) {
-            const uint64_t remaining = totalLength - offset;
+        uint64_t offset = blockOffset;
+        const uint64_t blockEnd = blockOffset + coreLength;
+        while (offset < blockEnd) {
+            const uint64_t remaining = blockEnd - offset;
             const uint32_t validLength = remaining < tileLength
                 ? static_cast<uint32_t>(remaining)
                 : tileLength;
@@ -174,9 +189,10 @@ public:
     __aicore__ inline void ProcessOtherScalarBroadcast()
     {
         // 与上一条对称：other 在 UB 中 Duplicate，self 连续搬入。
-        uint64_t offset = 0;
-        while (offset < totalLength) {
-            const uint64_t remaining = totalLength - offset;
+        uint64_t offset = blockOffset;
+        const uint64_t blockEnd = blockOffset + coreLength;
+        while (offset < blockEnd) {
+            const uint64_t remaining = blockEnd - offset;
             const uint32_t validLength = remaining < tileLength
                 ? static_cast<uint32_t>(remaining)
                 : tileLength;
@@ -192,9 +208,10 @@ public:
     {
         // 任意合法广播的正确性保底路径。当前地址生成在 Scalar 上逐元素
         // 进行，功能通用但开销较高，后续应继续拆分行/列等连续 pattern。
-        uint64_t offset = 0;
-        while (offset < totalLength) {
-            const uint64_t remaining = totalLength - offset;
+        uint64_t offset = blockOffset;
+        const uint64_t blockEnd = blockOffset + coreLength;
+        while (offset < blockEnd) {
+            const uint64_t remaining = blockEnd - offset;
             const uint32_t validLength = remaining < tileLength
                 ? static_cast<uint32_t>(remaining)
                 : tileLength;
@@ -209,9 +226,10 @@ public:
     __aicore__ inline void ProcessSelfFlatRepeat()
     {
         // self 是可整块周期重复的连续 tensor，other 与输出等长且连续。
-        uint64_t offset = 0;
-        while (offset < totalLength) {
-            const uint64_t remaining = totalLength - offset;
+        uint64_t offset = blockOffset;
+        const uint64_t blockEnd = blockOffset + coreLength;
+        while (offset < blockEnd) {
+            const uint64_t remaining = blockEnd - offset;
             const uint32_t validLength = remaining < tileLength
                 ? static_cast<uint32_t>(remaining)
                 : tileLength;
@@ -226,9 +244,10 @@ public:
     __aicore__ inline void ProcessOtherFlatRepeat()
     {
         // other 是可整块周期重复的连续 tensor，self 与输出等长且连续。
-        uint64_t offset = 0;
-        while (offset < totalLength) {
-            const uint64_t remaining = totalLength - offset;
+        uint64_t offset = blockOffset;
+        const uint64_t blockEnd = blockOffset + coreLength;
+        while (offset < blockEnd) {
+            const uint64_t remaining = blockEnd - offset;
             const uint32_t validLength = remaining < tileLength
                 ? static_cast<uint32_t>(remaining)
                 : tileLength;
@@ -248,8 +267,8 @@ private:
         AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
         AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
 
-        AscendC::DataCopy(selfLocal, selfGm, tileLength);
-        AscendC::DataCopy(otherLocal, otherGm, tileLength);
+        AscendC::DataCopy(selfLocal, selfGm[blockOffset], tileLength);
+        AscendC::DataCopy(otherLocal, otherGm[blockOffset], tileLength);
 
         selfQueue.EnQue(selfLocal);
         otherQueue.EnQue(otherLocal);
@@ -540,7 +559,7 @@ private:
     {
         AscendC::LocalTensor<uint8_t> outputLocal =
             outputQueue.DeQue<uint8_t>();
-        AscendC::DataCopy(outputGm, outputLocal, tileLength);
+        AscendC::DataCopy(outputGm[blockOffset], outputLocal, tileLength);
         outputQueue.FreeTensor(outputLocal);
     }
 
@@ -562,6 +581,8 @@ private:
     uint64_t totalLength = 0;
     uint64_t selfLength = 0;
     uint64_t otherLength = 0;
+    uint64_t blockOffset = 0;
+    uint64_t coreLength = 0;
     uint32_t tileLength = 0;
     uint32_t rank = 0;
     uint64_t outputShape[GREATER_MAX_DIMS] = {};
@@ -596,6 +617,7 @@ extern "C" __global__ __aicore__ void greater(
         tilingData.selfLength,
         tilingData.otherLength,
         tilingData.totalLength,
+        tilingData.blockLength,
         tilingData.tileLength);
     if (TILING_KEY_IS(1)) {
         // key 1: 同 shape、单 tile、输入输出均满足对齐。

@@ -9,6 +9,7 @@ struct GreaterTilingData {
     uint64_t totalLength;
     uint64_t selfLength;
     uint64_t otherLength;
+    uint64_t blockLength;
     uint32_t tileLength;
     uint32_t rank;
     uint64_t outputShape[GREATER_MAX_DIMS];
