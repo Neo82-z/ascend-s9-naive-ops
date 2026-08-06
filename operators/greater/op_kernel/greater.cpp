@@ -3,9 +3,12 @@
 
 namespace greater_kernel {
 
+// 当前队列深度为 1：实现清晰的 MTE2 -> Vector -> MTE3 串行流水。
+// 后续改为 2 才能让相邻 tile 的搬入、计算和搬出发生重叠。
 constexpr uint32_t BUFFER_NUM = 1;
 constexpr uint32_t UB_ALIGN_BYTES = 32;
 
+// 默认策略：输入类型本身可以直接执行 Vector Compare(GT)。
 template <typename T>
 struct ComparePolicy {
     using ComputeType = T;
@@ -15,9 +18,8 @@ struct ComparePolicy {
 
 template <>
 struct ComparePolicy<bfloat16_t> {
-    // BF16 -> FP32 is exact because BF16 has the same exponent width and a
-    // strict subset of FP32's significand bits. Inf/NaN ordering semantics are
-    // therefore preserved by the conversion.
+    // BF16 与 FP32 指数位相同，BF16 尾数是 FP32 尾数的子集，因此
+    // BF16 -> FP32 不丢失数值，Inf/NaN 的 Greater 语义也保持不变。
     using ComputeType = float;
     static constexpr bool NEED_CAST = true;
     static constexpr bool USE_EXACT_SCALAR = false;
@@ -25,7 +27,7 @@ struct ComparePolicy<bfloat16_t> {
 
 template <>
 struct ComparePolicy<int8_t> {
-    // Every int8 value is exactly representable as half.
+    // 所有 int8 值都可以被 half 精确表示，先 Cast 再 Compare 不损失精度。
     using ComputeType = half;
     static constexpr bool NEED_CAST = true;
     static constexpr bool USE_EXACT_SCALAR = false;
@@ -33,10 +35,10 @@ struct ComparePolicy<int8_t> {
 
 template <>
 struct ComparePolicy<int32_t> {
-    // Compare(GT) on Atlas A2 does not support int32. Do not cast to FP32:
-    // distinct int32 values above 2^24 may collapse to the same float. This
-    // correctness-first fallback is deliberately scalar and will be optimized
-    // separately after the five-dtype contract is validated.
+    // CANN 8.5 将 Ascend 910B 归入 Atlas A2 系列；该系列的 Compare 对
+    // int32 只支持 CMPMODE::EQ，不支持这里需要的 CMPMODE::GT。也不能
+    // 简单转 FP32：大于 2^24 后，相邻 int32 可能映射为同一个 float。
+    // 为保证“无误差”，当前先使用逐元素精确比较。
     using ComputeType = int32_t;
     static constexpr bool NEED_CAST = false;
     static constexpr bool USE_EXACT_SCALAR = true;
@@ -59,6 +61,8 @@ public:
         uint64_t totalLength,
         uint32_t tileLength)
     {
+        // Policy 决定三类计算路径：原类型直接 Compare、先 Cast 后 Compare，
+        // 或 int32 的精确 Scalar 比较。Host 仍然使用同一个 kernel 入口。
         using Policy = ComparePolicy<T>;
         using ComputeType = typename Policy::ComputeType;
 
@@ -71,6 +75,8 @@ public:
         otherGm.SetGlobalBuffer((__gm__ T *)other, otherLength);
         outputGm.SetGlobalBuffer((__gm__ uint8_t *)output, totalLength);
 
+        // 输入 tile 按 T 的字节数占用 UB；bool 输出在 GM/UB 中按 uint8_t
+        // 存放，所以每个输出元素占 1 字节，并向上补齐到 32B。
         const uint32_t inputBytes = tileLength * sizeof(T);
         const uint32_t outputBytes = AlignUp(tileLength, UB_ALIGN_BYTES);
 
@@ -79,12 +85,12 @@ public:
         pipe.InitBuffer(outputQueue, BUFFER_NUM, outputBytes);
 
         if constexpr (!Policy::USE_EXACT_SCALAR) {
+            // Vector Compare 的结果是 packed bit mask：8 个逻辑结果占 1B。
+            // Select 将 mask 展开成 half 0/1，Cast 再物化为 uint8/bool。
             const uint32_t maskBytes =
                 AlignUp((tileLength + 7U) / 8U, UB_ALIGN_BYTES);
             const uint32_t selectBytes = tileLength * sizeof(half);
 
-            // Compare returns a packed bit mask. Select expands it to half
-            // 0/1 values, then Cast materializes the bool/uint8 output.
             pipe.InitBuffer(maskBuffer, maskBytes);
             pipe.InitBuffer(onesBuffer, selectBytes);
             pipe.InitBuffer(selectBuffer, selectBytes);
@@ -95,8 +101,9 @@ public:
         }
 
         if constexpr (Policy::NEED_CAST) {
-            // Worst case is int8: 178 KiB total UB for a 16 KiB input tile,
-            // including two half conversion buffers and mask/select/output.
+            // 需要 Cast 时额外分配两个计算缓冲区。最坏的 int8 路径中，
+            // 16KiB 输入 tile 的总 UB 约为 178KiB（含输入队列、两个 half
+            // 转换区、mask、Select 临时区和输出），仍需和目标 UB 容量核对。
             const uint32_t computeBytes = tileLength * sizeof(ComputeType);
             pipe.InitBuffer(selfComputeBuffer, computeBytes);
             pipe.InitBuffer(otherComputeBuffer, computeBytes);
@@ -109,6 +116,8 @@ public:
         const uint64_t *selfStride,
         const uint64_t *otherStride)
     {
+        // 只有 GENERAL 广播路径需要完整 ND 元数据。stride=0 表示该输入
+        // 在对应输出轴上复用同一个位置，不随该轴坐标前进。
         this->rank = rank;
         for (uint32_t i = 0; i < GREATER_MAX_DIMS; ++i) {
             this->outputShape[i] = outputShape[i];
@@ -119,6 +128,8 @@ public:
 
     __aicore__ inline void Process()
     {
+        // 同 shape 的通用多 tile 路径。validLength 是本轮真实元素数，
+        // tileLength 是 UB/Vector 对齐长度；最后一轮通常二者不同。
         uint64_t offset = 0;
         while (offset < totalLength) {
             const uint64_t remaining = totalLength - offset;
@@ -135,6 +146,8 @@ public:
 
     __aicore__ inline void ProcessAlignedOneTile()
     {
+        // 输入、输出均满足对齐且只需一个 tile 时，直接使用 DataCopy，
+        // 省去 DataCopyPad 的扩展参数和循环控制开销。
         CopyInAlignedOneTile();
         Compute();
         CopyOutAlignedOneTile();
@@ -142,6 +155,8 @@ public:
 
     __aicore__ inline void ProcessSelfScalarBroadcast()
     {
+        // self 只有一个元素：每个 tile 用 Duplicate 在 UB 中展开 self，
+        // other 仍从连续 GM 区间搬入。
         uint64_t offset = 0;
         while (offset < totalLength) {
             const uint64_t remaining = totalLength - offset;
@@ -158,6 +173,7 @@ public:
 
     __aicore__ inline void ProcessOtherScalarBroadcast()
     {
+        // 与上一条对称：other 在 UB 中 Duplicate，self 连续搬入。
         uint64_t offset = 0;
         while (offset < totalLength) {
             const uint64_t remaining = totalLength - offset;
@@ -174,6 +190,8 @@ public:
 
     __aicore__ inline void ProcessGeneralBroadcast()
     {
+        // 任意合法广播的正确性保底路径。当前地址生成在 Scalar 上逐元素
+        // 进行，功能通用但开销较高，后续应继续拆分行/列等连续 pattern。
         uint64_t offset = 0;
         while (offset < totalLength) {
             const uint64_t remaining = totalLength - offset;
@@ -190,6 +208,7 @@ public:
 
     __aicore__ inline void ProcessSelfFlatRepeat()
     {
+        // self 是可整块周期重复的连续 tensor，other 与输出等长且连续。
         uint64_t offset = 0;
         while (offset < totalLength) {
             const uint64_t remaining = totalLength - offset;
@@ -206,6 +225,7 @@ public:
 
     __aicore__ inline void ProcessOtherFlatRepeat()
     {
+        // other 是可整块周期重复的连续 tensor，self 与输出等长且连续。
         uint64_t offset = 0;
         while (offset < totalLength) {
             const uint64_t remaining = totalLength - offset;
@@ -223,6 +243,8 @@ public:
 private:
     __aicore__ inline void CopyInAlignedOneTile()
     {
+        // AllocTensor 从队列池取得 UB tensor；EnQue 表示 MTE2 已生产完成，
+        // 后续 Compute 通过 DeQue 消费。TQue 会表达所需的流水依赖。
         AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
         AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
 
@@ -240,12 +262,15 @@ private:
 
         AscendC::DataCopyExtParams copyParams{
             1,
+            // blockLen 的单位是字节，而 offset/validLength 的单位是元素。
             validLength * static_cast<uint32_t>(sizeof(T)),
             0,
             0,
             0,
         };
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
+        // 尾 tile 只读取 validLength 对应的 GM 字节，不越过逻辑 tensor；
+        // UB 本身已经按 tileLength 分配并满足 Vector 对齐。
         AscendC::DataCopyPad(selfLocal, selfGm[offset], copyParams, padParams);
         AscendC::DataCopyPad(otherLocal, otherGm[offset], copyParams, padParams);
 
@@ -260,6 +285,7 @@ private:
         AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
         AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
 
+        // Scalar 值只从 GM 读取一次，再由 Vector Duplicate 填满整个 UB tile。
         AscendC::Duplicate(selfLocal, selfGm.GetValue(0), tileLength);
         AscendC::DataCopyExtParams copyParams{
             1,
@@ -304,6 +330,8 @@ private:
         uint32_t validLength,
         uint64_t period)
     {
+        // outputOffset 可能从周期块中间开始，因此先用取模得到 sourceOffset，
+        // 每次最多搬到当前 period 末尾，再从 source[0] 继续。
         uint32_t localOffset = 0;
         while (localOffset < validLength) {
             const uint64_t sourceOffset =
@@ -378,6 +406,8 @@ private:
         uint64_t outputOffset,
         const uint64_t *inputStride) const
     {
+        // 将扁平输出下标反解为各维坐标，再与输入 stride 做点积。
+        // 广播轴 stride=0，因此该轴坐标不会改变输入地址。
         uint64_t inputOffset = 0;
         for (uint32_t dimension = rank; dimension > 0; --dimension) {
             const uint32_t index = dimension - 1;
@@ -397,6 +427,8 @@ private:
 
         for (uint32_t i = 0; i < tileLength; ++i) {
             if (i < validLength) {
+                // 正确性优先实现：每个输出元素分别计算 self/other 的 GM
+                // 地址。这里的多维除法、取模和 GetValue 是主要 Scalar 热点。
                 const uint64_t outputOffset = offset + i;
                 selfLocal.SetValue(
                     i,
@@ -405,6 +437,8 @@ private:
                     i,
                     otherGm.GetValue(GetBroadcastOffset(outputOffset, otherStride)));
             } else {
+                // 对齐补出的 UB 尾部填 0，保证 Vector 阶段不会读取未初始化值；
+                // CopyOut 只写 validLength，因此这些补位不会落入 GM 输出。
                 selfLocal.SetValue(i, static_cast<T>(0));
                 otherLocal.SetValue(i, static_cast<T>(0));
             }
@@ -424,6 +458,7 @@ private:
         AscendC::LocalTensor<uint8_t> outputLocal = outputQueue.AllocTensor<uint8_t>();
 
         if constexpr (Policy::USE_EXACT_SCALAR) {
+            // int32 精确保底：直接比较原始 int32，避免 FP32 转换造成误判。
             for (uint32_t i = 0; i < tileLength; ++i) {
                 outputLocal.SetValue(
                     i,
@@ -433,10 +468,10 @@ private:
         } else {
             AscendC::LocalTensor<uint8_t> maskLocal = maskBuffer.Get<uint8_t>();
 
-            // The count overload requires 256-byte-aligned compute storage on
-            // 910B. Host tiling aligns tileLength for the input type; the BF16
-            // and int8 conversion widths remain multiples of 256 bytes too.
+            // 910B 的 count 接口要求计算区满足 256B 对齐。Host 已按输入
+            // 类型对齐 tileLength；BF16/INT8 转换后的计算区也保持 256B 倍数。
             if constexpr (Policy::NEED_CAST) {
+                // BF16 -> FP32、INT8 -> FP16 后进入硬件支持的 GT Compare。
                 AscendC::LocalTensor<ComputeType> selfCompute =
                     selfComputeBuffer.Get<ComputeType>();
                 AscendC::LocalTensor<ComputeType> otherCompute =
@@ -468,6 +503,8 @@ private:
 
             AscendC::LocalTensor<half> onesLocal = onesBuffer.Get<half>();
             AscendC::LocalTensor<half> selectLocal = selectBuffer.Get<half>();
+            // Compare: 生成 packed mask；Select: 展开为 half 0/1；
+            // Cast: 写成 uint8_t，最终由框架按 bool tensor 解释。
             AscendC::Select(
                 selectLocal,
                 maskLocal,
@@ -483,12 +520,16 @@ private:
         }
 
         outputQueue.EnQue(outputLocal);
+        // 输入 LocalTensor 已消费完毕，必须与 AllocTensor 成对释放，才能
+        // 让下一 tile 重新使用队列对应的 UB 槽位。
         selfQueue.FreeTensor(selfLocal);
         otherQueue.FreeTensor(otherLocal);
     }
 
     __aicore__ inline void CopyOut(uint64_t offset, uint32_t validLength)
     {
+        // DeQue 等待 Vector 侧产出；DataCopyPad 由 MTE3 将真实长度写回 GM，
+        // FreeTensor 与 outputQueue.AllocTensor 成对结束该输出 tile 生命周期。
         AscendC::LocalTensor<uint8_t> outputLocal = outputQueue.DeQue<uint8_t>();
         AscendC::DataCopyExtParams copyParams{1, validLength, 0, 0, 0};
         AscendC::DataCopyPad(outputGm[offset], outputLocal, copyParams);
@@ -504,6 +545,8 @@ private:
     }
 
 private:
+    // 三条 TQue 分别连接 MTE2->Vector 和 Vector->MTE3；TBuf 是只在
+    // Vector 计算阶段使用的临时区，不参与 EnQue/DeQue 生命周期。
     AscendC::TPipe pipe;
     AscendC::TQue<AscendC::TPosition::VECIN, BUFFER_NUM> selfQueue;
     AscendC::TQue<AscendC::TPosition::VECIN, BUFFER_NUM> otherQueue;
@@ -535,10 +578,13 @@ extern "C" __global__ __aicore__ void greater(
     GM_ADDR workspace,
     GM_ADDR tiling)
 {
+    // Host 写入 GreaterTilingData 和 tiling key；device 入口读取后分发到
+    // 对应的 shape/broadcast 专用路径。workspace 当前未使用。
     REGISTER_TILING_DEFAULT(GreaterTilingData);
     GET_TILING_DATA(tilingData, tiling);
 
     if (tilingData.totalLength == 0) {
+        // 空 tensor 没有 GM 数据可访问，也不需要初始化任何 UB 队列。
         return;
     }
 
@@ -552,14 +598,18 @@ extern "C" __global__ __aicore__ void greater(
         tilingData.totalLength,
         tilingData.tileLength);
     if (TILING_KEY_IS(1)) {
+        // key 1: 同 shape、单 tile、输入输出均满足对齐。
         op.ProcessAlignedOneTile();
     } else if (TILING_KEY_IS(0)) {
+        // key 0: 同 shape 的普通多 tile/非对齐路径。
         op.Process();
     } else if (TILING_KEY_IS(2)) {
+        // key 2/3: 单元素输入广播。
         op.ProcessSelfScalarBroadcast();
     } else if (TILING_KEY_IS(3)) {
         op.ProcessOtherScalarBroadcast();
     } else if (TILING_KEY_IS(4)) {
+        // key 4: 通用 ND 广播；先装载 output shape 和两侧 stride。
         op.InitBroadcastMetadata(
             tilingData.rank,
             tilingData.outputShape,
@@ -567,6 +617,7 @@ extern "C" __global__ __aicore__ void greater(
             tilingData.otherStride);
         op.ProcessGeneralBroadcast();
     } else if (TILING_KEY_IS(5)) {
+        // key 5/6: 一侧为连续扁平块的周期重复路径。
         op.ProcessSelfFlatRepeat();
     } else if (TILING_KEY_IS(6)) {
         op.ProcessOtherFlatRepeat();

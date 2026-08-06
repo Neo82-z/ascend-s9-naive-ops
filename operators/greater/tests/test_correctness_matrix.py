@@ -83,9 +83,19 @@ BROADCAST_CASES = (
     MatrixCase("unaligned-row-vector", (5, 33), (33,)),
     MatrixCase("multi-tile-row-vector", (200, 48), (48,)),
     MatrixCase("column-vector", (32, 1), (1, 64)),
+    # Explicitly exercise trailing-axis alignment. Missing leading dimensions
+    # behave as size-one dimensions under PyTorch broadcasting.
+    MatrixCase("right-aligned-vector", (5,), (2, 3, 1)),
+    MatrixCase("right-aligned-rank-expansion", (3, 1), (2, 1, 5)),
+    MatrixCase("right-aligned-leading-repeat", (3, 5), (2, 1, 1)),
     MatrixCase("rank-mismatch", (2, 3, 1), (1, 4)),
     MatrixCase("two-sided", (1, 3, 1), (2, 1, 5)),
     MatrixCase("alternating", (2, 1, 4), (1, 3, 1)),
+    MatrixCase(
+        "rank-8-alternating",
+        (2, 1, 2, 1, 2, 1, 2, 1),
+        (1, 3, 1, 3, 1, 3, 1, 3),
+    ),
     MatrixCase("empty-self", (0, 3), (1, 3)),
     MatrixCase("empty-other", (1, 3), (0, 3)),
 )

@@ -7,6 +7,8 @@
 
 namespace {
 
+// 当前仍是正确性优先的单核版本。VECTOR_BYTES 用于保证 Vector 指令的
+// 计算长度满足 256B 对齐；DATA_COPY_ALIGN_BYTES 对应 GM/UB 搬运的 32B 对齐。
 constexpr uint32_t FIRST_VERSION_BLOCK_DIM = 1;
 constexpr uint32_t VECTOR_BYTES = 256;
 constexpr uint32_t DATA_COPY_ALIGN_BYTES = 32;
@@ -19,8 +21,31 @@ constexpr uint64_t GENERAL_BROADCAST_TILING_KEY = 4;
 constexpr uint64_t SELF_FLAT_REPEAT_TILING_KEY = 5;
 constexpr uint64_t OTHER_FLAT_REPEAT_TILING_KEY = 6;
 
+// Host 侧先按广播形态分类，再通过 tiling key 让 device 侧只执行对应路径。
+// 这样常见形态不必全部退化到逐元素地址计算的 GENERAL 路径。
+enum class BroadcastPattern : uint8_t {
+    SAME_SHAPE,
+    SELF_SCALAR,
+    OTHER_SCALAR,
+    SELF_FLAT_REPEAT,
+    OTHER_FLAT_REPEAT,
+    GENERAL,
+};
+
+struct RightAlignedBroadcastAxis {
+    // selfIndex/otherIndex 为原 tensor 中的轴下标；负数表示该前导轴不存在，
+    // 按 PyTorch 规则视为长度为 1 的广播轴。
+    int64_t selfIndex;
+    int64_t otherIndex;
+    int64_t selfDim;
+    int64_t otherDim;
+    int64_t outputDim;
+};
+
 bool ShapesEqual(const gert::Shape &lhs, const gert::Shape &rhs)
 {
+    // 这里只判断 rank 和每一维是否完全相同，不执行广播对齐。
+    // 完全相同的 shape 可以进入连续搬运的快速路径。
     if (lhs.GetDimNum() != rhs.GetDimNum()) {
         return false;
     }
@@ -34,6 +59,8 @@ bool ShapesEqual(const gert::Shape &lhs, const gert::Shape &rhs)
 
 uint32_t TypeSize(ge::DataType dataType)
 {
+    // tileLength 以“元素个数”为单位，Host 需要先知道元素字节数，才能
+    // 计算 256B Vector 对齐长度以及 16KiB 输入 tile 的最大元素数。
     switch (dataType) {
         case ge::DT_FLOAT16:
         case ge::DT_BF16:
@@ -56,6 +83,8 @@ uint64_t AlignUp(uint64_t value, uint64_t alignment)
 
 bool MultiplyWithoutOverflow(uint64_t lhs, uint64_t rhs, uint64_t &result)
 {
+    // shape 各维连乘可能超过 32 位，因此统一使用 uint64_t，并在乘法前
+    // 检查溢出，避免错误的 totalLength 继续传入 kernel。
     if (lhs != 0 && rhs > std::numeric_limits<uint64_t>::max() / lhs) {
         return false;
     }
@@ -65,6 +94,8 @@ bool MultiplyWithoutOverflow(uint64_t lhs, uint64_t rhs, uint64_t &result)
 
 bool GetShapeLength(const gert::Shape &shape, uint64_t &length)
 {
+    // 任意一维为 0 时 tensor 为空；空 tensor 的逻辑元素数为 0，但仍需
+    // 正常完成 shape inference 和 tiling，kernel 入口随后直接返回。
     bool hasZero = false;
     for (size_t i = 0; i < shape.GetDimNum(); ++i) {
         const int64_t dim = shape.GetDim(i);
@@ -94,6 +125,7 @@ bool GetShapeLength(const gert::Shape &shape, uint64_t &length)
 
 bool GetBroadcastDimension(int64_t selfDim, int64_t otherDim, int64_t &outputDim)
 {
+    // 单轴广播规则：两维相等，或者其中一维为 1；否则 shape 不合法。
     if (selfDim < 0 || otherDim < 0) {
         return false;
     }
@@ -112,10 +144,41 @@ bool GetBroadcastDimension(int64_t selfDim, int64_t otherDim, int64_t &outputDim
     return false;
 }
 
+// PyTorch 广播从尾维开始右对齐。缺失的前导维视为 1；每一对维度必须
+// 相等或至少一侧为 1。例如 [5] 与 [2, 3, 1] 会对齐成
+// [1, 1, 5] 与 [2, 3, 1]，输出 shape 为 [2, 3, 5]。
+bool ResolveRightAlignedBroadcastAxis(
+    const gert::Shape &selfShape,
+    const gert::Shape &otherShape,
+    size_t outputRank,
+    size_t outputIndex,
+    RightAlignedBroadcastAxis &axis)
+{
+    if (outputIndex >= outputRank ||
+        outputRank < selfShape.GetDimNum() ||
+        outputRank < otherShape.GetDimNum()) {
+        return false;
+    }
+
+    axis.selfIndex = static_cast<int64_t>(outputIndex)
+        - static_cast<int64_t>(outputRank - selfShape.GetDimNum());
+    axis.otherIndex = static_cast<int64_t>(outputIndex)
+        - static_cast<int64_t>(outputRank - otherShape.GetDimNum());
+    axis.selfDim = axis.selfIndex < 0
+        ? 1
+        : selfShape.GetDim(static_cast<size_t>(axis.selfIndex));
+    axis.otherDim = axis.otherIndex < 0
+        ? 1
+        : otherShape.GetDim(static_cast<size_t>(axis.otherIndex));
+    return GetBroadcastDimension(axis.selfDim, axis.otherDim, axis.outputDim);
+}
+
 bool GetContiguousStrides(
     const gert::Shape &shape,
     uint64_t strides[GREATER_MAX_DIMS])
 {
+    // 为连续 ND tensor 生成以“元素”为单位的 stride。
+    // 例如 [2, 3, 4] 的 stride 为 [12, 4, 1]。
     uint64_t stride = 1;
     for (size_t i = shape.GetDimNum(); i > 0; --i) {
         const size_t index = i - 1;
@@ -137,6 +200,8 @@ bool BuildBroadcastMetadata(
     const gert::Shape &otherShape,
     GreaterTilingData &tiling)
 {
+    // 该函数生成 kernel 通用广播路径所需的核心元数据：输出 shape、
+    // 两个输入映射到输出各轴后的 stride，以及三个 tensor 的元素总数。
     const size_t selfRank = selfShape.GetDimNum();
     const size_t otherRank = otherShape.GetDimNum();
     const size_t outputRank = std::max(selfRank, otherRank);
@@ -162,33 +227,35 @@ bool BuildBroadcastMetadata(
     tiling.rank = static_cast<uint32_t>(outputRank);
     tiling.totalLength = 1;
     for (uint32_t i = 0; i < GREATER_MAX_DIMS; ++i) {
+        // stride=0 表示该输入在对应输出轴上广播：输出坐标变化时，
+        // 输入地址不前进。未使用的高维槽位也初始化为安全值。
         tiling.outputShape[i] = 1;
         tiling.selfStride[i] = 0;
         tiling.otherStride[i] = 0;
     }
 
     for (size_t outputIndex = 0; outputIndex < outputRank; ++outputIndex) {
-        const int64_t selfIndex = static_cast<int64_t>(outputIndex)
-            - static_cast<int64_t>(outputRank - selfRank);
-        const int64_t otherIndex = static_cast<int64_t>(outputIndex)
-            - static_cast<int64_t>(outputRank - otherRank);
-        const int64_t selfDim = selfIndex < 0 ? 1 : selfShape.GetDim(selfIndex);
-        const int64_t otherDim = otherIndex < 0 ? 1 : otherShape.GetDim(otherIndex);
-        int64_t outputDim = 0;
-        if (!GetBroadcastDimension(selfDim, otherDim, outputDim)) {
+        RightAlignedBroadcastAxis axis{};
+        if (!ResolveRightAlignedBroadcastAxis(
+                selfShape, otherShape, outputRank, outputIndex, axis)) {
             return false;
         }
 
-        tiling.outputShape[outputIndex] = static_cast<uint64_t>(outputDim);
-        if (selfIndex >= 0 && selfDim == outputDim) {
-            tiling.selfStride[outputIndex] = selfContiguousStride[selfIndex];
+        tiling.outputShape[outputIndex] =
+            static_cast<uint64_t>(axis.outputDim);
+        // 输入维度与输出维度相等时保留连续 stride；输入维度为 1 且
+        // 输出维度更大时保持 stride=0，从而表达广播地址复用。
+        if (axis.selfIndex >= 0 && axis.selfDim == axis.outputDim) {
+            tiling.selfStride[outputIndex] =
+                selfContiguousStride[static_cast<size_t>(axis.selfIndex)];
         }
-        if (otherIndex >= 0 && otherDim == outputDim) {
-            tiling.otherStride[outputIndex] = otherContiguousStride[otherIndex];
+        if (axis.otherIndex >= 0 && axis.otherDim == axis.outputDim) {
+            tiling.otherStride[outputIndex] =
+                otherContiguousStride[static_cast<size_t>(axis.otherIndex)];
         }
         if (!MultiplyWithoutOverflow(
                 tiling.totalLength,
-                static_cast<uint64_t>(outputDim),
+                static_cast<uint64_t>(axis.outputDim),
                 tiling.totalLength)) {
             return false;
         }
@@ -201,12 +268,17 @@ bool IsFlatRepeatPattern(
     const GreaterTilingData &tiling,
     const uint64_t inputStride[GREATER_MAX_DIMS])
 {
+    // FlatRepeat 表示输入的完整连续扁平块只需要周期性重复，例如
+    // [64] 广播到 [32, 64]。这种形态可以分段 DataCopy，而无需对每个
+    // 输出元素执行多维除法、取模和 GM GetValue。
     if (inputLength <= 1 || inputLength >= tiling.totalLength) {
         return false;
     }
 
     uint64_t expectedStride = 1;
     bool sawBroadcastDimension = false;
+    // 从尾维向前检查：尾部非广播轴必须连续；一旦遇到广播轴，前面不能
+    // 再出现非广播轴，否则它就不是“完整扁平块周期重复”。
     for (uint32_t dimension = tiling.rank; dimension > 0; --dimension) {
         const uint32_t index = dimension - 1;
         if (tiling.outputShape[index] <= 1) {
@@ -229,18 +301,81 @@ bool IsFlatRepeatPattern(
     return sawBroadcastDimension && expectedStride == inputLength;
 }
 
+BroadcastPattern ClassifyBroadcastPattern(
+    bool shapesEqual,
+    const GreaterTilingData &tiling,
+    uint32_t typeSize)
+{
+    // 分类顺序由最便宜、最常见的路径到最通用路径。Scalar 必须先于
+    // FlatRepeat 判断；GENERAL 是所有合法但无法整块重复的保底实现。
+    if (shapesEqual) {
+        return BroadcastPattern::SAME_SHAPE;
+    }
+    if (tiling.selfLength == 1) {
+        return BroadcastPattern::SELF_SCALAR;
+    }
+    if (tiling.otherLength == 1) {
+        return BroadcastPattern::OTHER_SCALAR;
+    }
+
+    const uint64_t alignedElements = DATA_COPY_ALIGN_BYTES / typeSize;
+    // FlatRepeat 当前要求被重复块满足 32B 对齐，避免分段搬运时制造大量
+    // 非对齐片段。另一个输入必须与输出等长，才能直接按 output offset 搬运。
+    if (tiling.otherLength == tiling.totalLength &&
+        tiling.selfLength % alignedElements == 0 &&
+        IsFlatRepeatPattern(
+            tiling.selfLength, tiling, tiling.selfStride)) {
+        return BroadcastPattern::SELF_FLAT_REPEAT;
+    }
+    if (tiling.selfLength == tiling.totalLength &&
+        tiling.otherLength % alignedElements == 0 &&
+        IsFlatRepeatPattern(
+            tiling.otherLength, tiling, tiling.otherStride)) {
+        return BroadcastPattern::OTHER_FLAT_REPEAT;
+    }
+    return BroadcastPattern::GENERAL;
+}
+
+uint64_t GetTilingKey(
+    BroadcastPattern pattern,
+    bool useAlignedOneTile)
+{
+    // SAME_SHAPE 还会继续区分“对齐且单 tile”和普通多 tile；其他广播
+    // pattern 与 device 侧 Process* 方法一一对应。
+    switch (pattern) {
+        case BroadcastPattern::SAME_SHAPE:
+            return useAlignedOneTile
+                ? ALIGNED_ONE_TILE_TILING_KEY
+                : GENERAL_TILING_KEY;
+        case BroadcastPattern::SELF_SCALAR:
+            return SELF_SCALAR_BROADCAST_TILING_KEY;
+        case BroadcastPattern::OTHER_SCALAR:
+            return OTHER_SCALAR_BROADCAST_TILING_KEY;
+        case BroadcastPattern::SELF_FLAT_REPEAT:
+            return SELF_FLAT_REPEAT_TILING_KEY;
+        case BroadcastPattern::OTHER_FLAT_REPEAT:
+            return OTHER_FLAT_REPEAT_TILING_KEY;
+        case BroadcastPattern::GENERAL:
+        default:
+            return GENERAL_BROADCAST_TILING_KEY;
+    }
+}
+
 }  // namespace
 
 namespace optiling {
 
 static ge::graphStatus TilingFunc(gert::TilingContext *context)
 {
+    // TilingFunc 在 Host 上执行：校验 dtype/shape、准备广播元数据、计算
+    // UB tile 大小并选择 tiling key。它不执行实际 Greater 比较。
     const gert::Shape &selfShape = context->GetInputShape(0)->GetOriginShape();
     const gert::Shape &otherShape = context->GetInputShape(1)->GetOriginShape();
 
     const ge::DataType selfType = context->GetInputDesc(0)->GetDataType();
     const ge::DataType otherType = context->GetInputDesc(1)->GetDataType();
     if (selfType != otherType) {
+        // 赛题约束要求两个输入同类型，mixed dtype 不在本算子内做类型提升。
         return ge::GRAPH_FAILED;
     }
 
@@ -256,13 +391,14 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
 
     const uint64_t totalLength = tiling->totalLength;
     const bool shapesEqual = ShapesEqual(selfShape, otherShape);
+    const BroadcastPattern pattern =
+        ClassifyBroadcastPattern(shapesEqual, *tiling, typeSize);
 
-    // Empty tensors still need successful shape/tiling inference, but the
-    // kernel entry returns before touching GM or allocating UB buffers.
+    // 空 tensor 仍然需要成功完成 shape/tiling 推导，但 kernel 入口会在
+    // 访问 GM 或分配 UB 之前直接返回。
     if (totalLength == 0) {
         tiling->tileLength = 0;
-        context->SetTilingKey(
-            shapesEqual ? GENERAL_TILING_KEY : GENERAL_BROADCAST_TILING_KEY);
+        context->SetTilingKey(GetTilingKey(pattern, false));
         context->SetBlockDim(FIRST_VERSION_BLOCK_DIM);
         size_t *workspaceSizes = context->GetWorkspaceSizes(1);
         workspaceSizes[0] = 0;
@@ -271,6 +407,8 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
 
     const uint32_t vectorElements = VECTOR_BYTES / typeSize;
     const uint32_t maxTileElements = MAX_INPUT_TILE_BYTES / typeSize;
+    // logicalTileLength 是真实需要处理的元素数；tileLength 向上补到
+    // 256B 对齐。尾部补齐只存在于 UB，GM 搬运仍严格使用 validLength。
     const uint64_t logicalTileLength = std::min<uint64_t>(totalLength, maxTileElements);
     const uint32_t tileLength = static_cast<uint32_t>(
         AlignUp(logicalTileLength, vectorElements));
@@ -284,28 +422,9 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     const bool useAlignedOneTile = shapesEqual &&
         totalLength == tileLength && inputBytesAligned && outputBytesAligned;
 
-    uint64_t tilingKey = GENERAL_BROADCAST_TILING_KEY;
-    if (shapesEqual) {
-        tilingKey = useAlignedOneTile
-            ? ALIGNED_ONE_TILE_TILING_KEY
-            : GENERAL_TILING_KEY;
-    } else if (tiling->selfLength == 1) {
-        tilingKey = SELF_SCALAR_BROADCAST_TILING_KEY;
-    } else if (tiling->otherLength == 1) {
-        tilingKey = OTHER_SCALAR_BROADCAST_TILING_KEY;
-    } else if (tiling->otherLength == totalLength &&
-               tiling->selfLength % (DATA_COPY_ALIGN_BYTES / typeSize) == 0 &&
-               IsFlatRepeatPattern(
-                   tiling->selfLength, *tiling, tiling->selfStride)) {
-        tilingKey = SELF_FLAT_REPEAT_TILING_KEY;
-    } else if (tiling->selfLength == totalLength &&
-               tiling->otherLength % (DATA_COPY_ALIGN_BYTES / typeSize) == 0 &&
-               IsFlatRepeatPattern(
-                   tiling->otherLength, *tiling, tiling->otherStride)) {
-        tilingKey = OTHER_FLAT_REPEAT_TILING_KEY;
-    }
-
-    context->SetTilingKey(tilingKey);
+    // 目前先固定单核，后续多核版本需要在 tiling data 中补充每核起点、
+    // 普通核长度和尾核长度，而不能只修改 SetBlockDim。
+    context->SetTilingKey(GetTilingKey(pattern, useAlignedOneTile));
     context->SetBlockDim(FIRST_VERSION_BLOCK_DIM);
     size_t *workspaceSizes = context->GetWorkspaceSizes(1);
     workspaceSizes[0] = 0;
@@ -318,6 +437,8 @@ namespace ge {
 
 static graphStatus InferShape(gert::InferShapeContext *context)
 {
+    // 输出 rank 取两输入 rank 的最大值，然后逐轴复用与 tiling 完全相同的
+    // 尾维右对齐规则，避免“推导成功但 kernel metadata 不一致”。
     const gert::Shape *selfShape = context->GetInputShape(0);
     const gert::Shape *otherShape = context->GetInputShape(1);
     gert::Shape *outputShape = context->GetOutputShape(0);
@@ -331,24 +452,19 @@ static graphStatus InferShape(gert::InferShapeContext *context)
     outputShape->SetDimNum(outputRank);
 
     for (size_t outputIndex = 0; outputIndex < outputRank; ++outputIndex) {
-        const int64_t selfIndex = static_cast<int64_t>(outputIndex)
-            - static_cast<int64_t>(outputRank - selfRank);
-        const int64_t otherIndex = static_cast<int64_t>(outputIndex)
-            - static_cast<int64_t>(outputRank - otherRank);
-        const int64_t selfDim = selfIndex < 0 ? 1 : selfShape->GetDim(selfIndex);
-        const int64_t otherDim = otherIndex < 0 ? 1 : otherShape->GetDim(otherIndex);
-
-        int64_t outputDim = 0;
-        if (!GetBroadcastDimension(selfDim, otherDim, outputDim)) {
+        RightAlignedBroadcastAxis axis{};
+        if (!ResolveRightAlignedBroadcastAxis(
+                *selfShape, *otherShape, outputRank, outputIndex, axis)) {
             return GRAPH_FAILED;
         }
-        outputShape->SetDim(outputIndex, outputDim);
+        outputShape->SetDim(outputIndex, axis.outputDim);
     }
     return GRAPH_SUCCESS;
 }
 
 static graphStatus InferDataType(gert::InferDataTypeContext *context)
 {
+    // Greater 的输出逻辑类型始终为 bool；底层 GM 中按 1 字节 uint8_t 落盘。
     if (context->GetInputDataType(0) != context->GetInputDataType(1)) {
         return GRAPH_FAILED;
     }
@@ -364,6 +480,8 @@ class Greater : public OpDef {
 public:
     explicit Greater(const char *name) : OpDef(name)
     {
+        // DataType/Format 列表按位置配对：每个输入 dtype 都对应一个 bool
+        // 输出配置。Kernel 中再由 DTYPE_SELF 实例化相应的比较策略。
         this->Input("self")
             .ParamType(REQUIRED)
             .DataType({
