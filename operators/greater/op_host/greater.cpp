@@ -34,13 +34,19 @@ bool ShapesEqual(const gert::Shape &lhs, const gert::Shape &rhs)
 
 uint32_t TypeSize(ge::DataType dataType)
 {
-    if (dataType == ge::DT_FLOAT16) {
-        return sizeof(uint16_t);
+    switch (dataType) {
+        case ge::DT_FLOAT16:
+        case ge::DT_BF16:
+            return sizeof(uint16_t);
+        case ge::DT_FLOAT:
+            return sizeof(float);
+        case ge::DT_INT32:
+            return sizeof(int32_t);
+        case ge::DT_INT8:
+            return sizeof(int8_t);
+        default:
+            return 0;
     }
-    if (dataType == ge::DT_FLOAT) {
-        return sizeof(float);
-    }
-    return 0;
 }
 
 uint64_t AlignUp(uint64_t value, uint64_t alignment)
@@ -360,16 +366,46 @@ public:
     {
         this->Input("self")
             .ParamType(REQUIRED)
-            .DataType({ge::DT_FLOAT16, ge::DT_FLOAT})
-            .Format({ge::FORMAT_ND, ge::FORMAT_ND});
+            .DataType({
+                ge::DT_FLOAT16,
+                ge::DT_FLOAT,
+                ge::DT_BF16,
+                ge::DT_INT32,
+                ge::DT_INT8})
+            .Format({
+                ge::FORMAT_ND,
+                ge::FORMAT_ND,
+                ge::FORMAT_ND,
+                ge::FORMAT_ND,
+                ge::FORMAT_ND});
         this->Input("other")
             .ParamType(REQUIRED)
-            .DataType({ge::DT_FLOAT16, ge::DT_FLOAT})
-            .Format({ge::FORMAT_ND, ge::FORMAT_ND});
+            .DataType({
+                ge::DT_FLOAT16,
+                ge::DT_FLOAT,
+                ge::DT_BF16,
+                ge::DT_INT32,
+                ge::DT_INT8})
+            .Format({
+                ge::FORMAT_ND,
+                ge::FORMAT_ND,
+                ge::FORMAT_ND,
+                ge::FORMAT_ND,
+                ge::FORMAT_ND});
         this->Output("output")
             .ParamType(REQUIRED)
-            .DataType({ge::DT_BOOL, ge::DT_BOOL})
-            .Format({ge::FORMAT_ND, ge::FORMAT_ND});
+            .DataType({
+                ge::DT_BOOL,
+                ge::DT_BOOL,
+                ge::DT_BOOL,
+                ge::DT_BOOL,
+                ge::DT_BOOL})
+            .Format({
+                ge::FORMAT_ND,
+                ge::FORMAT_ND,
+                ge::FORMAT_ND,
+                ge::FORMAT_ND,
+                ge::FORMAT_ND});
 
         this->SetInferShape(ge::InferShape).SetInferDataType(ge::InferDataType);
         this->AICore()

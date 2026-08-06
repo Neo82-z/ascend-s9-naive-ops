@@ -6,6 +6,42 @@ namespace greater_kernel {
 constexpr uint32_t BUFFER_NUM = 1;
 constexpr uint32_t UB_ALIGN_BYTES = 32;
 
+template <typename T>
+struct ComparePolicy {
+    using ComputeType = T;
+    static constexpr bool NEED_CAST = false;
+    static constexpr bool USE_EXACT_SCALAR = false;
+};
+
+template <>
+struct ComparePolicy<bfloat16_t> {
+    // BF16 -> FP32 is exact because BF16 has the same exponent width and a
+    // strict subset of FP32's significand bits. Inf/NaN ordering semantics are
+    // therefore preserved by the conversion.
+    using ComputeType = float;
+    static constexpr bool NEED_CAST = true;
+    static constexpr bool USE_EXACT_SCALAR = false;
+};
+
+template <>
+struct ComparePolicy<int8_t> {
+    // Every int8 value is exactly representable as half.
+    using ComputeType = half;
+    static constexpr bool NEED_CAST = true;
+    static constexpr bool USE_EXACT_SCALAR = false;
+};
+
+template <>
+struct ComparePolicy<int32_t> {
+    // Compare(GT) on Atlas A2 does not support int32. Do not cast to FP32:
+    // distinct int32 values above 2^24 may collapse to the same float. This
+    // correctness-first fallback is deliberately scalar and will be optimized
+    // separately after the five-dtype contract is validated.
+    using ComputeType = int32_t;
+    static constexpr bool NEED_CAST = false;
+    static constexpr bool USE_EXACT_SCALAR = true;
+};
+
 __aicore__ inline uint32_t AlignUp(uint32_t value, uint32_t alignment)
 {
     return (value + alignment - 1U) / alignment * alignment;
@@ -23,6 +59,9 @@ public:
         uint64_t totalLength,
         uint32_t tileLength)
     {
+        using Policy = ComparePolicy<T>;
+        using ComputeType = typename Policy::ComputeType;
+
         this->selfLength = selfLength;
         this->otherLength = otherLength;
         this->totalLength = totalLength;
@@ -33,25 +72,35 @@ public:
         outputGm.SetGlobalBuffer((__gm__ uint8_t *)output, totalLength);
 
         const uint32_t inputBytes = tileLength * sizeof(T);
-        const uint32_t maskBytes = AlignUp((tileLength + 7U) / 8U, UB_ALIGN_BYTES);
-        const uint32_t selectBytes = tileLength * sizeof(half);
         const uint32_t outputBytes = AlignUp(tileLength, UB_ALIGN_BYTES);
 
-        // UB budget for one tile:
-        //   2 * inputBytes + 2 * selectBytes + maskBytes + outputBytes.
-        // Select materializes boolean values through half because dav-c220 has
-        // no direct float-to-uint8 Cast path.
         pipe.InitBuffer(selfQueue, BUFFER_NUM, inputBytes);
         pipe.InitBuffer(otherQueue, BUFFER_NUM, inputBytes);
         pipe.InitBuffer(outputQueue, BUFFER_NUM, outputBytes);
-        pipe.InitBuffer(maskBuffer, maskBytes);
-        pipe.InitBuffer(onesBuffer, selectBytes);
-        pipe.InitBuffer(selectBuffer, selectBytes);
 
-        AscendC::Duplicate(
-            onesBuffer.Get<half>(),
-            static_cast<half>(1),
-            tileLength);
+        if constexpr (!Policy::USE_EXACT_SCALAR) {
+            const uint32_t maskBytes =
+                AlignUp((tileLength + 7U) / 8U, UB_ALIGN_BYTES);
+            const uint32_t selectBytes = tileLength * sizeof(half);
+
+            // Compare returns a packed bit mask. Select expands it to half
+            // 0/1 values, then Cast materializes the bool/uint8 output.
+            pipe.InitBuffer(maskBuffer, maskBytes);
+            pipe.InitBuffer(onesBuffer, selectBytes);
+            pipe.InitBuffer(selectBuffer, selectBytes);
+            AscendC::Duplicate(
+                onesBuffer.Get<half>(),
+                static_cast<half>(1),
+                tileLength);
+        }
+
+        if constexpr (Policy::NEED_CAST) {
+            // Worst case is int8: 178 KiB total UB for a 16 KiB input tile,
+            // including two half conversion buffers and mask/select/output.
+            const uint32_t computeBytes = tileLength * sizeof(ComputeType);
+            pipe.InitBuffer(selfComputeBuffer, computeBytes);
+            pipe.InitBuffer(otherComputeBuffer, computeBytes);
+        }
     }
 
     __aicore__ inline void InitBroadcastMetadata(
@@ -367,34 +416,71 @@ private:
 
     __aicore__ inline void Compute()
     {
+        using Policy = ComparePolicy<T>;
+        using ComputeType = typename Policy::ComputeType;
+
         AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
         AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
         AscendC::LocalTensor<uint8_t> outputLocal = outputQueue.AllocTensor<uint8_t>();
-        AscendC::LocalTensor<uint8_t> maskLocal = maskBuffer.Get<uint8_t>();
-        AscendC::LocalTensor<half> onesLocal = onesBuffer.Get<half>();
-        AscendC::LocalTensor<half> selectLocal = selectBuffer.Get<half>();
 
-        // The count overload requires 256-byte-aligned input storage on 910B.
-        // tileLength is aligned by the host. For the logical tail, DataCopyPad
-        // touches only valid GM bytes while the Vector stage stays inside UB.
-        AscendC::Compare(
-            maskLocal,
-            selfLocal,
-            otherLocal,
-            AscendC::CMPMODE::GT,
-            tileLength);
-        AscendC::Select(
-            selectLocal,
-            maskLocal,
-            onesLocal,
-            static_cast<half>(0),
-            AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
-            tileLength);
-        AscendC::Cast(
-            outputLocal,
-            selectLocal,
-            AscendC::RoundMode::CAST_NONE,
-            tileLength);
+        if constexpr (Policy::USE_EXACT_SCALAR) {
+            for (uint32_t i = 0; i < tileLength; ++i) {
+                outputLocal.SetValue(
+                    i,
+                    static_cast<uint8_t>(
+                        selfLocal.GetValue(i) > otherLocal.GetValue(i)));
+            }
+        } else {
+            AscendC::LocalTensor<uint8_t> maskLocal = maskBuffer.Get<uint8_t>();
+
+            // The count overload requires 256-byte-aligned compute storage on
+            // 910B. Host tiling aligns tileLength for the input type; the BF16
+            // and int8 conversion widths remain multiples of 256 bytes too.
+            if constexpr (Policy::NEED_CAST) {
+                AscendC::LocalTensor<ComputeType> selfCompute =
+                    selfComputeBuffer.Get<ComputeType>();
+                AscendC::LocalTensor<ComputeType> otherCompute =
+                    otherComputeBuffer.Get<ComputeType>();
+                AscendC::Cast(
+                    selfCompute,
+                    selfLocal,
+                    AscendC::RoundMode::CAST_NONE,
+                    tileLength);
+                AscendC::Cast(
+                    otherCompute,
+                    otherLocal,
+                    AscendC::RoundMode::CAST_NONE,
+                    tileLength);
+                AscendC::Compare(
+                    maskLocal,
+                    selfCompute,
+                    otherCompute,
+                    AscendC::CMPMODE::GT,
+                    tileLength);
+            } else {
+                AscendC::Compare(
+                    maskLocal,
+                    selfLocal,
+                    otherLocal,
+                    AscendC::CMPMODE::GT,
+                    tileLength);
+            }
+
+            AscendC::LocalTensor<half> onesLocal = onesBuffer.Get<half>();
+            AscendC::LocalTensor<half> selectLocal = selectBuffer.Get<half>();
+            AscendC::Select(
+                selectLocal,
+                maskLocal,
+                onesLocal,
+                static_cast<half>(0),
+                AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
+                tileLength);
+            AscendC::Cast(
+                outputLocal,
+                selectLocal,
+                AscendC::RoundMode::CAST_NONE,
+                tileLength);
+        }
 
         outputQueue.EnQue(outputLocal);
         selfQueue.FreeTensor(selfLocal);
@@ -425,6 +511,8 @@ private:
     AscendC::TBuf<AscendC::TPosition::VECCALC> maskBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> onesBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> selectBuffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> selfComputeBuffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> otherComputeBuffer;
     AscendC::GlobalTensor<T> selfGm;
     AscendC::GlobalTensor<T> otherGm;
     AscendC::GlobalTensor<uint8_t> outputGm;

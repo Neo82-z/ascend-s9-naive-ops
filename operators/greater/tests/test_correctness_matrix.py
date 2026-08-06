@@ -116,6 +116,9 @@ BOUNDARY_LENGTHS = (
     8191,
     8192,
     8193,
+    16383,
+    16384,
+    16385,
     16387,
 )
 
@@ -171,10 +174,22 @@ def make_tensor(
     base = torch.arange(count, dtype=torch.float32).reshape(shape)
     tensor = (((base * multiplier + offset) % 97) - 48).to(dtype)
     flat = tensor.reshape(-1)
-    if count > 3:
+    if tensor.is_floating_point() and count > 3:
         flat[1] = float("inf")
         flat[2] = float("-inf")
         flat[3] = float("nan")
+    elif dtype == torch.int32 and count > 7:
+        # These pairs detect an incorrect int32 -> FP32 comparison path: FP32
+        # cannot distinguish every adjacent integer above 2^24.
+        flat[1] = torch.iinfo(torch.int32).min
+        flat[2] = torch.iinfo(torch.int32).max
+        flat[3] = 2**24
+        flat[4] = 2**24 + 1
+        flat[5] = -(2**24)
+        flat[6] = -(2**24) - 1
+    elif dtype == torch.int8 and count > 3:
+        flat[1] = torch.iinfo(torch.int8).min
+        flat[2] = torch.iinfo(torch.int8).max
     return tensor
 
 
@@ -185,6 +200,24 @@ def make_inputs(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     self_cpu = make_tensor(self_shape, dtype, multiplier=5, offset=3)
     other_cpu = make_tensor(other_shape, dtype, multiplier=7, offset=11)
+
+    if (
+        dtype == torch.int32
+        and self_shape == other_shape
+        and element_count(self_shape) > 7
+    ):
+        # Adjacent values above 2^24 collapse when converted to FP32. Keep the
+        # pairs at matching positions so this test rejects that lossy shortcut.
+        self_flat = self_cpu.reshape(-1)
+        other_flat = other_cpu.reshape(-1)
+        self_flat[1], other_flat[1] = 2**24 + 1, 2**24
+        self_flat[2], other_flat[2] = 2**24, 2**24 + 1
+        self_flat[3], other_flat[3] = -(2**24), -(2**24) - 1
+        self_flat[4], other_flat[4] = -(2**24) - 1, -(2**24)
+        self_flat[5], other_flat[5] = (
+            torch.iinfo(torch.int32).max,
+            torch.iinfo(torch.int32).min,
+        )
 
     # Exercise equality in the same-shape path without mutating broadcast
     # inputs whose first elements may cover many output positions.
@@ -220,7 +253,13 @@ def main() -> int:
     print(f"custom op-api loaded: {custom_opapi._name}")
     print(f"custom_ops_lib origin: {getattr(custom_ops_lib, '__file__', 'unknown')}")
     cases = tuple(selected_cases(args.quick))
-    dtypes = (torch.float16, torch.float32)
+    dtypes = (
+        torch.float16,
+        torch.float32,
+        torch.bfloat16,
+        torch.int32,
+        torch.int8,
+    )
     passed = 0
 
     for dtype in dtypes:
