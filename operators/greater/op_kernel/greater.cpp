@@ -14,6 +14,7 @@ struct ComparePolicy {
     using ComputeType = T;
     static constexpr bool NEED_CAST = false;
     static constexpr bool USE_EXACT_SCALAR = false;
+    static constexpr bool USE_SCALAR_FILL = false;
 };
 
 template <>
@@ -23,6 +24,7 @@ struct ComparePolicy<bfloat16_t> {
     using ComputeType = float;
     static constexpr bool NEED_CAST = true;
     static constexpr bool USE_EXACT_SCALAR = false;
+    static constexpr bool USE_SCALAR_FILL = false;
 };
 
 template <>
@@ -31,6 +33,9 @@ struct ComparePolicy<int8_t> {
     using ComputeType = half;
     static constexpr bool NEED_CAST = true;
     static constexpr bool USE_EXACT_SCALAR = false;
+    // Atlas A2/Ascend 910B 的 Vector Duplicate 不支持 int8_t 输出。
+    // 标量广播先用精确的 SetValue 填充输入 UB，后续仍 Cast 到 half 比较。
+    static constexpr bool USE_SCALAR_FILL = true;
 };
 
 template <>
@@ -42,6 +47,7 @@ struct ComparePolicy<int32_t> {
     using ComputeType = int32_t;
     static constexpr bool NEED_CAST = false;
     static constexpr bool USE_EXACT_SCALAR = true;
+    static constexpr bool USE_SCALAR_FILL = false;
 };
 
 __aicore__ inline uint32_t AlignUp(uint32_t value, uint32_t alignment)
@@ -260,6 +266,22 @@ public:
     }
 
 private:
+    __aicore__ inline void FillBroadcastScalar(
+        AscendC::LocalTensor<T> destination,
+        T value)
+    {
+        using Policy = ComparePolicy<T>;
+        if constexpr (Policy::USE_SCALAR_FILL) {
+            // int8_t 不在 Duplicate 的支持列表中。这里填满 tileLength，
+            // 包括 Vector 对齐补位；CopyOut 仍只写 validLength 个结果。
+            for (uint32_t i = 0; i < tileLength; ++i) {
+                destination.SetValue(i, value);
+            }
+        } else {
+            AscendC::Duplicate(destination, value, tileLength);
+        }
+    }
+
     __aicore__ inline void CopyInAlignedOneTile()
     {
         // AllocTensor 从队列池取得 UB tensor；EnQue 表示 MTE2 已生产完成，
@@ -304,8 +326,9 @@ private:
         AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
         AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
 
-        // Scalar 值只从 GM 读取一次，再由 Vector Duplicate 填满整个 UB tile。
-        AscendC::Duplicate(selfLocal, selfGm.GetValue(0), tileLength);
+        // Scalar 值只从 GM 读取一次。常规类型由 Vector Duplicate 展开，
+        // int8_t 则由 FillBroadcastScalar 的精确保底路径填充。
+        FillBroadcastScalar(selfLocal, selfGm.GetValue(0));
         AscendC::DataCopyExtParams copyParams{
             1,
             validLength * static_cast<uint32_t>(sizeof(T)),
@@ -336,7 +359,7 @@ private:
         };
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
         AscendC::DataCopyPad(selfLocal, selfGm[offset], copyParams, padParams);
-        AscendC::Duplicate(otherLocal, otherGm.GetValue(0), tileLength);
+        FillBroadcastScalar(otherLocal, otherGm.GetValue(0));
 
         selfQueue.EnQue(selfLocal);
         otherQueue.EnQue(otherLocal);
