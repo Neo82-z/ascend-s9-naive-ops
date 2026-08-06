@@ -55,11 +55,13 @@
     "aivector compute usage lower than 20%"
   ],
   "accuracy_evidence": {
+    "total_case_count": 275,
+    "case_count_per_dtype": 55,
     "fp16_quick_and_large": "pass",
     "fp32_quick_and_large": "pass",
     "bf16_large_same_shape": "pass",
     "int8_large_scalar_broadcast": "pass",
-    "full_five_dtype_matrix": "pending"
+    "full_five_dtype_matrix": "pass"
   },
   "raw_evidence": {
     "git_ignored_server_path": "profiles/greater/multicore-fp16-20260806T125748Z/OPPROF_20260806205748_UNNGPZECGBZXIWKE",

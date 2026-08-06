@@ -15,7 +15,7 @@
 | dtype / shape | FP16, `[2024, 3000]` 与 `[2024, 3000]` |
 | output elements | 6,072,000 |
 | queue depth | 1 |
-| accuracy | pass |
+| full correctness matrix | **275 / 275 pass** |
 
 性能探针报告 `worktree=dirty`。本次已知脏文件来自测试与结果记录，但原始探针没有
 保存 `git diff`，因此后续正式对比应先确认算子源码与上述 commit 一致。
@@ -87,11 +87,11 @@ msprof 自动提示：MTE2、MTE3 active bandwidth 均低于 80%，Vector usage 
 
 当前已观察到的设备正确性证据：
 
-- FP16 quick + large shape 集合通过。
-- FP32 quick + large shape 集合通过。
-- BF16 `[2024, 3000]` same-shape 通过。
-- INT8 `[2024, 3000]` 与 scalar 广播通过。
-- 完整五 dtype correctness matrix 尚需在该包上重新跑完，不能据此记录宣称全覆盖。
+- FP16、FP32、BF16、INT32、INT8 各 55 个用例，共 **275 / 275** 通过。
+- 覆盖 rank-0 scalar、空 tensor、非对齐长度、tile 边界、尾维右对齐广播、
+  alternating/rank-8 广播，以及五组大 shape。
+- INT32 用例包含超过 `2^24` 的相邻整数，验证没有错误地经 FP32 比较。
+- 浮点用例包含 Inf、-Inf 和 NaN。
 
 ## 原始证据与复现
 
@@ -119,6 +119,6 @@ msprof op \
 
 ## 下一实验
 
-先把完整五 dtype correctness matrix 跑完，再只改变一个变量：为 FP16
+当前版本可以提交官方隐藏 case。取得有效榜单结果后，再只改变一个变量：为 FP16
 same-shape 多 tile 路径评估双缓冲。BF16 和 INT8 有额外 Cast buffer，不能在没有
 UB 预算和真机编译的情况下统一把 `BUFFER_NUM` 改为 2。
