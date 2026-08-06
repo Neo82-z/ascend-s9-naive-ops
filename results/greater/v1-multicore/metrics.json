@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "operator": "Greater",
+  "experiment": "v1-multicore",
+  "profile_commit": "4a366694b9309e6e6e0fb912bb59a0d8518a24c4",
+  "worktree_reported_by_probe": "dirty",
+  "environment": {
+    "device": "Ascend 910B4",
+    "cann": "8.5.0",
+    "compile_target": "ascend910b",
+    "current_frequency_mhz": 1650,
+    "rated_frequency_mhz": 1650
+  },
+  "input": {
+    "dtype": "float16",
+    "self_shape": [2024, 3000],
+    "other_shape": [2024, 3000],
+    "output_elements": 6072000,
+    "accuracy": "pass"
+  },
+  "tiling": {
+    "block_dim": 40,
+    "queue_depth": 1,
+    "tile_length_elements": 8192,
+    "normal_block_length_elements": 151808,
+    "final_block_length_elements": 151488,
+    "normal_block_full_tiles": 18,
+    "normal_block_tail_elements": 4352,
+    "final_block_full_tiles": 18,
+    "final_block_tail_elements": 4032
+  },
+  "profile": {
+    "metric": "PipeUtilization",
+    "task_duration_us": 38.48077,
+    "profile_warmup_count": 5,
+    "block_dim": 40,
+    "kernel": "Greater_0be8981c4e1d312ebe09a9b4a1e6ad7e_0",
+    "op_type": "vector"
+  },
+  "per_core_aiv_time_us": {
+    "minimum": 34.150303,
+    "median": 35.870001,
+    "mean": 36.005546,
+    "maximum": 37.823029
+  },
+  "derived": {
+    "minimum_algorithmic_traffic_bytes": 30360000,
+    "minimum_traffic_throughput_gb_s": 788.965501,
+    "element_throughput_g_elements_s": 157.7931,
+    "per_core_time_range_over_mean": 0.102004
+  },
+  "profiler_warnings": [
+    "MTE2 bandwidth utilization lower than 80% when active",
+    "MTE3 bandwidth utilization lower than 80% when active",
+    "aivector compute usage lower than 20%"
+  ],
+  "accuracy_evidence": {
+    "fp16_quick_and_large": "pass",
+    "fp32_quick_and_large": "pass",
+    "bf16_large_same_shape": "pass",
+    "int8_large_scalar_broadcast": "pass",
+    "full_five_dtype_matrix": "pending"
+  },
+  "raw_evidence": {
+    "git_ignored_server_path": "profiles/greater/multicore-fp16-20260806T125748Z/OPPROF_20260806205748_UNNGPZECGBZXIWKE",
+    "sha256": null
+  }
+}

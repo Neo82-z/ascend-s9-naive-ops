@@ -14,3 +14,5 @@
 已冻结的实验记录：
 
 - [`v0`](v0/README.md): 单核、单 buffer、同形状 FP16/FP32 correctness baseline。
+- [`v1-multicore`](v1-multicore/README.md): 40 AIV、单 buffer、FP16
+  `[2024, 3000]` 大 shape 多核基线。
