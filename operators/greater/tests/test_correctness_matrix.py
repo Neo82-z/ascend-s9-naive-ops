@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Device correctness matrix for Greater, including PyTorch broadcasting.
+
+Run this from the organizer's Greater case directory so its built
+``custom_ops_lib`` module is importable. This is an accuracy probe, not a
+benchmark; the official runner remains authoritative for timing.
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+from typing import Iterable
+
+import torch
+import torch_npu  # noqa: F401 - registers the NPU backend
+
+import custom_ops_lib
+
+
+@dataclass(frozen=True)
+class MatrixCase:
+    name: str
+    self_shape: tuple[int, ...]
+    other_shape: tuple[int, ...]
+
+
+SAME_SHAPE_CASES = (
+    MatrixCase("scalar", (), ()),
+    MatrixCase("empty-1d", (0,), (0,)),
+    MatrixCase("empty-3d", (2, 0, 3), (2, 0, 3)),
+    MatrixCase("visible-case", (32, 64), (32, 64)),
+    MatrixCase("multi-rank", (2, 3, 5, 7), (2, 3, 5, 7)),
+)
+
+BROADCAST_CASES = (
+    MatrixCase("self-rank0-scalar", (), (33,)),
+    MatrixCase("other-rank0-scalar", (33,), ()),
+    MatrixCase("self-size1-scalar", (1,), (33,)),
+    MatrixCase("other-size1-scalar", (33,), (1,)),
+    MatrixCase("row-vector", (32, 64), (64,)),
+    MatrixCase("reverse-row-vector", (64,), (32, 64)),
+    MatrixCase("unaligned-row-vector", (5, 33), (33,)),
+    MatrixCase("multi-tile-row-vector", (200, 48), (48,)),
+    MatrixCase("column-vector", (32, 1), (1, 64)),
+    MatrixCase("rank-mismatch", (2, 3, 1), (1, 4)),
+    MatrixCase("two-sided", (1, 3, 1), (2, 1, 5)),
+    MatrixCase("alternating", (2, 1, 4), (1, 3, 1)),
+    MatrixCase("empty-self", (0, 3), (1, 3)),
+    MatrixCase("empty-other", (1, 3), (0, 3)),
+)
+
+# These lengths cross output 32-byte alignment, vector repeat boundaries, and
+# the FP32 (4096 elements) / FP16 (8192 elements) tile boundaries.
+BOUNDARY_LENGTHS = (
+    1,
+    7,
+    8,
+    15,
+    16,
+    31,
+    32,
+    33,
+    63,
+    64,
+    65,
+    127,
+    128,
+    129,
+    2047,
+    2048,
+    2049,
+    4095,
+    4096,
+    4097,
+    8191,
+    8192,
+    8193,
+    16387,
+)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--quick",
+        action="store_true",
+        help="run a smoke subset before the full correctness matrix",
+    )
+    return parser.parse_args()
+
+
+def selected_cases(quick: bool) -> Iterable[MatrixCase]:
+    if quick:
+        yield MatrixCase("scalar", (), ())
+        yield MatrixCase("empty-broadcast", (0, 3), (1, 3))
+        yield MatrixCase("visible-case", (32, 64), (32, 64))
+        yield MatrixCase("unaligned", (33,), (33,))
+        yield MatrixCase("self-scalar", (), (33,))
+        yield MatrixCase("other-scalar", (33,), ())
+        yield MatrixCase("row-vector", (32, 64), (64,))
+        yield MatrixCase("multi-tile-row-vector", (200, 48), (48,))
+        yield MatrixCase("two-sided", (1, 3, 1), (2, 1, 5))
+        yield MatrixCase("fp32-tile-tail", (4097,), (4097,))
+        yield MatrixCase("fp16-tile-tail", (8193,), (8193,))
+        return
+
+    yield from SAME_SHAPE_CASES
+    yield from BROADCAST_CASES
+    for length in BOUNDARY_LENGTHS:
+        yield MatrixCase(f"length-{length}", (length,), (length,))
+
+
+def element_count(shape: tuple[int, ...]) -> int:
+    count = 1
+    for dim in shape:
+        count *= dim
+    return count
+
+
+def make_tensor(
+    shape: tuple[int, ...],
+    dtype: torch.dtype,
+    multiplier: int,
+    offset: int,
+) -> torch.Tensor:
+    count = element_count(shape)
+    if count == 0:
+        return torch.empty(shape, dtype=dtype)
+
+    base = torch.arange(count, dtype=torch.float32).reshape(shape)
+    tensor = (((base * multiplier + offset) % 97) - 48).to(dtype)
+    flat = tensor.reshape(-1)
+    if count > 3:
+        flat[1] = float("inf")
+        flat[2] = float("-inf")
+        flat[3] = float("nan")
+    return tensor
+
+
+def make_inputs(
+    self_shape: tuple[int, ...],
+    other_shape: tuple[int, ...],
+    dtype: torch.dtype,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    self_cpu = make_tensor(self_shape, dtype, multiplier=5, offset=3)
+    other_cpu = make_tensor(other_shape, dtype, multiplier=7, offset=11)
+
+    # Exercise equality in the same-shape path without mutating broadcast
+    # inputs whose first elements may cover many output positions.
+    if self_shape == other_shape and element_count(self_shape) > 0:
+        self_cpu.reshape(-1)[0] = other_cpu.reshape(-1)[0]
+    return self_cpu, other_cpu
+
+
+def run_case(case: MatrixCase, dtype: torch.dtype) -> None:
+    self_cpu, other_cpu = make_inputs(case.self_shape, case.other_shape, dtype)
+    expected = torch.gt(self_cpu, other_cpu)
+
+    actual_npu = custom_ops_lib.custom_op(self_cpu.npu(), other_cpu.npu())
+    torch.npu.synchronize()
+    actual = actual_npu.cpu()
+
+    if actual.dtype != torch.bool:
+        raise AssertionError(f"dtype mismatch: expected bool, got {actual.dtype}")
+    if tuple(actual.shape) != tuple(expected.shape):
+        raise AssertionError(
+            f"shape mismatch: expected {tuple(expected.shape)}, got {tuple(actual.shape)}"
+        )
+    if not torch.equal(actual, expected):
+        mismatch = torch.nonzero(actual != expected, as_tuple=False)
+        first = mismatch[0].tolist() if mismatch.numel() else []
+        raise AssertionError(
+            f"value mismatch: count={mismatch.shape[0]}, first_index={first}"
+        )
+
+
+def main() -> int:
+    args = parse_args()
+    cases = tuple(selected_cases(args.quick))
+    dtypes = (torch.float16, torch.float32)
+    passed = 0
+
+    for dtype in dtypes:
+        for case in cases:
+            label = (
+                f"{dtype} {case.name} "
+                f"self={case.self_shape} other={case.other_shape}"
+            )
+            try:
+                run_case(case, dtype)
+            except Exception as exc:
+                print(f"[FAIL] {label}: {exc}")
+                raise
+            print(f"[PASS] {label}")
+            passed += 1
+
+    expected_count = len(dtypes) * len(cases)
+    print(f"Greater correctness matrix passed: {passed}/{expected_count}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

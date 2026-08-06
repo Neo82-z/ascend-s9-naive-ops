@@ -18,14 +18,18 @@ public:
         GM_ADDR self,
         GM_ADDR other,
         GM_ADDR output,
+        uint64_t selfLength,
+        uint64_t otherLength,
         uint64_t totalLength,
         uint32_t tileLength)
     {
+        this->selfLength = selfLength;
+        this->otherLength = otherLength;
         this->totalLength = totalLength;
         this->tileLength = tileLength;
 
-        selfGm.SetGlobalBuffer((__gm__ T *)self, totalLength);
-        otherGm.SetGlobalBuffer((__gm__ T *)other, totalLength);
+        selfGm.SetGlobalBuffer((__gm__ T *)self, selfLength);
+        otherGm.SetGlobalBuffer((__gm__ T *)other, otherLength);
         outputGm.SetGlobalBuffer((__gm__ uint8_t *)output, totalLength);
 
         const uint32_t inputBytes = tileLength * sizeof(T);
@@ -50,6 +54,20 @@ public:
             tileLength);
     }
 
+    __aicore__ inline void InitBroadcastMetadata(
+        uint32_t rank,
+        const uint64_t *outputShape,
+        const uint64_t *selfStride,
+        const uint64_t *otherStride)
+    {
+        this->rank = rank;
+        for (uint32_t i = 0; i < GREATER_MAX_DIMS; ++i) {
+            this->outputShape[i] = outputShape[i];
+            this->selfStride[i] = selfStride[i];
+            this->otherStride[i] = otherStride[i];
+        }
+    }
+
     __aicore__ inline void Process()
     {
         uint64_t offset = 0;
@@ -71,6 +89,86 @@ public:
         CopyInAlignedOneTile();
         Compute();
         CopyOutAlignedOneTile();
+    }
+
+    __aicore__ inline void ProcessSelfScalarBroadcast()
+    {
+        uint64_t offset = 0;
+        while (offset < totalLength) {
+            const uint64_t remaining = totalLength - offset;
+            const uint32_t validLength = remaining < tileLength
+                ? static_cast<uint32_t>(remaining)
+                : tileLength;
+
+            CopyInSelfScalar(offset, validLength);
+            Compute();
+            CopyOut(offset, validLength);
+            offset += validLength;
+        }
+    }
+
+    __aicore__ inline void ProcessOtherScalarBroadcast()
+    {
+        uint64_t offset = 0;
+        while (offset < totalLength) {
+            const uint64_t remaining = totalLength - offset;
+            const uint32_t validLength = remaining < tileLength
+                ? static_cast<uint32_t>(remaining)
+                : tileLength;
+
+            CopyInOtherScalar(offset, validLength);
+            Compute();
+            CopyOut(offset, validLength);
+            offset += validLength;
+        }
+    }
+
+    __aicore__ inline void ProcessGeneralBroadcast()
+    {
+        uint64_t offset = 0;
+        while (offset < totalLength) {
+            const uint64_t remaining = totalLength - offset;
+            const uint32_t validLength = remaining < tileLength
+                ? static_cast<uint32_t>(remaining)
+                : tileLength;
+
+            CopyInGeneralBroadcast(offset, validLength);
+            Compute();
+            CopyOut(offset, validLength);
+            offset += validLength;
+        }
+    }
+
+    __aicore__ inline void ProcessSelfFlatRepeat()
+    {
+        uint64_t offset = 0;
+        while (offset < totalLength) {
+            const uint64_t remaining = totalLength - offset;
+            const uint32_t validLength = remaining < tileLength
+                ? static_cast<uint32_t>(remaining)
+                : tileLength;
+
+            CopyInSelfFlatRepeat(offset, validLength);
+            Compute();
+            CopyOut(offset, validLength);
+            offset += validLength;
+        }
+    }
+
+    __aicore__ inline void ProcessOtherFlatRepeat()
+    {
+        uint64_t offset = 0;
+        while (offset < totalLength) {
+            const uint64_t remaining = totalLength - offset;
+            const uint32_t validLength = remaining < tileLength
+                ? static_cast<uint32_t>(remaining)
+                : tileLength;
+
+            CopyInOtherFlatRepeat(offset, validLength);
+            Compute();
+            CopyOut(offset, validLength);
+            offset += validLength;
+        }
     }
 
 private:
@@ -101,6 +199,167 @@ private:
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
         AscendC::DataCopyPad(selfLocal, selfGm[offset], copyParams, padParams);
         AscendC::DataCopyPad(otherLocal, otherGm[offset], copyParams, padParams);
+
+        selfQueue.EnQue(selfLocal);
+        otherQueue.EnQue(otherLocal);
+    }
+
+    __aicore__ inline void CopyInSelfScalar(
+        uint64_t offset,
+        uint32_t validLength)
+    {
+        AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
+
+        AscendC::Duplicate(selfLocal, selfGm.GetValue(0), tileLength);
+        AscendC::DataCopyExtParams copyParams{
+            1,
+            validLength * static_cast<uint32_t>(sizeof(T)),
+            0,
+            0,
+            0,
+        };
+        AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
+        AscendC::DataCopyPad(otherLocal, otherGm[offset], copyParams, padParams);
+
+        selfQueue.EnQue(selfLocal);
+        otherQueue.EnQue(otherLocal);
+    }
+
+    __aicore__ inline void CopyInOtherScalar(
+        uint64_t offset,
+        uint32_t validLength)
+    {
+        AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
+
+        AscendC::DataCopyExtParams copyParams{
+            1,
+            validLength * static_cast<uint32_t>(sizeof(T)),
+            0,
+            0,
+            0,
+        };
+        AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
+        AscendC::DataCopyPad(selfLocal, selfGm[offset], copyParams, padParams);
+        AscendC::Duplicate(otherLocal, otherGm.GetValue(0), tileLength);
+
+        selfQueue.EnQue(selfLocal);
+        otherQueue.EnQue(otherLocal);
+    }
+
+    __aicore__ inline void CopyFlatRepeat(
+        AscendC::LocalTensor<T> destination,
+        AscendC::GlobalTensor<T> source,
+        uint64_t outputOffset,
+        uint32_t validLength,
+        uint64_t period)
+    {
+        uint32_t localOffset = 0;
+        while (localOffset < validLength) {
+            const uint64_t sourceOffset =
+                (outputOffset + localOffset) % period;
+            const uint64_t remainingInPeriod = period - sourceOffset;
+            const uint32_t remaining = validLength - localOffset;
+            const uint32_t copyLength = remainingInPeriod < remaining
+                ? static_cast<uint32_t>(remainingInPeriod)
+                : remaining;
+            AscendC::DataCopyExtParams copyParams{
+                1,
+                copyLength * static_cast<uint32_t>(sizeof(T)),
+                0,
+                0,
+                0,
+            };
+            AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
+            AscendC::DataCopyPad(
+                destination[localOffset],
+                source[sourceOffset],
+                copyParams,
+                padParams);
+            localOffset += copyLength;
+        }
+    }
+
+    __aicore__ inline void CopyInSelfFlatRepeat(
+        uint64_t offset,
+        uint32_t validLength)
+    {
+        AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
+
+        CopyFlatRepeat(selfLocal, selfGm, offset, validLength, selfLength);
+        AscendC::DataCopyExtParams copyParams{
+            1,
+            validLength * static_cast<uint32_t>(sizeof(T)),
+            0,
+            0,
+            0,
+        };
+        AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
+        AscendC::DataCopyPad(otherLocal, otherGm[offset], copyParams, padParams);
+
+        selfQueue.EnQue(selfLocal);
+        otherQueue.EnQue(otherLocal);
+    }
+
+    __aicore__ inline void CopyInOtherFlatRepeat(
+        uint64_t offset,
+        uint32_t validLength)
+    {
+        AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
+
+        AscendC::DataCopyExtParams copyParams{
+            1,
+            validLength * static_cast<uint32_t>(sizeof(T)),
+            0,
+            0,
+            0,
+        };
+        AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
+        AscendC::DataCopyPad(selfLocal, selfGm[offset], copyParams, padParams);
+        CopyFlatRepeat(otherLocal, otherGm, offset, validLength, otherLength);
+
+        selfQueue.EnQue(selfLocal);
+        otherQueue.EnQue(otherLocal);
+    }
+
+    __aicore__ inline uint64_t GetBroadcastOffset(
+        uint64_t outputOffset,
+        const uint64_t *inputStride) const
+    {
+        uint64_t inputOffset = 0;
+        for (uint32_t dimension = rank; dimension > 0; --dimension) {
+            const uint32_t index = dimension - 1;
+            const uint64_t coordinate = outputOffset % outputShape[index];
+            outputOffset /= outputShape[index];
+            inputOffset += coordinate * inputStride[index];
+        }
+        return inputOffset;
+    }
+
+    __aicore__ inline void CopyInGeneralBroadcast(
+        uint64_t offset,
+        uint32_t validLength)
+    {
+        AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
+
+        for (uint32_t i = 0; i < tileLength; ++i) {
+            if (i < validLength) {
+                const uint64_t outputOffset = offset + i;
+                selfLocal.SetValue(
+                    i,
+                    selfGm.GetValue(GetBroadcastOffset(outputOffset, selfStride)));
+                otherLocal.SetValue(
+                    i,
+                    otherGm.GetValue(GetBroadcastOffset(outputOffset, otherStride)));
+            } else {
+                selfLocal.SetValue(i, static_cast<T>(0));
+                otherLocal.SetValue(i, static_cast<T>(0));
+            }
+        }
 
         selfQueue.EnQue(selfLocal);
         otherQueue.EnQue(otherLocal);
@@ -170,7 +429,13 @@ private:
     AscendC::GlobalTensor<T> otherGm;
     AscendC::GlobalTensor<uint8_t> outputGm;
     uint64_t totalLength = 0;
+    uint64_t selfLength = 0;
+    uint64_t otherLength = 0;
     uint32_t tileLength = 0;
+    uint32_t rank = 0;
+    uint64_t outputShape[GREATER_MAX_DIMS] = {};
+    uint64_t selfStride[GREATER_MAX_DIMS] = {};
+    uint64_t otherStride[GREATER_MAX_DIMS] = {};
 };
 
 }  // namespace greater_kernel
@@ -185,11 +450,37 @@ extern "C" __global__ __aicore__ void greater(
     REGISTER_TILING_DEFAULT(GreaterTilingData);
     GET_TILING_DATA(tilingData, tiling);
 
+    if (tilingData.totalLength == 0) {
+        return;
+    }
+
     greater_kernel::KernelGreater<DTYPE_SELF> op;
-    op.Init(self, other, output, tilingData.totalLength, tilingData.tileLength);
+    op.Init(
+        self,
+        other,
+        output,
+        tilingData.selfLength,
+        tilingData.otherLength,
+        tilingData.totalLength,
+        tilingData.tileLength);
     if (TILING_KEY_IS(1)) {
         op.ProcessAlignedOneTile();
     } else if (TILING_KEY_IS(0)) {
         op.Process();
+    } else if (TILING_KEY_IS(2)) {
+        op.ProcessSelfScalarBroadcast();
+    } else if (TILING_KEY_IS(3)) {
+        op.ProcessOtherScalarBroadcast();
+    } else if (TILING_KEY_IS(4)) {
+        op.InitBroadcastMetadata(
+            tilingData.rank,
+            tilingData.outputShape,
+            tilingData.selfStride,
+            tilingData.otherStride);
+        op.ProcessGeneralBroadcast();
+    } else if (TILING_KEY_IS(5)) {
+        op.ProcessSelfFlatRepeat();
+    } else if (TILING_KEY_IS(6)) {
+        op.ProcessOtherFlatRepeat();
     }
 }
