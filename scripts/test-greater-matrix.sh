@@ -45,5 +45,7 @@ fi
 
 (
   cd "${case_dir}"
+  echo "Greater case-local extensions:"
+  find "${case_dir}" -maxdepth 4 -type f -name 'custom_ops_lib*.so' -print
   python3 "${repo_root}/operators/greater/tests/test_correctness_matrix.py" "${args[@]}"
 )

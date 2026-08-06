@@ -9,13 +9,32 @@ benchmark; the official runner remains authoritative for timing.
 from __future__ import annotations
 
 import argparse
+import importlib
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Iterable
 
 import torch
 import torch_npu  # noqa: F401 - registers the NPU backend
 
-import custom_ops_lib
+
+def load_case_extension():
+    """Prefer the extension built inside the selected Greater case directory."""
+    case_dir = Path.cwd()
+    candidates = list(case_dir.glob("custom_ops_lib*.so"))
+    build_dir = case_dir / "build"
+    if build_dir.is_dir():
+        candidates.extend(build_dir.rglob("custom_ops_lib*.so"))
+
+    if candidates:
+        extension_path = max(candidates, key=lambda path: path.stat().st_mtime)
+        sys.path.insert(0, str(extension_path.parent))
+
+    return importlib.import_module("custom_ops_lib")
+
+
+custom_ops_lib = load_case_extension()
 
 
 @dataclass(frozen=True)
@@ -92,9 +111,9 @@ def parse_args() -> argparse.Namespace:
 
 def selected_cases(quick: bool) -> Iterable[MatrixCase]:
     if quick:
+        yield MatrixCase("visible-case", (32, 64), (32, 64))
         yield MatrixCase("scalar", (), ())
         yield MatrixCase("empty-broadcast", (0, 3), (1, 3))
-        yield MatrixCase("visible-case", (32, 64), (32, 64))
         yield MatrixCase("unaligned", (33,), (33,))
         yield MatrixCase("self-scalar", (), (33,))
         yield MatrixCase("other-scalar", (33,), ())
@@ -177,6 +196,7 @@ def run_case(case: MatrixCase, dtype: torch.dtype) -> None:
 
 def main() -> int:
     args = parse_args()
+    print(f"custom_ops_lib origin: {getattr(custom_ops_lib, '__file__', 'unknown')}")
     cases = tuple(selected_cases(args.quick))
     dtypes = (torch.float16, torch.float32)
     passed = 0
