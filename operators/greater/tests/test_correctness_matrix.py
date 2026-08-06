@@ -9,7 +9,9 @@ benchmark; the official runner remains authoritative for timing.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import importlib
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +19,24 @@ from typing import Iterable
 
 import torch
 import torch_npu  # noqa: F401 - registers the NPU backend
+
+
+def load_custom_opapi():
+    """Load the project-local custom ACLNN API without global LD_PRELOAD."""
+    configured_path = os.environ.get("ASCEND_S9_CUSTOM_OPAPI", "")
+    candidates = [Path(configured_path)] if configured_path else []
+    for root in os.environ.get("ASCEND_CUSTOM_OPP_PATH", "").split(os.pathsep):
+        if root:
+            candidates.append(
+                Path(root) / "op_api" / "lib" / "libcust_opapi.so"
+            )
+
+    for candidate in candidates:
+        if candidate.is_file():
+            return ctypes.CDLL(str(candidate), mode=ctypes.RTLD_GLOBAL)
+
+    searched = ", ".join(str(path) for path in candidates) or "no paths"
+    raise RuntimeError(f"libcust_opapi.so not found; searched: {searched}")
 
 
 def load_case_extension():
@@ -34,6 +54,7 @@ def load_case_extension():
     return importlib.import_module("custom_ops_lib")
 
 
+custom_opapi = load_custom_opapi()
 custom_ops_lib = load_case_extension()
 
 
@@ -196,6 +217,7 @@ def run_case(case: MatrixCase, dtype: torch.dtype) -> None:
 
 def main() -> int:
     args = parse_args()
+    print(f"custom op-api loaded: {custom_opapi._name}")
     print(f"custom_ops_lib origin: {getattr(custom_ops_lib, '__file__', 'unknown')}")
     cases = tuple(selected_cases(args.quick))
     dtypes = (torch.float16, torch.float32)

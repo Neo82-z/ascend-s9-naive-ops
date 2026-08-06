@@ -57,6 +57,7 @@ fi
 
 echo "ASCEND_CUSTOM_OPP_PATH=${ASCEND_CUSTOM_OPP_PATH:-}"
 echo "Greater custom op-api: ${custom_opapi}"
+export ASCEND_S9_CUSTOM_OPAPI="${custom_opapi}"
 
 args=()
 if [[ ${quick} -eq 1 ]]; then
