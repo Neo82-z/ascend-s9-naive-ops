@@ -80,3 +80,17 @@ FP16 aligned FlatRepeat, and INT32 same-shape. Raw profiler output stays under
 the ignored `profiles/` directory. A compact CSV containing `Task Duration`,
 `Block Dim`, and aggregate PipeUtilization fields is written under
 `results/greater/` for comparison and review.
+
+## First broadcast optimization
+
+The diagnostic evidence is frozen under `results/greater/v2-case2-diagnostic/`.
+The next implementation adds separate tiling keys for a complete contiguous
+repeat whose period is not 32-byte aligned. Unlike the old GENERAL fallback,
+the device path performs bulk `DataCopyPad` operations. Unlike the existing
+aligned FlatRepeat path, every segment starts at `LocalTensor[0]` and ends at a
+repeat-period boundary, so no LocalTensor subview has an unaligned start.
+
+This remains a shape-generic classification: it applies to any legal complete
+contiguous repeat and retains GENERAL for column, middle-axis, alternating, and
+two-sided broadcasts. INT32 comparison is deliberately unchanged so its
+separate Scalar bottleneck can be measured and optimized in a later commit.

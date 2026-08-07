@@ -66,7 +66,7 @@ if [[ -n "$(git -C "${repo_root}" status --porcelain --untracked-files=all)" ]];
 fi
 
 specs=(
-  "fp16-row-3000-general|row-2024x3000|float16"
+  "fp16-row-3000-candidate|row-2024x3000|float16"
   "fp16-row-3008-flat|row-aligned-2024x3008|float16"
   "int32-same-3000|same-2024x3000|int32"
 )

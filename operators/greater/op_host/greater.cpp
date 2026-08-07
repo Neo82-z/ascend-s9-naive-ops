@@ -21,6 +21,8 @@ constexpr uint64_t OTHER_SCALAR_BROADCAST_TILING_KEY = 3;
 constexpr uint64_t GENERAL_BROADCAST_TILING_KEY = 4;
 constexpr uint64_t SELF_FLAT_REPEAT_TILING_KEY = 5;
 constexpr uint64_t OTHER_FLAT_REPEAT_TILING_KEY = 6;
+constexpr uint64_t SELF_UNALIGNED_REPEAT_TILING_KEY = 7;
+constexpr uint64_t OTHER_UNALIGNED_REPEAT_TILING_KEY = 8;
 
 // Host 侧先按广播形态分类，再通过 tiling key 让 device 侧只执行对应路径。
 // 这样常见形态不必全部退化到逐元素地址计算的 GENERAL 路径。
@@ -30,6 +32,8 @@ enum class BroadcastPattern : uint8_t {
     OTHER_SCALAR,
     SELF_FLAT_REPEAT,
     OTHER_FLAT_REPEAT,
+    SELF_UNALIGNED_REPEAT,
+    OTHER_UNALIGNED_REPEAT,
     GENERAL,
 };
 
@@ -352,19 +356,22 @@ BroadcastPattern ClassifyBroadcastPattern(
     }
 
     const uint64_t alignedElements = DATA_COPY_ALIGN_BYTES / typeSize;
-    // FlatRepeat 当前要求被重复块满足 32B 对齐，避免分段搬运时制造大量
-    // 非对齐片段。另一个输入必须与输出等长，才能直接按 output offset 搬运。
+    // 另一个输入必须与输出等长，才能直接按 output offset 连续搬运。
+    // 周期满足 32B 对齐时沿用可在一个 tile 内拼接多个周期的 FlatRepeat；
+    // 非对齐周期改走分段路径，每轮只搬到周期边界且始终写入对齐的 UB 起点。
     if (tiling.otherLength == tiling.totalLength &&
-        tiling.selfLength % alignedElements == 0 &&
         IsFlatRepeatPattern(
             tiling.selfLength, tiling, tiling.selfStride)) {
-        return BroadcastPattern::SELF_FLAT_REPEAT;
+        return tiling.selfLength % alignedElements == 0
+            ? BroadcastPattern::SELF_FLAT_REPEAT
+            : BroadcastPattern::SELF_UNALIGNED_REPEAT;
     }
     if (tiling.selfLength == tiling.totalLength &&
-        tiling.otherLength % alignedElements == 0 &&
         IsFlatRepeatPattern(
             tiling.otherLength, tiling, tiling.otherStride)) {
-        return BroadcastPattern::OTHER_FLAT_REPEAT;
+        return tiling.otherLength % alignedElements == 0
+            ? BroadcastPattern::OTHER_FLAT_REPEAT
+            : BroadcastPattern::OTHER_UNALIGNED_REPEAT;
     }
     return BroadcastPattern::GENERAL;
 }
@@ -388,6 +395,10 @@ uint64_t GetTilingKey(
             return SELF_FLAT_REPEAT_TILING_KEY;
         case BroadcastPattern::OTHER_FLAT_REPEAT:
             return OTHER_FLAT_REPEAT_TILING_KEY;
+        case BroadcastPattern::SELF_UNALIGNED_REPEAT:
+            return SELF_UNALIGNED_REPEAT_TILING_KEY;
+        case BroadcastPattern::OTHER_UNALIGNED_REPEAT:
+            return OTHER_UNALIGNED_REPEAT_TILING_KEY;
         case BroadcastPattern::GENERAL:
         default:
             return GENERAL_BROADCAST_TILING_KEY;
@@ -443,7 +454,17 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     const uint32_t maxTileElements = MAX_INPUT_TILE_BYTES / typeSize;
     // logicalTileLength 是真实需要处理的元素数；tileLength 向上补到
     // 256B 对齐。尾部补齐只存在于 UB，GM 搬运仍严格使用 validLength。
-    const uint64_t logicalTileLength = std::min<uint64_t>(totalLength, maxTileElements);
+    uint64_t logicalTileLength = std::min<uint64_t>(totalLength, maxTileElements);
+    // 非对齐 repeat 每轮必须在一个周期边界前结束，才能让下一轮重新从
+    // 对齐的 UB 起点搬入。tile 不必大于周期本身，否则只会扩大无效 Vector
+    // 补位和 UB 占用；周期大于 16KiB 时仍按 maxTileElements 分块。
+    if (pattern == BroadcastPattern::SELF_UNALIGNED_REPEAT) {
+        logicalTileLength = std::min<uint64_t>(
+            logicalTileLength, tiling->selfLength);
+    } else if (pattern == BroadcastPattern::OTHER_UNALIGNED_REPEAT) {
+        logicalTileLength = std::min<uint64_t>(
+            logicalTileLength, tiling->otherLength);
+    }
     const uint32_t tileLength = static_cast<uint32_t>(
         AlignUp(logicalTileLength, vectorElements));
 

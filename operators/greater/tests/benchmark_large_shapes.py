@@ -43,13 +43,13 @@ CASES = {
             "row-2024x3000",
             (2024, 3000),
             (3000,),
-            "fp16-general/int32-other-flat-repeat",
+            "other-repeat(alignment-is-dtype-dependent)",
         ),
         BenchmarkCase(
             "reverse-row-2024x3000",
             (3000,),
             (2024, 3000),
-            "fp16-general/int32-self-flat-repeat",
+            "self-repeat(alignment-is-dtype-dependent)",
         ),
         BenchmarkCase(
             "same-2024x3008",

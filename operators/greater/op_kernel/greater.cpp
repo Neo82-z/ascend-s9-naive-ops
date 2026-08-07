@@ -265,6 +265,57 @@ public:
         }
     }
 
+    __aicore__ inline void ProcessSelfUnalignedRepeat()
+    {
+        // self 的完整连续块会周期重复，但周期字节数不是 32B 的整数倍。
+        // 每轮在周期边界前停下，并始终从 LocalTensor[0] 搬入，避免把下一
+        // 段写到未对齐的 UB 地址；other 仍按输出 offset 连续搬运。
+        uint64_t offset = blockOffset;
+        const uint64_t blockEnd = blockOffset + coreLength;
+        while (offset < blockEnd) {
+            const uint64_t sourceOffset = offset % selfLength;
+            const uint64_t remainingInPeriod = selfLength - sourceOffset;
+            const uint64_t remainingInBlock = blockEnd - offset;
+            uint64_t valid = remainingInBlock < remainingInPeriod
+                ? remainingInBlock
+                : remainingInPeriod;
+            if (valid > tileLength) {
+                valid = tileLength;
+            }
+            const uint32_t validLength = static_cast<uint32_t>(valid);
+
+            CopyInSelfUnalignedRepeat(offset, sourceOffset, validLength);
+            Compute();
+            CopyOut(offset, validLength);
+            offset += validLength;
+        }
+    }
+
+    __aicore__ inline void ProcessOtherUnalignedRepeat()
+    {
+        // 与上一条对称：self 连续，other 按非对齐周期分段；两个输入都
+        // 搬到各自队列 tensor 的对齐起点，再由 Vector 统一计算。
+        uint64_t offset = blockOffset;
+        const uint64_t blockEnd = blockOffset + coreLength;
+        while (offset < blockEnd) {
+            const uint64_t sourceOffset = offset % otherLength;
+            const uint64_t remainingInPeriod = otherLength - sourceOffset;
+            const uint64_t remainingInBlock = blockEnd - offset;
+            uint64_t valid = remainingInBlock < remainingInPeriod
+                ? remainingInBlock
+                : remainingInPeriod;
+            if (valid > tileLength) {
+                valid = tileLength;
+            }
+            const uint32_t validLength = static_cast<uint32_t>(valid);
+
+            CopyInOtherUnalignedRepeat(offset, sourceOffset, validLength);
+            Compute();
+            CopyOut(offset, validLength);
+            offset += validLength;
+        }
+    }
+
 private:
     __aicore__ inline void FillBroadcastScalar(
         AscendC::LocalTensor<T> destination,
@@ -439,6 +490,56 @@ private:
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
         AscendC::DataCopyPad(selfLocal, selfGm[offset], copyParams, padParams);
         CopyFlatRepeat(otherLocal, otherGm, offset, validLength, otherLength);
+
+        selfQueue.EnQue(selfLocal);
+        otherQueue.EnQue(otherLocal);
+    }
+
+    __aicore__ inline void CopyInSelfUnalignedRepeat(
+        uint64_t outputOffset,
+        uint64_t sourceOffset,
+        uint32_t validLength)
+    {
+        AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
+
+        AscendC::DataCopyExtParams copyParams{
+            1,
+            validLength * static_cast<uint32_t>(sizeof(T)),
+            0,
+            0,
+            0,
+        };
+        AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
+        AscendC::DataCopyPad(
+            selfLocal, selfGm[sourceOffset], copyParams, padParams);
+        AscendC::DataCopyPad(
+            otherLocal, otherGm[outputOffset], copyParams, padParams);
+
+        selfQueue.EnQue(selfLocal);
+        otherQueue.EnQue(otherLocal);
+    }
+
+    __aicore__ inline void CopyInOtherUnalignedRepeat(
+        uint64_t outputOffset,
+        uint64_t sourceOffset,
+        uint32_t validLength)
+    {
+        AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
+
+        AscendC::DataCopyExtParams copyParams{
+            1,
+            validLength * static_cast<uint32_t>(sizeof(T)),
+            0,
+            0,
+            0,
+        };
+        AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
+        AscendC::DataCopyPad(
+            selfLocal, selfGm[outputOffset], copyParams, padParams);
+        AscendC::DataCopyPad(
+            otherLocal, otherGm[sourceOffset], copyParams, padParams);
 
         selfQueue.EnQue(selfLocal);
         otherQueue.EnQue(otherLocal);
@@ -666,5 +767,10 @@ extern "C" __global__ __aicore__ void greater(
         op.ProcessSelfFlatRepeat();
     } else if (TILING_KEY_IS(6)) {
         op.ProcessOtherFlatRepeat();
+    } else if (TILING_KEY_IS(7)) {
+        // key 7/8: 连续周期重复，但周期本身不满足 32B 对齐。
+        op.ProcessSelfUnalignedRepeat();
+    } else if (TILING_KEY_IS(8)) {
+        op.ProcessOtherUnalignedRepeat();
     }
 }

@@ -81,6 +81,12 @@ BROADCAST_CASES = (
     MatrixCase("row-vector", (32, 64), (64,)),
     MatrixCase("reverse-row-vector", (64,), (32, 64)),
     MatrixCase("unaligned-row-vector", (5, 33), (33,)),
+    MatrixCase("reverse-unaligned-row-vector", (33,), (5, 33)),
+    # 9001 exceeds the FP16/FP32 input tile length and is not 32-byte aligned
+    # for any supported dtype. These cases exercise both a period split and a
+    # core whose block starts in the middle of the repeated input.
+    MatrixCase("long-unaligned-row-vector", (3, 9001), (9001,)),
+    MatrixCase("reverse-long-unaligned-row-vector", (9001,), (3, 9001)),
     MatrixCase("multi-tile-row-vector", (200, 48), (48,)),
     MatrixCase("column-vector", (32, 1), (1, 64)),
     # Explicitly exercise trailing-axis alignment. Missing leading dimensions
@@ -171,6 +177,8 @@ def selected_cases(quick: bool, large: bool) -> Iterable[MatrixCase]:
         yield MatrixCase("self-scalar", (), (33,))
         yield MatrixCase("other-scalar", (33,), ())
         yield MatrixCase("row-vector", (32, 64), (64,))
+        yield MatrixCase("unaligned-row-vector", (5, 33), (33,))
+        yield MatrixCase("reverse-unaligned-row-vector", (33,), (5, 33))
         yield MatrixCase("multi-tile-row-vector", (200, 48), (48,))
         yield MatrixCase("two-sided", (1, 3, 1), (2, 1, 5))
         yield MatrixCase("fp32-tile-tail", (4097,), (4097,))
