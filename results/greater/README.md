@@ -24,3 +24,5 @@
   key 4 GENERAL 切换到 key 8 bulk-copy 路径后的 910B 真机结果。
 - [`v3-official`](v3-official/README.md): key 8 提交的五个官方隐藏 case 结果；
   总耗时 `163833.552 us`，为下一轮 INT32 精确向量化建立官方基线。
+- [`v4-int32-vector`](v4-int32-vector/README.md): 全范围精确 INT32 向量比较；
+  `[2024,3000]` 从 `2766.880 us` 降至 `74.081 us`，加速 `37.35x`。
