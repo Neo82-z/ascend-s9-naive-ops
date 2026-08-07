@@ -20,3 +20,5 @@
   多核泛化版本；榜单快照第 65 名，总耗时 `166429.536 us`。
 - [`v2-case2-diagnostic`](v2-case2-diagnostic/README.md): 对比 FP16 非对齐
   GENERAL、FP16 FlatRepeat 与 INT32 精确 Scalar Compare 的真机 profile。
+- [`v3-unaligned-repeat`](v3-unaligned-repeat/README.md): 非对齐连续 repeat 从
+  key 4 GENERAL 切换到 key 8 bulk-copy 路径后的 910B 真机结果。

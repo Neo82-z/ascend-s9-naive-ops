@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "operator": "Greater",
+  "experiment": "v3-unaligned-repeat",
+  "implementation_commit": "f9824bbcc62e607101e73ce3c4422f6ccc8c5074",
+  "profile_console_excerpt_includes_commit": false,
+  "environment": {
+    "device_id": 0,
+    "device_family": "Ascend 910B",
+    "cann": "8.5.0",
+    "compile_target": "ascend910b",
+    "current_frequency_mhz": 1650,
+    "rated_frequency_mhz": 1650
+  },
+  "profile": {
+    "timestamp_utc": "20260807T064608Z",
+    "metric": "PipeUtilization",
+    "launch_count": 1,
+    "block_dim": 40
+  },
+  "candidate": {
+    "label": "fp16-row-3000-candidate",
+    "tiling_key": 8,
+    "dtype": "float16",
+    "self_shape": [2024, 3000],
+    "other_shape": [3000],
+    "task_duration_us": 177.059998,
+    "aiv_scalar_time_mean_us": 17.165,
+    "aiv_mte2_time_mean_us": 165.306,
+    "aiv_vec_time_mean_us": 5.927
+  },
+  "same_run_controls": {
+    "fp16_aligned_flatrepeat_task_duration_us": 146.059998,
+    "int32_same_shape_task_duration_us": 2766.879883
+  },
+  "baseline": {
+    "tiling_key": 4,
+    "task_duration_us": 11130.800781,
+    "aiv_scalar_time_mean_us": 11097.206,
+    "aiv_mte2_time_mean_us": 2.611
+  },
+  "derived": {
+    "speedup_over_general": 62.864571,
+    "task_duration_reduction_percent": 98.409279,
+    "gap_over_same_run_aligned_flatrepeat_percent": 21.224155,
+    "int32_control_change_percent": 0.038318
+  }
+}

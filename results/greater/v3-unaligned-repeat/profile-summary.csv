@@ -1,0 +1,5 @@
+version,label,tiling_key,case,dtype,task_duration_us,block_dim,aiv_scalar_time_mean_us,aiv_mte2_time_mean_us,aiv_vec_time_mean_us
+v2,fp16-row-3000-general,4,row-2024x3000,float16,11130.800781,40,11097.206,2.611,4.198
+v3,fp16-row-3000-candidate,8,row-2024x3000,float16,177.059998,40,17.165,165.306,5.927
+v3,fp16-row-3008-flat,6,row-aligned-2024x3008,float16,146.059998,40,7.673,136.181,4.198
+v3,int32-same-3000,0,same-2024x3000,int32,2766.879883,40,2743.682,21.640,0.024
