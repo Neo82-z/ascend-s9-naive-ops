@@ -68,3 +68,15 @@ For the second step, collect `PipeUtilization` on one slow FP16 General case and
 the INT32 same-shape case. General broadcast should be Scalar/ScalarLDST-heavy
 with little bulk MTE2 activity; INT32 same-shape should retain contiguous MTE2
 copies but spend its compute window on Scalar rather than Vector.
+
+The repository provides a fixed three-profile probe for this step:
+
+```bash
+./scripts/profile-greater-case2.sh --case-dir "$case_dir"
+```
+
+It launches a separate `msprof op` process for FP16 unaligned row broadcast,
+FP16 aligned FlatRepeat, and INT32 same-shape. Raw profiler output stays under
+the ignored `profiles/` directory. A compact CSV containing `Task Duration`,
+`Block Dim`, and aggregate PipeUtilization fields is written under
+`results/greater/` for comparison and review.
