@@ -80,6 +80,9 @@ BROADCAST_CASES = (
     MatrixCase("other-size1-scalar", (33,), (1,)),
     MatrixCase("row-vector", (32, 64), (64,)),
     MatrixCase("reverse-row-vector", (64,), (32, 64)),
+    # The int32 input generator fills this pair with exact boundary cases that
+    # would fail under a lossy int32 -> FP32 comparison implementation.
+    MatrixCase("int32-edge-row-vector", (2, 8), (8,)),
     MatrixCase("unaligned-row-vector", (5, 33), (33,)),
     MatrixCase("reverse-unaligned-row-vector", (33,), (5, 33)),
     # 9001 exceeds the FP16/FP32 input tile length and is not 32-byte aligned
@@ -177,6 +180,7 @@ def selected_cases(quick: bool, large: bool) -> Iterable[MatrixCase]:
         yield MatrixCase("self-scalar", (), (33,))
         yield MatrixCase("other-scalar", (33,), ())
         yield MatrixCase("row-vector", (32, 64), (64,))
+        yield MatrixCase("int32-edge-row-vector", (2, 8), (8,))
         yield MatrixCase("unaligned-row-vector", (5, 33), (33,))
         yield MatrixCase("reverse-unaligned-row-vector", (33,), (5, 33))
         yield MatrixCase("multi-tile-row-vector", (200, 48), (48,))
@@ -242,23 +246,48 @@ def make_inputs(
     self_cpu = make_tensor(self_shape, dtype, multiplier=5, offset=3)
     other_cpu = make_tensor(other_shape, dtype, multiplier=7, offset=11)
 
-    if (
-        dtype == torch.int32
-        and self_shape == other_shape
-        and element_count(self_shape) > 7
-    ):
-        # Adjacent values above 2^24 collapse when converted to FP32. Keep the
-        # pairs at matching positions so this test rejects that lossy shortcut.
-        self_flat = self_cpu.reshape(-1)
-        other_flat = other_cpu.reshape(-1)
-        self_flat[1], other_flat[1] = 2**24 + 1, 2**24
-        self_flat[2], other_flat[2] = 2**24, 2**24 + 1
-        self_flat[3], other_flat[3] = -(2**24), -(2**24) - 1
-        self_flat[4], other_flat[4] = -(2**24) - 1, -(2**24)
-        self_flat[5], other_flat[5] = (
+    if dtype == torch.int32:
+        # These pairs cover opposite signs, INT_MIN/INT_MAX, adjacent values
+        # above FP32's exact integer range, negative adjacent values, and zero.
+        # The vector kernel must match torch.gt without int32 -> FP32 loss.
+        left_edges = (
+            torch.iinfo(torch.int32).min,
+            torch.iinfo(torch.int32).max,
+            2**24 + 1,
+            2**24,
+            -(2**24),
+            -(2**24) - 1,
+            -1,
+            0,
+        )
+        right_edges = (
             torch.iinfo(torch.int32).max,
             torch.iinfo(torch.int32).min,
+            2**24,
+            2**24 + 1,
+            -(2**24) - 1,
+            -(2**24),
+            0,
+            -1,
         )
+        self_flat = self_cpu.reshape(-1)
+        other_flat = other_cpu.reshape(-1)
+        self_count = element_count(self_shape)
+        other_count = element_count(other_shape)
+        if self_shape == other_shape and self_count > 8:
+            self_flat[1:9] = torch.tensor(left_edges, dtype=dtype)
+            other_flat[1:9] = torch.tensor(right_edges, dtype=dtype)
+        elif self_count > 7 and other_count > 7:
+            # In int32-edge-row-vector these positions form the first output
+            # row, so all eight exact pairs also exercise a repeat/broadcast.
+            self_flat[:8] = torch.tensor(left_edges, dtype=dtype)
+            other_flat[:8] = torch.tensor(right_edges, dtype=dtype)
+        elif self_count == 1 and other_count > 7:
+            self_cpu.fill_(2**24 + 1)
+            other_flat[:8] = torch.tensor(right_edges, dtype=dtype)
+        elif other_count == 1 and self_count > 7:
+            self_flat[:8] = torch.tensor(left_edges, dtype=dtype)
+            other_cpu.fill_(2**24)
 
     # Exercise equality in the same-shape path without mutating broadcast
     # inputs whose first elements may cover many output positions.

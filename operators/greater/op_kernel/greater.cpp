@@ -14,6 +14,7 @@ struct ComparePolicy {
     using ComputeType = T;
     static constexpr bool NEED_CAST = false;
     static constexpr bool USE_EXACT_SCALAR = false;
+    static constexpr bool USE_EXACT_INT32_VECTOR = false;
     static constexpr bool USE_SCALAR_FILL = false;
 };
 
@@ -24,6 +25,7 @@ struct ComparePolicy<bfloat16_t> {
     using ComputeType = float;
     static constexpr bool NEED_CAST = true;
     static constexpr bool USE_EXACT_SCALAR = false;
+    static constexpr bool USE_EXACT_INT32_VECTOR = false;
     static constexpr bool USE_SCALAR_FILL = false;
 };
 
@@ -33,6 +35,7 @@ struct ComparePolicy<int8_t> {
     using ComputeType = half;
     static constexpr bool NEED_CAST = true;
     static constexpr bool USE_EXACT_SCALAR = false;
+    static constexpr bool USE_EXACT_INT32_VECTOR = false;
     // Atlas A2/Ascend 910B 的 Vector Duplicate 不支持 int8_t 输出。
     // 标量广播先用精确的 SetValue 填充输入 UB，后续仍 Cast 到 half 比较。
     static constexpr bool USE_SCALAR_FILL = true;
@@ -43,10 +46,11 @@ struct ComparePolicy<int32_t> {
     // CANN 8.5 将 Ascend 910B 归入 Atlas A2 系列；该系列的 Compare 对
     // int32 只支持 CMPMODE::EQ，不支持这里需要的 CMPMODE::GT。也不能
     // 简单转 FP32：大于 2^24 后，相邻 int32 可能映射为同一个 float。
-    // 为保证“无误差”，当前先使用逐元素精确比较。
+    // 这里改用 ShiftRight/Sub/Compare(EQ) 拼出全范围精确的向量 GT。
     using ComputeType = int32_t;
     static constexpr bool NEED_CAST = false;
-    static constexpr bool USE_EXACT_SCALAR = true;
+    static constexpr bool USE_EXACT_SCALAR = false;
+    static constexpr bool USE_EXACT_INT32_VECTOR = true;
     static constexpr bool USE_SCALAR_FILL = false;
 };
 
@@ -69,7 +73,7 @@ public:
         uint32_t tileLength)
     {
         // Policy 决定三类计算路径：原类型直接 Compare、先 Cast 后 Compare，
-        // 或 int32 的精确 Scalar 比较。Host 仍然使用同一个 kernel 入口。
+        // 或 int32 的精确 Vector 比较。Host 仍然使用同一个 kernel 入口。
         using Policy = ComparePolicy<T>;
         using ComputeType = typename Policy::ComputeType;
 
@@ -126,6 +130,33 @@ public:
             const uint32_t computeBytes = tileLength * sizeof(ComputeType);
             pipe.InitBuffer(selfComputeBuffer, computeBytes);
             pipe.InitBuffer(otherComputeBuffer, computeBytes);
+        }
+
+        if constexpr (Policy::USE_EXACT_INT32_VECTOR) {
+            // INT32 精确向量路径的 UB 预算（tileLength=4096）：
+            // queues 36KiB + common mask/half 16.5KiB + 3 个 int32 scratch
+            // 48KiB + 3 个额外 mask 1.5KiB + zero/same/final half 24KiB，
+            // 合计约 126KiB。scratch 在不同阶段复用，避免为每个逻辑量
+            // 单独分配 16KiB。
+            const uint32_t maskBytes =
+                AlignUp((tileLength + 7U) / 8U, UB_ALIGN_BYTES);
+            const uint32_t int32Bytes = tileLength * sizeof(int32_t);
+            const uint32_t halfBytes = tileLength * sizeof(half);
+
+            pipe.InitBuffer(int32NonNegativeAMaskBuffer, maskBytes);
+            pipe.InitBuffer(int32ZeroDiffMaskBuffer, maskBytes);
+            pipe.InitBuffer(int32NonNegativeDiffMaskBuffer, maskBytes);
+            pipe.InitBuffer(int32Scratch0Buffer, int32Bytes);
+            pipe.InitBuffer(int32Scratch1Buffer, int32Bytes);
+            pipe.InitBuffer(int32Scratch2Buffer, int32Bytes);
+            pipe.InitBuffer(int32ZeroHalfBuffer, halfBytes);
+            pipe.InitBuffer(int32SameSignResultBuffer, halfBytes);
+            pipe.InitBuffer(int32FinalResultBuffer, halfBytes);
+
+            AscendC::Duplicate(
+                int32ZeroHalfBuffer.Get<half>(),
+                static_cast<half>(0),
+                tileLength);
         }
     }
 
@@ -600,7 +631,9 @@ private:
         AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
         AscendC::LocalTensor<uint8_t> outputLocal = outputQueue.AllocTensor<uint8_t>();
 
-        if constexpr (Policy::USE_EXACT_SCALAR) {
+        if constexpr (Policy::USE_EXACT_INT32_VECTOR) {
+            ComputeExactInt32Vector(selfLocal, otherLocal, outputLocal);
+        } else if constexpr (Policy::USE_EXACT_SCALAR) {
             // int32 精确保底：直接比较原始 int32，避免 FP32 转换造成误判。
             for (uint32_t i = 0; i < tileLength; ++i) {
                 outputLocal.SetValue(
@@ -669,6 +702,126 @@ private:
         otherQueue.FreeTensor(otherLocal);
     }
 
+    __aicore__ inline void ComputeExactInt32Vector(
+        AscendC::LocalTensor<int32_t> selfLocal,
+        AscendC::LocalTensor<int32_t> otherLocal,
+        AscendC::LocalTensor<uint8_t> outputLocal)
+    {
+        // 对任意有符号 int32：
+        // 1. 两数异号时，非负的 self 一定更大；
+        // 2. 两数同号时 self-other 不会溢出，差为正等价于
+        //    sign(diff)==0 且 diff!=0。
+        // 异号时 Sub 可能回绕，但最终 Select 只使用符号分支，不观察差值
+        // 分支，因此整个 INT32 范围（含 INT_MIN/INT_MAX）仍然精确。
+        AscendC::LocalTensor<int32_t> scratch0 =
+            int32Scratch0Buffer.Get<int32_t>();
+        AscendC::LocalTensor<int32_t> scratch1 =
+            int32Scratch1Buffer.Get<int32_t>();
+        AscendC::LocalTensor<int32_t> zeroInt =
+            int32Scratch2Buffer.Get<int32_t>();
+
+        AscendC::LocalTensor<uint8_t> sameSignMask =
+            maskBuffer.Get<uint8_t>();
+        AscendC::LocalTensor<uint8_t> nonNegativeAMask =
+            int32NonNegativeAMaskBuffer.Get<uint8_t>();
+        AscendC::LocalTensor<uint8_t> zeroDiffMask =
+            int32ZeroDiffMaskBuffer.Get<uint8_t>();
+        AscendC::LocalTensor<uint8_t> nonNegativeDiffMask =
+            int32NonNegativeDiffMaskBuffer.Get<uint8_t>();
+
+        // scratch0/scratch1 先保存 sign(a)/sign(b)，生成两个不再依赖
+        // 原 sign tensor 的 mask 后，再复用为 diff/sign(diff)。
+        AscendC::ShiftRight(
+            scratch0,
+            selfLocal,
+            static_cast<int32_t>(31),
+            tileLength);
+        AscendC::ShiftRight(
+            scratch1,
+            otherLocal,
+            static_cast<int32_t>(31),
+            tileLength);
+        AscendC::Duplicate(zeroInt, static_cast<int32_t>(0), tileLength);
+        AscendC::Compare(
+            sameSignMask,
+            scratch0,
+            scratch1,
+            AscendC::CMPMODE::EQ,
+            tileLength);
+        AscendC::Compare(
+            nonNegativeAMask,
+            scratch0,
+            zeroInt,
+            AscendC::CMPMODE::EQ,
+            tileLength);
+
+        AscendC::Sub(scratch0, selfLocal, otherLocal, tileLength);
+        AscendC::ShiftRight(
+            scratch1,
+            scratch0,
+            static_cast<int32_t>(31),
+            tileLength);
+        AscendC::Compare(
+            zeroDiffMask,
+            scratch0,
+            zeroInt,
+            AscendC::CMPMODE::EQ,
+            tileLength);
+        AscendC::Compare(
+            nonNegativeDiffMask,
+            scratch1,
+            zeroInt,
+            AscendC::CMPMODE::EQ,
+            tileLength);
+
+        AscendC::LocalTensor<half> onesLocal = onesBuffer.Get<half>();
+        AscendC::LocalTensor<half> zeroHalf =
+            int32ZeroHalfBuffer.Get<half>();
+        AscendC::LocalTensor<half> temporary = selectBuffer.Get<half>();
+        AscendC::LocalTensor<half> sameSignResult =
+            int32SameSignResultBuffer.Get<half>();
+        AscendC::LocalTensor<half> finalResult =
+            int32FinalResultBuffer.Get<half>();
+
+        // temporary = diff >= 0。
+        AscendC::Select(
+            temporary,
+            nonNegativeDiffMask,
+            onesLocal,
+            static_cast<half>(0),
+            AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
+            tileLength);
+        // sameSignResult = (diff == 0) ? 0 : (diff >= 0)，即 diff > 0。
+        AscendC::Select(
+            sameSignResult,
+            zeroDiffMask,
+            zeroHalf,
+            temporary,
+            AscendC::SELMODE::VSEL_TENSOR_TENSOR_MODE,
+            tileLength);
+        // temporary 复用为异号结果：(self >= 0) ? 1 : 0。
+        AscendC::Select(
+            temporary,
+            nonNegativeAMask,
+            onesLocal,
+            static_cast<half>(0),
+            AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
+            tileLength);
+        // 同号取精确差值结果，异号取 self 的符号结果。
+        AscendC::Select(
+            finalResult,
+            sameSignMask,
+            sameSignResult,
+            temporary,
+            AscendC::SELMODE::VSEL_TENSOR_TENSOR_MODE,
+            tileLength);
+        AscendC::Cast(
+            outputLocal,
+            finalResult,
+            AscendC::RoundMode::CAST_NONE,
+            tileLength);
+    }
+
     __aicore__ inline void CopyOut(uint64_t offset, uint32_t validLength)
     {
         // DeQue 等待 Vector 侧产出；DataCopyPad 由 MTE3 将真实长度写回 GM，
@@ -699,6 +852,15 @@ private:
     AscendC::TBuf<AscendC::TPosition::VECCALC> selectBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> selfComputeBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> otherComputeBuffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> int32NonNegativeAMaskBuffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> int32ZeroDiffMaskBuffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> int32NonNegativeDiffMaskBuffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> int32Scratch0Buffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> int32Scratch1Buffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> int32Scratch2Buffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> int32ZeroHalfBuffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> int32SameSignResultBuffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> int32FinalResultBuffer;
     AscendC::GlobalTensor<T> selfGm;
     AscendC::GlobalTensor<T> otherGm;
     AscendC::GlobalTensor<uint8_t> outputGm;
