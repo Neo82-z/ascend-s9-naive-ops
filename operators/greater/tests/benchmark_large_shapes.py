@@ -27,22 +27,119 @@ class BenchmarkCase:
     name: str
     self_shape: tuple[int, ...]
     other_shape: tuple[int, ...]
+    expected_path: str
 
 
 CASES = {
     case.name: case
     for case in (
-        BenchmarkCase("same-2024x3000", (2024, 3000), (2024, 3000)),
-        BenchmarkCase("row-2024x3000", (2024, 3000), (3000,)),
-        BenchmarkCase("scalar-2024x3000", (2024, 3000), ()),
-        BenchmarkCase("two-sided-2024x3000", (2024, 1), (1, 3000)),
+        BenchmarkCase(
+            "same-2024x3000",
+            (2024, 3000),
+            (2024, 3000),
+            "same-shape",
+        ),
+        BenchmarkCase(
+            "row-2024x3000",
+            (2024, 3000),
+            (3000,),
+            "fp16-general/int32-other-flat-repeat",
+        ),
+        BenchmarkCase(
+            "reverse-row-2024x3000",
+            (3000,),
+            (2024, 3000),
+            "fp16-general/int32-self-flat-repeat",
+        ),
+        BenchmarkCase(
+            "same-2024x3008",
+            (2024, 3008),
+            (2024, 3008),
+            "same-shape-alignment-control",
+        ),
+        BenchmarkCase(
+            "row-aligned-2024x3008",
+            (2024, 3008),
+            (3008,),
+            "other-flat-repeat",
+        ),
+        BenchmarkCase(
+            "reverse-row-aligned-2024x3008",
+            (3008,),
+            (2024, 3008),
+            "self-flat-repeat",
+        ),
+        BenchmarkCase(
+            "scalar-2024x3000",
+            (2024, 3000),
+            (),
+            "other-scalar",
+        ),
+        BenchmarkCase(
+            "reverse-scalar-2024x3000",
+            (),
+            (2024, 3000),
+            "self-scalar",
+        ),
+        BenchmarkCase(
+            "column-2024x3000",
+            (2024, 3000),
+            (2024, 1),
+            "general-broadcast",
+        ),
+        BenchmarkCase(
+            "reverse-column-2024x3000",
+            (2024, 1),
+            (2024, 3000),
+            "general-broadcast",
+        ),
+        BenchmarkCase(
+            "middle-axis-2024x30x100",
+            (2024, 30, 100),
+            (2024, 1, 100),
+            "general-broadcast",
+        ),
+        BenchmarkCase(
+            "reverse-middle-axis-2024x30x100",
+            (2024, 1, 100),
+            (2024, 30, 100),
+            "general-broadcast",
+        ),
+        BenchmarkCase(
+            "two-sided-2024x3000",
+            (2024, 1),
+            (1, 3000),
+            "general-broadcast",
+        ),
         BenchmarkCase(
             "same-6d-1m2",
             (2, 3, 4, 5, 100, 100),
             (2, 3, 4, 5, 100, 100),
+            "same-shape",
         ),
     )
 }
+
+# Keep the main matrix output fixed at 2024 * 3000 while changing only the
+# broadcast pattern. The neighboring N=3008 cases isolate the 32-byte repeat
+# alignment rule with only a 0.27% element-count difference. Running the suite
+# for FP16 and INT32 separates the expensive GENERAL_BROADCAST address path
+# from INT32's exact Scalar compare path.
+CASE2_DIAGNOSTIC_CASES = (
+    "same-2024x3000",
+    "row-2024x3000",
+    "reverse-row-2024x3000",
+    "same-2024x3008",
+    "row-aligned-2024x3008",
+    "reverse-row-aligned-2024x3008",
+    "scalar-2024x3000",
+    "reverse-scalar-2024x3000",
+    "column-2024x3000",
+    "reverse-column-2024x3000",
+    "middle-axis-2024x30x100",
+    "reverse-middle-axis-2024x30x100",
+    "two-sided-2024x3000",
+)
 
 DTYPES = {
     "float16": torch.float16,
@@ -89,8 +186,16 @@ def make_tensor(shape: tuple[int, ...], dtype: torch.dtype, seed: int):
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--case", choices=(*CASES, "all"), default="same-2024x3000")
-    parser.add_argument("--dtype", choices=DTYPES, default="float16")
+    parser.add_argument(
+        "--case",
+        choices=(*CASES, "all", "case2-diagnostic"),
+        default="same-2024x3000",
+    )
+    parser.add_argument(
+        "--dtype",
+        choices=(*DTYPES, "case2-diagnostic"),
+        default="float16",
+    )
     parser.add_argument("--warmup", type=int, default=5)
     parser.add_argument("--iterations", type=int, default=30)
     return parser.parse_args()
@@ -124,6 +229,7 @@ def run_case(custom_ops_lib, case: BenchmarkCase, dtype: torch.dtype, warmup: in
     print(
         f"case={case.name} self_shape={case.self_shape} "
         f"other_shape={case.other_shape} dtype={dtype} "
+        f"expected_path={case.expected_path} "
         f"output_elements={output_elements} "
         f"warmup={warmup} iterations={iterations} "
         f"batched_wall_mean_us={elapsed_us / iterations:.6f} accuracy=pass"
@@ -140,15 +246,27 @@ def main() -> int:
     print(f"custom_opapi={custom_opapi._name}")
     print(f"custom_ops_lib={getattr(custom_ops_lib, '__file__', 'unknown')}")
 
-    selected = CASES.values() if args.case == "all" else (CASES[args.case],)
-    for case in selected:
-        run_case(
-            custom_ops_lib,
-            case,
-            DTYPES[args.dtype],
-            args.warmup,
-            args.iterations,
-        )
+    if args.case == "all":
+        selected_cases = tuple(CASES.values())
+    elif args.case == "case2-diagnostic":
+        selected_cases = tuple(CASES[name] for name in CASE2_DIAGNOSTIC_CASES)
+    else:
+        selected_cases = (CASES[args.case],)
+
+    selected_dtypes = (
+        ("float16", "int32")
+        if args.dtype == "case2-diagnostic"
+        else (args.dtype,)
+    )
+    for dtype_name in selected_dtypes:
+        for case in selected_cases:
+            run_case(
+                custom_ops_lib,
+                case,
+                DTYPES[dtype_name],
+                args.warmup,
+                args.iterations,
+            )
     return 0
 
 

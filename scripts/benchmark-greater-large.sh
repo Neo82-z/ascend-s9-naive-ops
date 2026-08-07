@@ -9,7 +9,7 @@ warmup=5
 iterations=30
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--case NAME|all] [--dtype DTYPE] [--warmup N] [--iterations N]" >&2
+  echo "usage: $0 --case-dir PATH [--case NAME|all|case2-diagnostic] [--dtype DTYPE|case2-diagnostic] [--warmup N] [--iterations N]" >&2
 }
 
 while [[ $# -gt 0 ]]; do

@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "operator": "Greater",
+  "experiment": "v2-official",
+  "source_commit": "67b07f4376345e035e94ed50b6a87b7d2272f617",
+  "environment": {
+    "cann": "8.5.0",
+    "compile_target": "ascend910b",
+    "evaluation": "official hidden cases"
+  },
+  "submission": {
+    "submitted_at_cst": "2026-08-06T21:47:57+08:00",
+    "archive_name": "greater-multicore-v2.zip",
+    "archive_sha256": "3e1f7f4388a4d301e3202ab104a170cb9f5185d425bc18b1072816deb599436b",
+    "run_sha256": "d0af90c6ad551a24a763f52ddbfcc4b16a87e6b7bb74d293ff92c9efedc7ab05",
+    "kernel_source_sha256": "d9c429295ee4287b9553da867f4dcd95cf1e1a29aa88a21f1da2edb3883abd23",
+    "outer_and_embedded_kernel_match": true,
+    "ascend910b_kernel_instance_count": 5
+  },
+  "official_result": {
+    "accuracy": "5/5 pass",
+    "prof_sum_us": 166429.536,
+    "cases": [
+      {
+        "case": 1,
+        "status": "pass",
+        "time_us": 4.1,
+        "share_percent": 0.002464
+      },
+      {
+        "case": 2,
+        "status": "pass",
+        "time_us": 151168.4105,
+        "share_percent": 90.830278
+      },
+      {
+        "case": 3,
+        "status": "pass",
+        "time_us": 14986.3495,
+        "share_percent": 9.004621
+      },
+      {
+        "case": 4,
+        "status": "pass",
+        "time_us": 74.522,
+        "share_percent": 0.044777
+      },
+      {
+        "case": 5,
+        "status": "pass",
+        "time_us": 196.154,
+        "share_percent": 0.11786
+      }
+    ]
+  },
+  "leaderboard_snapshot": {
+    "team": "Sirius",
+    "rank": 65,
+    "next_rank": 64,
+    "next_rank_prof_sum_us": 138665.012,
+    "required_total_reduction_us": 27764.524,
+    "required_total_reduction_percent": 16.68245
+  },
+  "optimization_priority": [
+    "case2-class slow path",
+    "case3-class slow path",
+    "general broadcast scalar address generation",
+    "broadcast input reuse",
+    "multi-tile pipeline overlap"
+  ]
+}
