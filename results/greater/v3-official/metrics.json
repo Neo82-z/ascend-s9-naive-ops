@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "operator": "Greater",
+  "experiment": "v3-official",
+  "source_commit": "163459b02f4f327619e21dee9d8b088e86d1d73c",
+  "environment": {
+    "cann": "8.5.0",
+    "compile_target": "ascend910b",
+    "evaluation": "official hidden cases"
+  },
+  "submission": {
+    "result_date_cst": "2026-08-07",
+    "archive_name": "greater-v3-key8.zip",
+    "archive_sha256": "c6014f1359553a9e1503418508287a9f4d563c9f6beeee7c505adf479a1808a6",
+    "run_sha256": "6c48cfebe66718d28627fa7ae874f69b5c90580e80b1831f80ccb05dfa77a43e",
+    "kernel_source_sha256": "9865a73b633fd9f9ee9eaed0dd141474fcbac1f8971c9c40285054fd2c212d86",
+    "outer_kernel_matches_source_commit": true,
+    "ascend910b_kernel_instance_count": 5
+  },
+  "official_result": {
+    "accuracy": "5/5 pass",
+    "prof_sum_us": 163833.552,
+    "change_from_v2_us": -2595.984,
+    "change_from_v2_percent": -1.55981,
+    "cases": [
+      {"case": 1, "status": "pass", "time_us": 4.592, "share_percent": 0.002803},
+      {"case": 2, "status": "pass", "time_us": 148738.08, "share_percent": 90.786092},
+      {"case": 3, "status": "pass", "time_us": 14809.14, "share_percent": 9.039137},
+      {"case": 4, "status": "pass", "time_us": 78.9, "share_percent": 0.048159},
+      {"case": 5, "status": "pass", "time_us": 202.84, "share_percent": 0.123809}
+    ]
+  },
+  "next_experiment": {
+    "name": "exact-int32-vector-compare",
+    "reason": "local int32 same-shape profile is 99.35% scalar and v3 left it unchanged"
+  }
+}

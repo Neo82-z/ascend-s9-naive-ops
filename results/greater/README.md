@@ -22,3 +22,5 @@
   GENERAL、FP16 FlatRepeat 与 INT32 精确 Scalar Compare 的真机 profile。
 - [`v3-unaligned-repeat`](v3-unaligned-repeat/README.md): 非对齐连续 repeat 从
   key 4 GENERAL 切换到 key 8 bulk-copy 路径后的 910B 真机结果。
+- [`v3-official`](v3-official/README.md): key 8 提交的五个官方隐藏 case 结果；
+  总耗时 `163833.552 us`，为下一轮 INT32 精确向量化建立官方基线。
