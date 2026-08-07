@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "operator": "Greater",
+  "experiment": "v2-case2-diagnostic",
+  "profile_commit": "767ead50d61e3180b8edd1955a70c5a26b1f03b7",
+  "worktree_reported_by_probe": "dirty",
+  "environment": {
+    "device": "Ascend 910B4",
+    "cann": "8.5.0",
+    "compile_target": "ascend910b",
+    "current_frequency_mhz": 1650,
+    "rated_frequency_mhz": 1650
+  },
+  "profile": {
+    "timestamp_utc": "20260807T061434Z",
+    "metric": "PipeUtilization",
+    "launch_count": 1,
+    "block_dim": 40
+  },
+  "cases": [
+    {
+      "label": "fp16-row-3000-general",
+      "tiling_key": 4,
+      "dtype": "float16",
+      "self_shape": [2024, 3000],
+      "other_shape": [3000],
+      "task_duration_us": 11130.800781,
+      "aiv_time_mean_us": 11100.908643,
+      "aiv_scalar_time_mean_us": 11097.206372,
+      "aiv_scalar_ratio_mean": 0.999667,
+      "aiv_mte2_time_mean_us": 2.610667,
+      "aiv_vec_time_mean_us": 4.197576
+    },
+    {
+      "label": "fp16-row-3008-flat",
+      "tiling_key": 6,
+      "dtype": "float16",
+      "self_shape": [2024, 3008],
+      "other_shape": [3008],
+      "task_duration_us": 130.220001,
+      "aiv_time_mean_us": 127.305847,
+      "aiv_scalar_time_mean_us": 7.507833,
+      "aiv_mte2_time_mean_us": 120.931697,
+      "aiv_mte2_ratio_mean": 0.949993,
+      "aiv_vec_time_mean_us": 4.197576
+    },
+    {
+      "label": "int32-same-3000",
+      "tiling_key": 0,
+      "dtype": "int32",
+      "self_shape": [2024, 3000],
+      "other_shape": [2024, 3000],
+      "task_duration_us": 2765.820068,
+      "aiv_time_mean_us": 2761.460712,
+      "aiv_scalar_time_mean_us": 2743.558508,
+      "aiv_scalar_ratio_mean": 0.993517,
+      "aiv_mte2_time_mean_us": 21.085955,
+      "aiv_vec_time_mean_us": 0.024242
+    }
+  ],
+  "derived": {
+    "general_over_flatrepeat": 85.476891,
+    "int32_over_flatrepeat": 21.239595,
+    "general_over_int32": 4.024412,
+    "general_to_flatrepeat_reduction_percent": 98.830093
+  },
+  "optimization_order": [
+    "non-aligned broadcast repeat",
+    "structured general broadcast",
+    "exact int32 compare"
+  ]
+}

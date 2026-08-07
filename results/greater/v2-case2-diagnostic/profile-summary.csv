@@ -1,0 +1,4 @@
+label,case,dtype,task_duration_us,block_dim,profiled_core_count,aiv_time_min_us,aiv_time_median_us,aiv_time_mean_us,aiv_time_max_us,aiv_scalar_time_mean_us,aiv_scalar_ratio_mean,aiv_mte2_time_mean_us,aiv_mte2_ratio_mean,aiv_mte2_active_bw_mean_gb_s,aiv_vec_time_mean_us,aiv_vec_ratio_mean,aiv_mte3_time_mean_us,aiv_mte3_ratio_mean
+fp16-row-3000-general,row-2024x3000,float16,11130.800781,40,40,10930.603516,11115.052246,11100.908643,11129.803711,11097.206372,0.999667,2.610667,0.000235,0.111944,4.197576,0.000378,2.996803,0.000270
+fp16-row-3008-flat,row-aligned-2024x3008,float16,130.220001,40,40,122.473938,128.011814,127.305847,129.581818,7.507833,0.058926,120.931697,0.949993,4.691347,4.197576,0.032980,61.418697,0.482576
+int32-same-3000,same-2024x3000,int32,2765.820068,40,40,2692.673828,2763.613892,2761.460712,2765.031494,2743.558508,0.993517,21.085955,0.007636,53.812697,0.024242,0.000009,5.515197,0.001997

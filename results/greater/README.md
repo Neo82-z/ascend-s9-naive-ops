@@ -18,3 +18,5 @@
   `[2024, 3000]` 大 shape 多核基线。
 - [`v2-official`](v2-official/README.md): 首次通过全部 5 个官方隐藏 case 的
   多核泛化版本；榜单快照第 65 名，总耗时 `166429.536 us`。
+- [`v2-case2-diagnostic`](v2-case2-diagnostic/README.md): 对比 FP16 非对齐
+  GENERAL、FP16 FlatRepeat 与 INT32 精确 Scalar Compare 的真机 profile。
