@@ -7,6 +7,8 @@ namespace greater_kernel {
 // 后续改为 2 才能让相邻 tile 的搬入、计算和搬出发生重叠。
 constexpr uint32_t BUFFER_NUM = 1;
 constexpr uint32_t UB_ALIGN_BYTES = 32;
+constexpr uint32_t INNER_RUN_SCALAR = 0;
+constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 
 // 默认策略：输入类型本身可以直接执行 Vector Compare(GT)。
 template <typename T>
@@ -176,6 +178,25 @@ public:
         }
     }
 
+    __aicore__ inline void InitInnerRunMetadata(
+        uint32_t rank,
+        const uint64_t *outputShape,
+        const uint64_t *selfStride,
+        const uint64_t *otherStride,
+        uint64_t innerRunLength,
+        uint64_t innerRunWorkUnitCount,
+        uint32_t innerRunSegments,
+        uint32_t selfInnerRunMode,
+        uint32_t otherInnerRunMode)
+    {
+        InitBroadcastMetadata(rank, outputShape, selfStride, otherStride);
+        this->innerRunLength = innerRunLength;
+        this->innerRunWorkUnitCount = innerRunWorkUnitCount;
+        this->innerRunSegments = innerRunSegments;
+        this->selfInnerRunMode = selfInnerRunMode;
+        this->otherInnerRunMode = otherInnerRunMode;
+    }
+
     __aicore__ inline void Process()
     {
         // 同 shape 的通用多 tile 路径。validLength 是本轮真实元素数，
@@ -257,6 +278,52 @@ public:
             Compute();
             CopyOut(offset, validLength);
             offset += validLength;
+        }
+    }
+
+    __aicore__ inline void ProcessInnerRunBroadcast()
+    {
+        // 将 inner run 再切成不超过一个 UB tile 的 work unit。Host 只启动
+        // min(workUnitCount, AIV 数) 个 block；这里用商/余数把连续 work
+        // unit 均匀分给各核，避免任意扁平切分破坏广播 run 边界。
+        const uint64_t blockIndex =
+            static_cast<uint64_t>(AscendC::GetBlockIdx());
+        const uint64_t blockCount =
+            static_cast<uint64_t>(AscendC::GetBlockNum());
+        const uint64_t unitsPerBlock = innerRunWorkUnitCount / blockCount;
+        const uint64_t extraUnits = innerRunWorkUnitCount % blockCount;
+        const uint64_t unitBegin =
+            blockIndex * unitsPerBlock +
+            (blockIndex < extraUnits ? blockIndex : extraUnits);
+        const uint64_t unitCount =
+            unitsPerBlock + static_cast<uint64_t>(blockIndex < extraUnits);
+        const uint64_t unitEnd = unitBegin + unitCount;
+
+        for (uint64_t unit = unitBegin; unit < unitEnd; ++unit) {
+            const uint64_t runIndex = unit / innerRunSegments;
+            const uint32_t segmentIndex = static_cast<uint32_t>(
+                unit - runIndex * innerRunSegments);
+            const uint64_t segmentOffset =
+                static_cast<uint64_t>(segmentIndex) * tileLength;
+            const uint64_t remainingInRun = innerRunLength - segmentOffset;
+            const uint32_t validLength = remainingInRun < tileLength
+                ? static_cast<uint32_t>(remainingInRun)
+                : tileLength;
+            const uint64_t runOutputOffset = runIndex * innerRunLength;
+
+            // 每个 work unit 只做两次 ND 基址计算。run 内的地址关系已经
+            // 由 Host 证明为连续或标量，不再为每个输出元素执行除法/取模。
+            const uint64_t selfRunBase =
+                GetBroadcastOffset(runOutputOffset, selfStride);
+            const uint64_t otherRunBase =
+                GetBroadcastOffset(runOutputOffset, otherStride);
+            CopyInInnerRunBroadcast(
+                selfRunBase,
+                otherRunBase,
+                segmentOffset,
+                validLength);
+            Compute();
+            CopyOut(runOutputOffset + segmentOffset, validLength);
         }
     }
 
@@ -622,6 +689,50 @@ private:
         otherQueue.EnQue(otherLocal);
     }
 
+    __aicore__ inline void CopyInInnerRunBroadcast(
+        uint64_t selfRunBase,
+        uint64_t otherRunBase,
+        uint64_t segmentOffset,
+        uint32_t validLength)
+    {
+        AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
+
+        AscendC::DataCopyExtParams copyParams{
+            1,
+            validLength * static_cast<uint32_t>(sizeof(T)),
+            0,
+            0,
+            0,
+        };
+        AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
+
+        if (selfInnerRunMode == INNER_RUN_CONTIGUOUS) {
+            AscendC::DataCopyPad(
+                selfLocal,
+                selfGm[selfRunBase + segmentOffset],
+                copyParams,
+                padParams);
+        } else {
+            // 这里只在当前 segment 内展开一次标量；没有把值跨 tile 常驻，
+            // 因而不引入本轮暂缓的 UB 生命周期复用。
+            FillBroadcastScalar(selfLocal, selfGm.GetValue(selfRunBase));
+        }
+
+        if (otherInnerRunMode == INNER_RUN_CONTIGUOUS) {
+            AscendC::DataCopyPad(
+                otherLocal,
+                otherGm[otherRunBase + segmentOffset],
+                copyParams,
+                padParams);
+        } else {
+            FillBroadcastScalar(otherLocal, otherGm.GetValue(otherRunBase));
+        }
+
+        selfQueue.EnQue(selfLocal);
+        otherQueue.EnQue(otherLocal);
+    }
+
     __aicore__ inline void Compute()
     {
         using Policy = ComparePolicy<T>;
@@ -869,8 +980,13 @@ private:
     uint64_t otherLength = 0;
     uint64_t blockOffset = 0;
     uint64_t coreLength = 0;
+    uint64_t innerRunLength = 0;
+    uint64_t innerRunWorkUnitCount = 0;
     uint32_t tileLength = 0;
     uint32_t rank = 0;
+    uint32_t innerRunSegments = 0;
+    uint32_t selfInnerRunMode = INNER_RUN_CONTIGUOUS;
+    uint32_t otherInnerRunMode = INNER_RUN_CONTIGUOUS;
     uint64_t outputShape[GREATER_MAX_DIMS] = {};
     uint64_t selfStride[GREATER_MAX_DIMS] = {};
     uint64_t otherStride[GREATER_MAX_DIMS] = {};
@@ -934,5 +1050,19 @@ extern "C" __global__ __aicore__ void greater(
         op.ProcessSelfUnalignedRepeat();
     } else if (TILING_KEY_IS(8)) {
         op.ProcessOtherUnalignedRepeat();
+    } else if (TILING_KEY_IS(9)) {
+        // key 9: 最大连续尾部 run。每侧在 run 内只能连续或保持标量；
+        // 多核按完整 run segment 分工，复杂广播仍由 key 4 保底。
+        op.InitInnerRunMetadata(
+            tilingData.rank,
+            tilingData.outputShape,
+            tilingData.selfStride,
+            tilingData.otherStride,
+            tilingData.innerRunLength,
+            tilingData.innerRunWorkUnitCount,
+            tilingData.innerRunSegments,
+            tilingData.selfInnerRunMode,
+            tilingData.otherInnerRunMode);
+        op.ProcessInnerRunBroadcast();
     }
 }

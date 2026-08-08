@@ -92,6 +92,13 @@ BROADCAST_CASES = (
     MatrixCase("reverse-long-unaligned-row-vector", (9001,), (3, 9001)),
     MatrixCase("multi-tile-row-vector", (200, 48), (48,)),
     MatrixCase("column-vector", (32, 1), (1, 64)),
+    MatrixCase("column-broadcast", (32, 64), (32, 1)),
+    MatrixCase("reverse-column-broadcast", (32, 1), (32, 64)),
+    MatrixCase("middle-axis-broadcast", (2, 3, 17), (2, 1, 17)),
+    MatrixCase("reverse-middle-axis-broadcast", (2, 1, 17), (2, 3, 17)),
+    # A run longer than one UB tile must be split into independent segments;
+    # the scheduler should still cover every output exactly once.
+    MatrixCase("long-two-sided-inner-run", (3, 1), (1, 9001)),
     # Explicitly exercise trailing-axis alignment. Missing leading dimensions
     # behave as size-one dimensions under PyTorch broadcasting.
     MatrixCase("right-aligned-vector", (5,), (2, 3, 1)),
@@ -184,6 +191,9 @@ def selected_cases(quick: bool, large: bool) -> Iterable[MatrixCase]:
         yield MatrixCase("unaligned-row-vector", (5, 33), (33,))
         yield MatrixCase("reverse-unaligned-row-vector", (33,), (5, 33))
         yield MatrixCase("multi-tile-row-vector", (200, 48), (48,))
+        yield MatrixCase("column-broadcast", (32, 64), (32, 1))
+        yield MatrixCase("middle-axis-broadcast", (2, 3, 17), (2, 1, 17))
+        yield MatrixCase("long-two-sided-inner-run", (3, 1), (1, 9001))
         yield MatrixCase("two-sided", (1, 3, 1), (2, 1, 5))
         yield MatrixCase("fp32-tile-tail", (4097,), (4097,))
         yield MatrixCase("fp16-tile-tail", (8193,), (8193,))

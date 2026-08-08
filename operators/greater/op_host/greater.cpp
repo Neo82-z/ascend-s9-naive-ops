@@ -23,6 +23,10 @@ constexpr uint64_t SELF_FLAT_REPEAT_TILING_KEY = 5;
 constexpr uint64_t OTHER_FLAT_REPEAT_TILING_KEY = 6;
 constexpr uint64_t SELF_UNALIGNED_REPEAT_TILING_KEY = 7;
 constexpr uint64_t OTHER_UNALIGNED_REPEAT_TILING_KEY = 8;
+constexpr uint64_t INNER_RUN_BROADCAST_TILING_KEY = 9;
+
+constexpr uint32_t INNER_RUN_SCALAR = 0;
+constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 
 // Host 侧先按广播形态分类，再通过 tiling key 让 device 侧只执行对应路径。
 // 这样常见形态不必全部退化到逐元素地址计算的 GENERAL 路径。
@@ -34,6 +38,7 @@ enum class BroadcastPattern : uint8_t {
     OTHER_FLAT_REPEAT,
     SELF_UNALIGNED_REPEAT,
     OTHER_UNALIGNED_REPEAT,
+    INNER_RUN,
     GENERAL,
 };
 
@@ -116,6 +121,35 @@ uint32_t ConfigureMultiCoreTiling(
     // 再计算一次真正需要启动的逻辑核数。
     return static_cast<uint32_t>(
         CeilDiv(tiling.totalLength, tiling.blockLength));
+}
+
+uint32_t ConfigureInnerRunMultiCoreTiling(
+    gert::TilingContext *context,
+    GreaterTilingData &tiling)
+{
+    // 一个 work unit 是一个 run 中不超过一个 UB tile 的连续 segment。
+    // Core 只领取完整 work unit，永远不会从需要重新计算广播基址的任意
+    // 扁平元素处切开；同时当一行大于 tile 时仍可由多个 AIV 并行处理。
+    auto platform =
+        platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
+    const uint32_t availableAiv =
+        std::max<uint32_t>(platform.GetCoreNumAiv(), FALLBACK_BLOCK_DIM);
+    // 延续普通路径“每核至少约一个完整 UB tile”的门槛，避免几十个元素
+    // 的小广播因为 run 数较多就启动多个 AIV。大 shape 再同时受 work unit
+    // 数和实际 AIV 数约束。
+    const uint64_t sizeLimitedCoreCount =
+        std::max<uint64_t>(tiling.totalLength / tiling.tileLength, 1);
+    const uint64_t usefulCoreCount = std::max<uint64_t>(
+        std::min<uint64_t>(
+            std::min<uint64_t>(
+                tiling.innerRunWorkUnitCount, sizeLimitedCoreCount),
+            availableAiv),
+        FALLBACK_BLOCK_DIM);
+
+    // INNER_RUN 的 Device 调度直接以 work unit 为单位，普通 blockLength
+    // 不参与寻址；保留 0 可以避免误把扁平区间调度用于该路径。
+    tiling.blockLength = 0;
+    return static_cast<uint32_t>(usefulCoreCount);
 }
 
 bool MultiplyWithoutOverflow(uint64_t lhs, uint64_t rhs, uint64_t &result)
@@ -338,9 +372,74 @@ bool IsFlatRepeatPattern(
     return sawBroadcastDimension && expectedStride == inputLength;
 }
 
+bool BuildInnerRunMetadata(GreaterTilingData &tiling)
+{
+    // 从尾维向前寻找最大的 suffix，使每个输入在这个 suffix 内要么完全
+    // 连续，要么始终指向同一个标量。这样每个 run 只需计算一次 ND 基址，
+    // run 内可以使用 DataCopy 或 Duplicate，不再逐元素反解坐标。
+    if (tiling.rank == 0 || tiling.totalLength == 0) {
+        return false;
+    }
+
+    uint64_t suffixLength = 1;
+    bool selfCanBeScalar = true;
+    bool selfCanBeContiguous = true;
+    bool otherCanBeScalar = true;
+    bool otherCanBeContiguous = true;
+
+    uint64_t bestLength = 1;
+    uint32_t bestSelfMode = INNER_RUN_CONTIGUOUS;
+    uint32_t bestOtherMode = INNER_RUN_CONTIGUOUS;
+
+    for (uint32_t dimension = tiling.rank; dimension > 0; --dimension) {
+        const uint32_t index = dimension - 1;
+        const uint64_t outputDim = tiling.outputShape[index];
+
+        // 长度为 1 的轴不改变地址关系；其他轴上，stride=0 表示整个
+        // suffix 保持标量，stride=suffixLength 表示与扁平输出连续。
+        if (outputDim > 1) {
+            selfCanBeScalar =
+                selfCanBeScalar && tiling.selfStride[index] == 0;
+            selfCanBeContiguous = selfCanBeContiguous &&
+                tiling.selfStride[index] == suffixLength;
+            otherCanBeScalar =
+                otherCanBeScalar && tiling.otherStride[index] == 0;
+            otherCanBeContiguous = otherCanBeContiguous &&
+                tiling.otherStride[index] == suffixLength;
+        }
+
+        if ((!selfCanBeScalar && !selfCanBeContiguous) ||
+            (!otherCanBeScalar && !otherCanBeContiguous)) {
+            break;
+        }
+        if (!MultiplyWithoutOverflow(
+                suffixLength, outputDim, suffixLength)) {
+            return false;
+        }
+        bestLength = suffixLength;
+        bestSelfMode = selfCanBeContiguous
+            ? INNER_RUN_CONTIGUOUS
+            : INNER_RUN_SCALAR;
+        bestOtherMode = otherCanBeContiguous
+            ? INNER_RUN_CONTIGUOUS
+            : INNER_RUN_SCALAR;
+    }
+
+    // runLength=1 仍会退化为每个输出元素计算一次地址，没有优化价值。
+    if (bestLength <= 1 || tiling.totalLength % bestLength != 0) {
+        return false;
+    }
+
+    tiling.innerRunLength = bestLength;
+    tiling.innerRunCount = tiling.totalLength / bestLength;
+    tiling.selfInnerRunMode = bestSelfMode;
+    tiling.otherInnerRunMode = bestOtherMode;
+    return true;
+}
+
 BroadcastPattern ClassifyBroadcastPattern(
     bool shapesEqual,
-    const GreaterTilingData &tiling,
+    GreaterTilingData &tiling,
     uint32_t typeSize)
 {
     // 分类顺序由最便宜、最常见的路径到最通用路径。Scalar 必须先于
@@ -373,6 +472,9 @@ BroadcastPattern ClassifyBroadcastPattern(
             ? BroadcastPattern::OTHER_FLAT_REPEAT
             : BroadcastPattern::OTHER_UNALIGNED_REPEAT;
     }
+    if (BuildInnerRunMetadata(tiling)) {
+        return BroadcastPattern::INNER_RUN;
+    }
     return BroadcastPattern::GENERAL;
 }
 
@@ -399,6 +501,8 @@ uint64_t GetTilingKey(
             return SELF_UNALIGNED_REPEAT_TILING_KEY;
         case BroadcastPattern::OTHER_UNALIGNED_REPEAT:
             return OTHER_UNALIGNED_REPEAT_TILING_KEY;
+        case BroadcastPattern::INNER_RUN:
+            return INNER_RUN_BROADCAST_TILING_KEY;
         case BroadcastPattern::GENERAL:
         default:
             return GENERAL_BROADCAST_TILING_KEY;
@@ -429,6 +533,14 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     }
 
     GreaterTilingData *tiling = context->GetTilingData<GreaterTilingData>();
+    // 新增 fast path metadata 必须显式归零，避免普通路径把未使用字段打包
+    // 成不确定值；BuildInnerRunMetadata 只会覆盖 INNER_RUN 所需字段。
+    tiling->innerRunLength = 0;
+    tiling->innerRunCount = 0;
+    tiling->innerRunWorkUnitCount = 0;
+    tiling->innerRunSegments = 0;
+    tiling->selfInnerRunMode = INNER_RUN_CONTIGUOUS;
+    tiling->otherInnerRunMode = INNER_RUN_CONTIGUOUS;
     if (!BuildBroadcastMetadata(selfShape, otherShape, *tiling)) {
         return ge::GRAPH_FAILED;
     }
@@ -470,6 +582,19 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
 
     tiling->tileLength = tileLength;
 
+    if (pattern == BroadcastPattern::INNER_RUN) {
+        const uint64_t segmentCount =
+            CeilDiv(tiling->innerRunLength, tileLength);
+        uint64_t workUnitCount = 0;
+        if (segmentCount > std::numeric_limits<uint32_t>::max() ||
+            !MultiplyWithoutOverflow(
+                tiling->innerRunCount, segmentCount, workUnitCount)) {
+            return ge::GRAPH_FAILED;
+        }
+        tiling->innerRunSegments = static_cast<uint32_t>(segmentCount);
+        tiling->innerRunWorkUnitCount = workUnitCount;
+    }
+
     const bool inputBytesAligned =
         totalLength % (DATA_COPY_ALIGN_BYTES / typeSize) == 0;
     const bool outputBytesAligned =
@@ -477,8 +602,9 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     const bool useAlignedOneTile = shapesEqual &&
         totalLength == tileLength && inputBytesAligned && outputBytesAligned;
 
-    const uint32_t blockDim =
-        ConfigureMultiCoreTiling(context, *tiling, vectorElements);
+    const uint32_t blockDim = pattern == BroadcastPattern::INNER_RUN
+        ? ConfigureInnerRunMultiCoreTiling(context, *tiling)
+        : ConfigureMultiCoreTiling(context, *tiling, vectorElements);
     context->SetTilingKey(GetTilingKey(pattern, useAlignedOneTile));
     context->SetBlockDim(blockDim);
     size_t *workspaceSizes = context->GetWorkspaceSizes(1);
