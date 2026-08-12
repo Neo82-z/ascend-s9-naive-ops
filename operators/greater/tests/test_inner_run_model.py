@@ -2,12 +2,14 @@
 """Host-side model checks for Greater INNER_RUN tiling.
 
 This test does not replace the 910B correctness matrix. It freezes the pure
-shape/stride rules and verifies that run-segment scheduling covers the output
-exactly once before the corresponding C++ is compiled on the device host.
+shape/stride rules and verifies that periodic two-dimensional scheduling covers
+the output exactly once before the corresponding C++ is compiled on the device
+host.
 """
 
 from __future__ import annotations
 
+import itertools
 import math
 import unittest
 from dataclasses import dataclass
@@ -27,6 +29,10 @@ class RunMetadata:
     run_count: int
     self_mode: int
     other_mode: int
+    period_rows: int
+    period_count: int
+    self_step: int
+    other_step: int
 
 
 def contiguous_strides(shape: tuple[int, ...]) -> tuple[int, ...]:
@@ -44,8 +50,12 @@ def broadcast_metadata(
     rank = max(len(self_shape), len(other_shape))
     self_aligned = (1,) * (rank - len(self_shape)) + self_shape
     other_aligned = (1,) * (rank - len(other_shape)) + other_shape
-    self_raw_stride = (0,) * (rank - len(self_shape)) + contiguous_strides(self_shape)
-    other_raw_stride = (0,) * (rank - len(other_shape)) + contiguous_strides(other_shape)
+    self_raw_stride = (0,) * (
+        rank - len(self_shape)
+    ) + contiguous_strides(self_shape)
+    other_raw_stride = (0,) * (
+        rank - len(other_shape)
+    ) + contiguous_strides(other_shape)
 
     output = []
     self_stride = []
@@ -72,7 +82,7 @@ def derive_inner_run(
     suffix = 1
     self_scalar = self_contiguous = True
     other_scalar = other_contiguous = True
-    best: Optional[tuple[int, int, int]] = None
+    best: Optional[tuple[int, int, int, int]] = None
 
     for index in range(len(output) - 1, -1, -1):
         output_dim = output[index]
@@ -90,27 +100,50 @@ def derive_inner_run(
             suffix,
             CONTIGUOUS if self_contiguous else SCALAR,
             CONTIGUOUS if other_contiguous else SCALAR,
+            index,
         )
 
     if best is None or best[0] <= 1:
         return None
     total = math.prod(output)
+    suffix_begin = best[3]
+    outer_axis = next(
+        (
+            index
+            for index in range(suffix_begin - 1, -1, -1)
+            if output[index] > 1
+        ),
+        None,
+    )
+    period_rows = output[outer_axis] if outer_axis is not None else 1
+    self_step = self_stride[outer_axis] if outer_axis is not None else 0
+    other_step = other_stride[outer_axis] if outer_axis is not None else 0
+    run_count = total // best[0]
+    assert run_count % period_rows == 0
     return RunMetadata(
         output,
         self_stride,
         other_stride,
         best[0],
-        total // best[0],
+        run_count,
         best[1],
         best[2],
+        period_rows,
+        run_count // period_rows,
+        self_step,
+        other_step,
     )
 
 
 def scheduled_ranges(
-    metadata: RunMetadata, tile_length: int, block_count: int
+    metadata: RunMetadata,
+    tile_length: int,
+    rows_per_tile: int,
+    block_count: int,
 ) -> list[tuple[int, int]]:
     segments = math.ceil(metadata.run_length / tile_length)
-    unit_count = metadata.run_count * segments
+    row_tiles = math.ceil(metadata.period_rows / rows_per_tile)
+    unit_count = metadata.period_count * row_tiles * segments
     block_count = min(block_count, unit_count)
     ranges: list[tuple[int, int]] = []
     for block_index in range(block_count):
@@ -118,11 +151,40 @@ def scheduled_ranges(
         begin = block_index * units_per_block + min(block_index, extra)
         count = units_per_block + int(block_index < extra)
         for unit in range(begin, begin + count):
-            run, segment = divmod(unit, segments)
-            offset = run * metadata.run_length + segment * tile_length
-            length = min(tile_length, metadata.run_length - segment * tile_length)
-            ranges.append((offset, offset + length))
+            period, within_period = divmod(unit, row_tiles * segments)
+            row_tile, segment = divmod(within_period, segments)
+            row_begin = row_tile * rows_per_tile
+            row_count = min(rows_per_tile, metadata.period_rows - row_begin)
+            run_begin = period * metadata.period_rows + row_begin
+            segment_offset = segment * tile_length
+            length = min(
+                tile_length, metadata.run_length - segment_offset
+            )
+            for row in range(row_count):
+                offset = (
+                    (run_begin + row) * metadata.run_length
+                    + segment_offset
+                )
+                ranges.append((offset, offset + length))
     return ranges
+
+
+def choose_rows_per_tile(
+    metadata: RunMetadata,
+    tile_length: int,
+    available_cores: int,
+) -> int:
+    segments = math.ceil(metadata.run_length / tile_length)
+    size_limited_cores = max(
+        math.prod(metadata.output_shape) // tile_length, 1
+    )
+    target_parallelism = min(available_cores, size_limited_cores)
+    base_units = metadata.period_count * segments
+    desired_row_tiles = min(
+        metadata.period_rows,
+        max(math.ceil(target_parallelism / base_units), 1),
+    )
+    return math.ceil(metadata.period_rows / desired_row_tiles)
 
 
 def broadcast_offset(
@@ -157,23 +219,110 @@ class InnerRunModelTest(unittest.TestCase):
         )
 
     def test_common_broadcast_classes(self) -> None:
-        self.assert_run((2024, 3000), (2024, 1), 3000, (CONTIGUOUS, SCALAR))
-        self.assert_run((2024, 1), (2024, 3000), 3000, (SCALAR, CONTIGUOUS))
-        self.assert_run((2024, 30, 100), (2024, 1, 100), 100, (CONTIGUOUS, CONTIGUOUS))
+        self.assert_run(
+            (2024, 3000), (2024, 1), 3000, (CONTIGUOUS, SCALAR)
+        )
+        self.assert_run(
+            (2024, 1), (2024, 3000), 3000, (SCALAR, CONTIGUOUS)
+        )
+        self.assert_run(
+            (2024, 30, 100),
+            (2024, 1, 100),
+            100,
+            (CONTIGUOUS, CONTIGUOUS),
+        )
         self.assert_run((2024, 1), (1, 3000), 3000, (SCALAR, CONTIGUOUS))
         self.assert_run((2, 1, 4), (1, 3, 1), 4, (CONTIGUOUS, SCALAR))
         self.assert_run((5,), (2, 3, 1), 5, (CONTIGUOUS, SCALAR))
+
+    def test_outer_period_metadata(self) -> None:
+        cases = (
+            # 一侧标量每行前进，另一侧整行在 UB 中复用。
+            ((2024, 1), (1, 3000), 2024, 1, 1, 0),
+            # 每个前导 batch 含 3 行；self 行向量复用，other 标量递增。
+            ((2, 1, 4), (1, 3, 1), 3, 2, 0, 1),
+            # 中间轴是周期行，每个最外层坐标重新初始化。
+            ((2024, 30, 100), (2024, 1, 100), 30, 2024, 100, 0),
+        )
+        for (
+            self_shape,
+            other_shape,
+            period_rows,
+            period_count,
+            self_step,
+            other_step,
+        ) in cases:
+            metadata = derive_inner_run(self_shape, other_shape)
+            self.assertIsNotNone(metadata)
+            assert metadata is not None
+            self.assertEqual(metadata.period_rows, period_rows)
+            self.assertEqual(metadata.period_count, period_count)
+            self.assertEqual(metadata.self_step, self_step)
+            self.assertEqual(metadata.other_step, other_step)
 
     def test_long_run_segment_scheduler_is_exact(self) -> None:
         metadata = derive_inner_run((3, 1), (1, 9001))
         self.assertIsNotNone(metadata)
         assert metadata is not None
-        ranges = scheduled_ranges(metadata, tile_length=4096, block_count=40)
+        ranges = scheduled_ranges(
+            metadata,
+            tile_length=4096,
+            rows_per_tile=1,
+            block_count=40,
+        )
         covered = [0] * math.prod(metadata.output_shape)
         for begin, end in ranges:
             for index in range(begin, end):
                 covered[index] += 1
         self.assertTrue(all(count == 1 for count in covered))
+
+    def test_two_dimensional_scheduler_is_exact(self) -> None:
+        shapes = (
+            ((2024, 1), (1, 3000)),
+            ((2, 1, 4), (1, 3, 1)),
+            ((2024, 30, 100), (2024, 1, 100)),
+            ((5,), (2, 3, 1)),
+        )
+        for self_shape, other_shape in shapes:
+            metadata = derive_inner_run(self_shape, other_shape)
+            self.assertIsNotNone(metadata)
+            assert metadata is not None
+            rows_per_tile = choose_rows_per_tile(
+                metadata, tile_length=4096, available_cores=40
+            )
+            ranges = scheduled_ranges(
+                metadata,
+                tile_length=4096,
+                rows_per_tile=rows_per_tile,
+                block_count=40,
+            )
+            covered = [0] * math.prod(metadata.output_shape)
+            for begin, end in ranges:
+                for index in range(begin, end):
+                    covered[index] += 1
+            self.assertTrue(all(count == 1 for count in covered))
+
+        metadata = derive_inner_run((2024, 1), (1, 3000))
+        assert metadata is not None
+        self.assertEqual(
+            choose_rows_per_tile(
+                metadata, tile_length=4096, available_cores=40
+            ),
+            51,
+        )
+        old_units = metadata.run_count * math.ceil(
+            metadata.run_length / 4096
+        )
+        rows_per_tile = choose_rows_per_tile(
+            metadata, tile_length=4096, available_cores=40
+        )
+        new_units = (
+            metadata.period_count
+            * math.ceil(metadata.period_rows / rows_per_tile)
+            * math.ceil(metadata.run_length / 4096)
+        )
+        self.assertEqual(old_units, 2024)
+        self.assertEqual(new_units, 40)
 
     def test_run_address_formula_matches_general_broadcast(self) -> None:
         shapes = (
@@ -216,6 +365,131 @@ class InnerRunModelTest(unittest.TestCase):
                 ) + (inner if metadata.other_mode == CONTIGUOUS else 0)
                 self.assertEqual(actual_self, expected_self)
                 self.assertEqual(actual_other, expected_other)
+
+    def test_period_base_plus_step_matches_general_broadcast(self) -> None:
+        shapes = (
+            ((2024, 1), (1, 3000)),
+            ((2, 1, 4), (1, 3, 1)),
+            ((5,), (2, 3, 1)),
+            ((2, 3, 5), (2, 1, 5)),
+        )
+        for self_shape, other_shape in shapes:
+            metadata = derive_inner_run(self_shape, other_shape)
+            self.assertIsNotNone(metadata)
+            assert metadata is not None
+            for period in range(metadata.period_count):
+                first_run = period * metadata.period_rows
+                output_base = first_run * metadata.run_length
+                self_base = broadcast_offset(
+                    output_base,
+                    metadata.output_shape,
+                    metadata.self_stride,
+                )
+                other_base = broadcast_offset(
+                    output_base,
+                    metadata.output_shape,
+                    metadata.other_stride,
+                )
+                for row in range(metadata.period_rows):
+                    output_offset = (first_run + row) * metadata.run_length
+                    self.assertEqual(
+                        self_base + row * metadata.self_step,
+                        broadcast_offset(
+                            output_offset,
+                            metadata.output_shape,
+                            metadata.self_stride,
+                        ),
+                    )
+                    self.assertEqual(
+                        other_base + row * metadata.other_step,
+                        broadcast_offset(
+                            output_offset,
+                            metadata.output_shape,
+                            metadata.other_stride,
+                        ),
+                    )
+
+    def test_period_model_exhaustive_small_shapes(self) -> None:
+        shapes: list[tuple[int, ...]] = [()]
+        for rank in range(1, 5):
+            shapes.extend(itertools.product((1, 2, 3), repeat=rank))
+
+        checked = 0
+        for self_shape in shapes:
+            for other_shape in shapes:
+                try:
+                    metadata = derive_inner_run(self_shape, other_shape)
+                except ValueError:
+                    continue
+                if metadata is None:
+                    continue
+                total = math.prod(metadata.output_shape)
+                for period in range(metadata.period_count):
+                    first_run = period * metadata.period_rows
+                    output_base = first_run * metadata.run_length
+                    self_base = broadcast_offset(
+                        output_base,
+                        metadata.output_shape,
+                        metadata.self_stride,
+                    )
+                    other_base = broadcast_offset(
+                        output_base,
+                        metadata.output_shape,
+                        metadata.other_stride,
+                    )
+                    for row in range(metadata.period_rows):
+                        run_offset = (first_run + row) * metadata.run_length
+                        for inner in range(metadata.run_length):
+                            output_offset = run_offset + inner
+                            actual_self = (
+                                self_base
+                                + row * metadata.self_step
+                                + (
+                                    inner
+                                    if metadata.self_mode == CONTIGUOUS
+                                    else 0
+                                )
+                            )
+                            actual_other = (
+                                other_base
+                                + row * metadata.other_step
+                                + (
+                                    inner
+                                    if metadata.other_mode == CONTIGUOUS
+                                    else 0
+                                )
+                            )
+                            self.assertEqual(
+                                actual_self,
+                                broadcast_offset(
+                                    output_offset,
+                                    metadata.output_shape,
+                                    metadata.self_stride,
+                                ),
+                            )
+                            self.assertEqual(
+                                actual_other,
+                                broadcast_offset(
+                                    output_offset,
+                                    metadata.output_shape,
+                                    metadata.other_stride,
+                                ),
+                            )
+                rows_per_tile = choose_rows_per_tile(
+                    metadata, tile_length=8, available_cores=8
+                )
+                covered = [0] * total
+                for begin, end in scheduled_ranges(
+                    metadata,
+                    tile_length=8,
+                    rows_per_tile=rows_per_tile,
+                    block_count=8,
+                ):
+                    for index in range(begin, end):
+                        covered[index] += 1
+                self.assertTrue(all(count == 1 for count in covered))
+                checked += 1
+        self.assertGreater(checked, 1000)
 
 
 if __name__ == "__main__":

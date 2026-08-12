@@ -127,9 +127,10 @@ uint32_t ConfigureInnerRunMultiCoreTiling(
     gert::TilingContext *context,
     GreaterTilingData &tiling)
 {
-    // 一个 work unit 是一个 run 中不超过一个 UB tile 的连续 segment。
-    // Core 只领取完整 work unit，永远不会从需要重新计算广播基址的任意
-    // 扁平元素处切开；同时当一行大于 tile 时仍可由多个 AIV 并行处理。
+    // 一个 work unit 是“周期中若干行×一个 inner segment”。
+    // Core 只领取完整二维 tile，永远不会从需要重新计算广播
+    // 基址的任意扁平元素处切开；当一行大于 UB tile 时，segment
+    // 维仍能提供并行度。
     auto platform =
         platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
     const uint32_t availableAiv =
@@ -388,6 +389,7 @@ bool BuildInnerRunMetadata(GreaterTilingData &tiling)
     bool otherCanBeContiguous = true;
 
     uint64_t bestLength = 1;
+    uint32_t bestSuffixBegin = tiling.rank;
     uint32_t bestSelfMode = INNER_RUN_CONTIGUOUS;
     uint32_t bestOtherMode = INNER_RUN_CONTIGUOUS;
 
@@ -417,6 +419,7 @@ bool BuildInnerRunMetadata(GreaterTilingData &tiling)
             return false;
         }
         bestLength = suffixLength;
+        bestSuffixBegin = index;
         bestSelfMode = selfCanBeContiguous
             ? INNER_RUN_CONTIGUOUS
             : INNER_RUN_SCALAR;
@@ -434,7 +437,75 @@ bool BuildInnerRunMetadata(GreaterTilingData &tiling)
     tiling.innerRunCount = tiling.totalLength / bestLength;
     tiling.selfInnerRunMode = bestSelfMode;
     tiling.otherInnerRunMode = bestOtherMode;
+
+    // suffix 外紧邻的第一个非 1 轴是二维 tile 的“行轴”。
+    // 它的完整长度构成一个 period；跨过 period 边界时更高维
+    // 坐标可能进位，Device 才需要重新做一次 ND 基址计算。
+    int32_t outerAxis = static_cast<int32_t>(bestSuffixBegin) - 1;
+    while (outerAxis >= 0 &&
+           tiling.outputShape[static_cast<uint32_t>(outerAxis)] <= 1) {
+        --outerAxis;
+    }
+    if (outerAxis < 0) {
+        tiling.innerRunPeriodRows = 1;
+        tiling.selfInnerRunStep = 0;
+        tiling.otherInnerRunStep = 0;
+    } else {
+        const uint32_t outerIndex = static_cast<uint32_t>(outerAxis);
+        tiling.innerRunPeriodRows = tiling.outputShape[outerIndex];
+        tiling.selfInnerRunStep = tiling.selfStride[outerIndex];
+        tiling.otherInnerRunStep = tiling.otherStride[outerIndex];
+    }
+    if (tiling.innerRunPeriodRows == 0 ||
+        tiling.innerRunCount % tiling.innerRunPeriodRows != 0) {
+        return false;
+    }
+    tiling.innerRunPeriodCount =
+        tiling.innerRunCount / tiling.innerRunPeriodRows;
     return true;
+}
+
+bool ConfigureInnerRun2DTile(
+    gert::TilingContext *context,
+    GreaterTilingData &tiling)
+{
+    // 在不牺牲 AIV 并行度的前提下，尽量让一个 work unit
+    // 包含更多行。例如 periodRows=2024、segment=1、40 个 AIV 时，
+    // 会生成约 40 个 row tile，每个 tile 处理约 51 行：
+    // 只计算一次左上角基址，并把 step=0 的行广播输入只搬一次。
+    auto platform =
+        platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
+    const uint64_t availableAiv = std::max<uint32_t>(
+        platform.GetCoreNumAiv(), FALLBACK_BLOCK_DIM);
+    const uint64_t sizeLimitedCoreCount = std::max<uint64_t>(
+        tiling.totalLength / tiling.tileLength, 1);
+    const uint64_t targetParallelism =
+        std::min<uint64_t>(availableAiv, sizeLimitedCoreCount);
+
+    uint64_t baseUnitCount = 0;
+    if (!MultiplyWithoutOverflow(
+            tiling.innerRunPeriodCount,
+            tiling.innerRunSegments,
+            baseUnitCount)) {
+        return false;
+    }
+    const uint64_t desiredRowTiles = std::min<uint64_t>(
+        tiling.innerRunPeriodRows,
+        std::max<uint64_t>(CeilDiv(targetParallelism, baseUnitCount), 1));
+    tiling.innerRunRowsPerTile =
+        CeilDiv(tiling.innerRunPeriodRows, desiredRowTiles);
+    tiling.innerRunRowTileCount =
+        CeilDiv(tiling.innerRunPeriodRows, tiling.innerRunRowsPerTile);
+
+    uint64_t periodTileCount = 0;
+    return MultiplyWithoutOverflow(
+               tiling.innerRunPeriodCount,
+               tiling.innerRunRowTileCount,
+               periodTileCount) &&
+        MultiplyWithoutOverflow(
+               periodTileCount,
+               tiling.innerRunSegments,
+               tiling.innerRunWorkUnitCount);
 }
 
 BroadcastPattern ClassifyBroadcastPattern(
@@ -538,6 +609,12 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     tiling->innerRunLength = 0;
     tiling->innerRunCount = 0;
     tiling->innerRunWorkUnitCount = 0;
+    tiling->innerRunPeriodRows = 0;
+    tiling->innerRunPeriodCount = 0;
+    tiling->innerRunRowsPerTile = 0;
+    tiling->innerRunRowTileCount = 0;
+    tiling->selfInnerRunStep = 0;
+    tiling->otherInnerRunStep = 0;
     tiling->innerRunSegments = 0;
     tiling->selfInnerRunMode = INNER_RUN_CONTIGUOUS;
     tiling->otherInnerRunMode = INNER_RUN_CONTIGUOUS;
@@ -585,14 +662,13 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     if (pattern == BroadcastPattern::INNER_RUN) {
         const uint64_t segmentCount =
             CeilDiv(tiling->innerRunLength, tileLength);
-        uint64_t workUnitCount = 0;
-        if (segmentCount > std::numeric_limits<uint32_t>::max() ||
-            !MultiplyWithoutOverflow(
-                tiling->innerRunCount, segmentCount, workUnitCount)) {
+        if (segmentCount > std::numeric_limits<uint32_t>::max()) {
             return ge::GRAPH_FAILED;
         }
         tiling->innerRunSegments = static_cast<uint32_t>(segmentCount);
-        tiling->innerRunWorkUnitCount = workUnitCount;
+        if (!ConfigureInnerRun2DTile(context, *tiling)) {
+            return ge::GRAPH_FAILED;
+        }
     }
 
     const bool inputBytesAligned =
