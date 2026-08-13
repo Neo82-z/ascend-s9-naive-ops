@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "operator": "Greater",
+  "experiment": "v5-2d-inner-run",
+  "implementation_commit": "ec591f2",
+  "environment": {
+    "device_id": 0,
+    "device_family": "Ascend 910B",
+    "cann": "8.5.0",
+    "compile_target": "ascend910b",
+    "current_frequency_mhz": 1650,
+    "rated_frequency_mhz": 1650
+  },
+  "correctness": {
+    "official_visible_case1": "pass",
+    "local_full_matrix": "pass"
+  },
+  "profile": {
+    "timestamp_utc": "20260813T095604Z",
+    "metric": "PipeUtilization",
+    "kernel": "Greater_0be8981c4e1d312ebe09a9b4a1e6ad7e_9",
+    "case": "two-sided-2024x3000",
+    "dtype": "float16",
+    "self_shape": [2024, 1],
+    "other_shape": [1, 3000],
+    "output_elements": 6072000,
+    "task_duration_us": 33.520672,
+    "block_dim": 40,
+    "profiled_core_count": 40,
+    "aiv_time_mean_us": 29.7915,
+    "aiv_scalar_time_mean_us": 16.308939,
+    "aiv_scalar_ratio_mean": 0.545483,
+    "aiv_mte2_time_mean_us": 1.369,
+    "aiv_mte2_ratio_mean": 0.047418,
+    "aiv_mte2_active_bw_mean_gb_s": 7.247586,
+    "aiv_vec_time_mean_us": 13.552364,
+    "aiv_vec_ratio_mean": 0.455663,
+    "aiv_mte3_time_mean_us": 13.345803,
+    "aiv_mte3_ratio_mean": 0.448495
+  },
+  "schedule_model": {
+    "inner_run_length": 3000,
+    "period_rows": 2024,
+    "inner_segments": 1,
+    "old_work_units": 2024,
+    "new_work_units": 40,
+    "old_two_input_nd_initializations": 4048,
+    "new_two_input_nd_initializations": 80,
+    "work_unit_reduction_percent": 98.023715,
+    "nd_initialization_reduction_percent": 98.023715,
+    "nd_initialization_reduction_factor": 50.6
+  },
+  "comparison_scope": {
+    "same_shape_old_task_duration_available": false,
+    "historical_official_v5_case2_us": 1346.5,
+    "historical_official_case_is_hidden_and_not_directly_comparable": true
+  }
+}

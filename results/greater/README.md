@@ -26,3 +26,6 @@
   总耗时 `163833.552 us`，为下一轮 INT32 精确向量化建立官方基线。
 - [`v4-int32-vector`](v4-int32-vector/README.md): 全范围精确 INT32 向量比较；
   `[2024,3000]` 从 `2766.880 us` 降至 `74.081 us`，加速 `37.35x`。
+- [`v5-2d-inner-run`](v5-2d-inner-run/README.md): 将 key 9 从逐行 inner run
+  调度扩展为二维周期 tile；FP16 `[2024,1]` vs `[1,3000]` 真机
+  Task Duration 为 `33.521 us`，40 AIV 全部启用。
