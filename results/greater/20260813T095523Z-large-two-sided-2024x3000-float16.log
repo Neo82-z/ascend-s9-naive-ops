@@ -1,0 +1,22 @@
+timestamp_utc=20260813T095523Z
+commit=ec591f28c80959869ec79b164fcab4f542211467
+worktree=dirty
+case=two-sided-2024x3000
+dtype=float16
++------------------------------------------------------------------------------------------------+
+| npu-smi 25.5.1                   Version: 25.5.1                                               |
++---------------------------+---------------+----------------------------------------------------+
+| NPU   Name                | Health        | Power(W)    Temp(C)           Hugepages-Usage(page)|
+| Chip                      | Bus-Id        | AICore(%)   Memory-Usage(MB)  HBM-Usage(MB)        |
++===========================+===============+====================================================+
+| 2     910B4               | OK            | 86.4        38                0    / 0             |
+| 0                         | 0000:C2:00.0  | 0           0    / 0          2904 / 32768         |
++===========================+===============+====================================================+
++---------------------------+---------------+----------------------------------------------------+
+| NPU     Chip              | Process id    | Process name             | Process memory(MB)      |
++===========================+===============+====================================================+
+| No running processes found in NPU 2                                                            |
++===========================+===============+====================================================+
+custom_opapi=/home/ma-user/work/ascend-s9-naive-ops/.local-opp/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/build/lib.linux-aarch64-cpython-39/custom_ops_lib.cpython-39-aarch64-linux-gnu.so
+case=two-sided-2024x3000 self_shape=(2024, 1) other_shape=(1, 3000) dtype=torch.float16 expected_path=inner-run(self-scalar,other-contiguous) output_elements=6072000 warmup=5 iterations=30 batched_wall_mean_us=10907.083800 accuracy=pass

@@ -1,0 +1,32 @@
+2026-08-13 17:56:04 [WARN]  The option "--application" will be deprecated in future version. It is recommended to specify <app> [arguments] instead.
+2026-08-13 17:56:04 [INFO]  Op profiling analysis start.
+2026-08-13 17:56:04 [INFO]  Running device task: DeviceProf
+custom_opapi=/home/ma-user/work/ascend-s9-naive-ops/.local-opp/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/build/lib.linux-aarch64-cpython-39/custom_ops_lib.cpython-39-aarch64-linux-gnu.so
+2026-08-13 17:56:21 [INFO]  Kernel Mul_ee98c6628030785f610b924ab1557b31_high_performance_210010000 skipped: not selected via --kernel-name.
+[INFO] <ProfData> Start profiling on device 0, kernel: Greater_0be8981c4e1d312ebe09a9b4a1e6ad7e_9
+[INFO] <WarmUp> Warm Up enabled. times:5
+case=two-sided-2024x3000 self_shape=(2024, 1) other_shape=(1, 3000) dtype=torch.float16 expected_path=inner-run(self-scalar,other-contiguous) output_elements=6072000 warmup=0 iterations=1 batched_wall_mean_us=30067.972000 accuracy=pass
+2026-08-13 17:56:33 [INFO]  Profiling running finished. All task success.
+2026-08-13 17:56:33 [INFO]  Start analyze kernel on device: device0, kernel: Greater_0be8981c4e1d312ebe09a9b4a1e6ad7e_9, name is: 0
+2026-08-13 17:56:33 [INFO]  Save profiling data with metric [PipeUtilization] success.
+2026-08-13 17:56:35 [INFO]  Performance Summary Report:
+
+	1) MTE2 bandwidth utilization lower than 80% when active.
+	2) MTE3 bandwidth utilization lower than 80% when active.
+
+2026-08-13 17:56:35 [INFO]  Operator Basic Information:
+
+	Op Name: Greater_0be8981c4e1d312ebe09a9b4a1e6ad7e_9
+	Op Type: vector
+	Task Duration(us): 33.520672
+	Block Dim: 40
+	Mix Block Dim: 
+	Device Id: 0
+	Pid: 49382
+	Current Freq: 1650
+	Rated Freq: 1650
+
+2026-08-13 17:56:35 [INFO]  Profiling results saved in /home/ma-user/work/ascend-s9-naive-ops/profiles/greater/2d-inner-run-20260813T095604Z/OPPROF_20260813175604_IAUYYVJQIRPYAPTU
+2026-08-13 17:56:35 [INFO]  Profiling data parse finished.
+2026-08-13 17:56:35 [INFO]  Op profiling finish. Welcome to next use.

@@ -1,0 +1,198 @@
+timestamp_utc=20260813T095002Z
+commit=ec591f28c80959869ec79b164fcab4f542211467
+worktree=dirty
+operator=greater
+case=1
+runner=/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/run.sh
++------------------------------------------------------------------------------------------------+
+| npu-smi 25.5.1                   Version: 25.5.1                                               |
++---------------------------+---------------+----------------------------------------------------+
+| NPU   Name                | Health        | Power(W)    Temp(C)           Hugepages-Usage(page)|
+| Chip                      | Bus-Id        | AICore(%)   Memory-Usage(MB)  HBM-Usage(MB)        |
++===========================+===============+====================================================+
+| 2     910B4               | OK            | 86.3        38                0    / 0             |
+| 0                         | 0000:C2:00.0  | 0           0    / 0          2896 / 32768         |
++===========================+===============+====================================================+
++---------------------------+---------------+----------------------------------------------------+
+| NPU     Chip              | Process id    | Process name             | Process memory(MB)      |
++===========================+===============+====================================================+
+| No running processes found in NPU 2                                                            |
++===========================+===============+====================================================+
+重新生成whl
+running build
+running build_ext
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch/utils/cpp_extension.py:497: UserWarning: Attempted to use ninja as the BuildExtension backend but we could not find ninja.. Falling back to using the slow distutils backend.
+  warnings.warn(msg.format('we could not find ninja.'))
+building 'custom_ops_lib' extension
+creating build
+creating build/temp.linux-aarch64-cpython-39
+creating build/temp.linux-aarch64-cpython-39/extension
+gcc -pthread -B /home/ma-user/anaconda3/envs/MindSpore/compiler_compat -Wno-unused-result -Wsign-compare -DNDEBUG -fwrapv -O3 -Wall -fPIC -O3 -isystem /home/ma-user/anaconda3/envs/MindSpore/include -fPIC -O3 -isystem /home/ma-user/anaconda3/envs/MindSpore/include -fPIC -I/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include -I/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/third_party/acl/inc -I/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/third_party/hccl/inc -I/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch/include -I/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch/include/torch/csrc/api/include -I/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch/include/TH -I/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch/include/THC -I/home/ma-user/anaconda3/envs/MindSpore/include/python3.9 -c ./extension/custom_op.cpp -o build/temp.linux-aarch64-cpython-39/./extension/custom_op.o -I/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/third_party/acl/inc -DTORCH_API_INCLUDE_EXTENSION_H -DPYBIND11_COMPILER_TYPE=\"_gcc\" -DPYBIND11_STDLIB=\"_libstdcpp\" -DPYBIND11_BUILD_ABI=\"_cxxabi1011\" -DTORCH_EXTENSION_NAME=custom_ops_lib -D_GLIBCXX_USE_CXX11_ABI=0 -std=c++17
+In file included from /home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/framework/utils/CalcuOpUtil.h:11,
+                 from ./extension/../common/pytorch_npu_helper.hpp:27,
+                 from ./extension/custom_op.cpp:11:
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/NPUCachingAllocator.h: In function ‘void c10_npu::NPUCachingAllocator::init()’:
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/NPUException.h:147:29: warning: unused variable ‘feature_not_support_warn_once’ [-Wunused-variable]
+  147 |                 static auto feature_not_support_warn_once = []() {               \
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/NPUException.h:147:29: note: in definition of macro ‘NPU_CHECK_ERROR_CHECK_UCE’
+  147 |                 static auto feature_not_support_warn_once = []() {               \
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/NPUCachingAllocator.h:292:5: note: in expansion of macro ‘NPU_CHECK_ERROR’
+  292 |     NPU_CHECK_ERROR(aclrtGetDeviceCount(&device_count));
+      |     ^~~~~~~~~~~~~~~
+./extension/custom_op.cpp: In function ‘at::Tensor my_op_impl_npu(const at::Tensor&, const at::Tensor&)’:
+./extension/custom_op.cpp:39:26: warning: comparison of integer expressions of different signedness: ‘size_t’ {aka ‘long unsigned int’} and ‘int’ [-Wsign-compare]
+   39 |     for (size_t i = 0; i < round; i++)
+      |                        ~~^~~~~~~
+In file included from ./extension/custom_op.cpp:11:
+./extension/../common/pytorch_npu_helper.hpp:554:22: warning: narrowing conversion of ‘workspace_size’ from ‘uint64_t’ {aka ‘long unsigned int’} to ‘long int’ [-Wnarrowing]
+  554 |           at::empty({workspace_size}, options.dtype(kByte));                  \
+      |                      ^~~~~~~~~~~~~~
+./extension/../common/pytorch_npu_helper.hpp:554:22: note: in definition of macro ‘EXEC_NPU_CMD’
+  554 |           at::empty({workspace_size}, options.dtype(kByte));                  \
+      |                      ^~~~~~~~~~~~~~
+./extension/../common/pytorch_npu_helper.hpp:554:22: warning: narrowing conversion of ‘workspace_size’ from ‘uint64_t’ {aka ‘long unsigned int’} to ‘long int’ [-Wnarrowing]
+  554 |           at::empty({workspace_size}, options.dtype(kByte));                  \
+      |                      ^~~~~~~~~~~~~~
+./extension/../common/pytorch_npu_helper.hpp:554:22: note: in definition of macro ‘EXEC_NPU_CMD’
+  554 |           at::empty({workspace_size}, options.dtype(kByte));                  \
+      |                      ^~~~~~~~~~~~~~
+./extension/../common/pytorch_npu_helper.hpp:554:22: warning: narrowing conversion of ‘workspace_size’ from ‘uint64_t’ {aka ‘long unsigned int’} to ‘long int’ [-Wnarrowing]
+  554 |           at::empty({workspace_size}, options.dtype(kByte));                  \
+      |                      ^~~~~~~~~~~~~~
+./extension/../common/pytorch_npu_helper.hpp:554:22: note: in definition of macro ‘EXEC_NPU_CMD’
+  554 |           at::empty({workspace_size}, options.dtype(kByte));                  \
+      |                      ^~~~~~~~~~~~~~
+./extension/../common/pytorch_npu_helper.hpp:554:22: warning: narrowing conversion of ‘workspace_size’ from ‘uint64_t’ {aka ‘long unsigned int’} to ‘long int’ [-Wnarrowing]
+  554 |           at::empty({workspace_size}, options.dtype(kByte));                  \
+      |                      ^~~~~~~~~~~~~~
+./extension/../common/pytorch_npu_helper.hpp:554:22: note: in definition of macro ‘EXEC_NPU_CMD’
+  554 |           at::empty({workspace_size}, options.dtype(kByte));                  \
+      |                      ^~~~~~~~~~~~~~
+In file included from /home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/framework/utils/CalcuOpUtil.h:11,
+                 from ./extension/../common/pytorch_npu_helper.hpp:27,
+                 from ./extension/custom_op.cpp:11:
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/NPUException.h: At global scope:
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/NPUException.h:85:20: warning: ‘std::string getCurrentTimestamp()’ declared ‘static’ but never defined [-Wunused-function]
+   85 | static std::string getCurrentTimestamp();
+      |                    ^~~~~~~~~~~~~~~~~~~
+In file included from /home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/npu_log.h:7,
+                 from /home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/NPUException.h:20,
+                 from /home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/framework/utils/CalcuOpUtil.h:11,
+                 from ./extension/../common/pytorch_npu_helper.hpp:27,
+                 from ./extension/custom_op.cpp:11:
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/register/OptionsManager.h:86:49: warning: ‘std::unordered_map<int, std::basic_string<char> > c10_npu::option::getAclOpInitMode()’ defined but not used [-Wunused-function]
+   86 | static std::unordered_map<int32_t, std::string> getAclOpInitMode()
+      |                                                 ^~~~~~~~~~~~~~~~
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/register/OptionsManager.h:80:49: warning: ‘std::unordered_map<int, std::basic_string<char> > c10_npu::option::getTaskQueueEnableMode()’ defined but not used [-Wunused-function]
+   80 | static std::unordered_map<int32_t, std::string> getTaskQueueEnableMode()
+      |                                                 ^~~~~~~~~~~~~~~~~~~~~~
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/register/OptionsManager.h:74:49: warning: ‘std::unordered_map<int, std::basic_string<char> > c10_npu::option::getMemoryCacheMode()’ defined but not used [-Wunused-function]
+   74 | static std::unordered_map<int32_t, std::string> getMemoryCacheMode()
+      |                                                 ^~~~~~~~~~~~~~~~~~
+In file included from /home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/npu_log.h:7,
+                 from /home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/NPUException.h:20,
+                 from /home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/framework/utils/CalcuOpUtil.h:11,
+                 from ./extension/../common/pytorch_npu_helper.hpp:27,
+                 from ./extension/custom_op.cpp:11:
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/register/OptionsManager.h:68:49: warning: ‘std::unordered_map<int, std::basic_string<char> > c10_npu::option::getLogLevelMode()’ defined but not used [-Wunused-function]
+   68 | static std::unordered_map<int32_t, std::string> getLogLevelMode()
+      |                                                 ^~~~~~~~~~~~~~~
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/register/OptionsManager.h:62:49: warning: ‘std::unordered_map<int, std::basic_string<char> > c10_npu::option::getDesyncDebugMode()’ defined but not used [-Wunused-function]
+   62 | static std::unordered_map<int32_t, std::string> getDesyncDebugMode()
+      |                                                 ^~~~~~~~~~~~~~~~~~
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/register/OptionsManager.h:56:49: warning: ‘std::unordered_map<int, std::basic_string<char> > c10_npu::option::getAsyncErrorHandlingMode()’ defined but not used [-Wunused-function]
+   56 | static std::unordered_map<int32_t, std::string> getAsyncErrorHandlingMode()
+      |                                                 ^~~~~~~~~~~~~~~~~~~~~~~~~
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/register/OptionsManager.h:50:49: warning: ‘std::unordered_map<int, std::basic_string<char> > c10_npu::option::getLaunchBlockingMode()’ defined but not used [-Wunused-function]
+   50 | static std::unordered_map<int32_t, std::string> getLaunchBlockingMode()
+      |                                                 ^~~~~~~~~~~~~~~~~~~~~
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/register/OptionsManager.h:44:49: warning: ‘std::unordered_map<int, std::basic_string<char> > c10_npu::option::getCombinedEnableMode()’ defined but not used [-Wunused-function]
+   44 | static std::unordered_map<int32_t, std::string> getCombinedEnableMode()
+      |                                                 ^~~~~~~~~~~~~~~~~~~~~
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/register/OptionsManager.h:38:49: warning: ‘std::unordered_map<int, std::basic_string<char> > c10_npu::option::getDisableInfNanMode()’ defined but not used [-Wunused-function]
+   38 | static std::unordered_map<int32_t, std::string> getDisableInfNanMode()
+      |                                                 ^~~~~~~~~~~~~~~~~~~~
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/register/OptionsManager.h:32:49: warning: ‘std::unordered_map<int, std::basic_string<char> > c10_npu::option::getInfNanMode()’ defined but not used [-Wunused-function]
+   32 | static std::unordered_map<int32_t, std::string> getInfNanMode()
+      |                                                 ^~~~~~~~~~~~~
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/include/torch_npu/csrc/core/npu/register/OptionsManager.h:26:49: warning: ‘std::unordered_map<int, std::basic_string<char> > c10_npu::option::getHcclZeroCopyMode()’ defined but not used [-Wunused-function]
+   26 | static std::unordered_map<int32_t, std::string> getHcclZeroCopyMode()
+      |                                                 ^~~~~~~~~~~~~~~~~~~
+creating build/lib.linux-aarch64-cpython-39
+g++ -pthread -B /home/ma-user/anaconda3/envs/MindSpore/compiler_compat -shared -Wl,-rpath,/home/ma-user/anaconda3/envs/MindSpore/lib -Wl,-rpath-link,/home/ma-user/anaconda3/envs/MindSpore/lib -L/home/ma-user/anaconda3/envs/MindSpore/lib -Wl,-rpath,/home/ma-user/anaconda3/envs/MindSpore/lib -Wl,-rpath-link,/home/ma-user/anaconda3/envs/MindSpore/lib -L/home/ma-user/anaconda3/envs/MindSpore/lib build/temp.linux-aarch64-cpython-39/./extension/custom_op.o -L/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/lib -L/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch/lib -lc10 -ltorch -ltorch_cpu -ltorch_python -ltorch_npu -o build/lib.linux-aarch64-cpython-39/custom_ops_lib.cpython-39-aarch64-linux-gnu.so
+running bdist_wheel
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/setuptools/command/install.py:34: SetuptoolsDeprecationWarning: setup.py install is deprecated. Use build and pip and other standards-based tools.
+  warnings.warn(
+installing to build/bdist.linux-aarch64/wheel
+running install
+running install_lib
+running build_ext
+creating build/bdist.linux-aarch64
+creating build/bdist.linux-aarch64/wheel
+copying build/lib.linux-aarch64-cpython-39/custom_ops_lib.cpython-39-aarch64-linux-gnu.so -> build/bdist.linux-aarch64/wheel
+running install_egg_info
+running egg_info
+creating custom_ops.egg-info
+writing custom_ops.egg-info/PKG-INFO
+writing dependency_links to custom_ops.egg-info/dependency_links.txt
+writing top-level names to custom_ops.egg-info/top_level.txt
+writing manifest file 'custom_ops.egg-info/SOURCES.txt'
+reading manifest file 'custom_ops.egg-info/SOURCES.txt'
+writing manifest file 'custom_ops.egg-info/SOURCES.txt'
+Copying custom_ops.egg-info to build/bdist.linux-aarch64/wheel/custom_ops-1.0-py3.9.egg-info
+running install_scripts
+creating build/bdist.linux-aarch64/wheel/custom_ops-1.0.dist-info/WHEEL
+creating 'dist/custom_ops-1.0-cp39-cp39-linux_aarch64.whl' and adding 'build/bdist.linux-aarch64/wheel' to it
+adding 'custom_ops_lib.cpython-39-aarch64-linux-gnu.so'
+adding 'custom_ops-1.0.dist-info/METADATA'
+adding 'custom_ops-1.0.dist-info/WHEEL'
+adding 'custom_ops-1.0.dist-info/top_level.txt'
+adding 'custom_ops-1.0.dist-info/RECORD'
+removing build/bdist.linux-aarch64/wheel
+Looking in indexes: http://pip.modelarts.private.com:8888/repository/pypi/simple
+Processing ./dist/custom_ops-1.0-cp39-cp39-linux_aarch64.whl
+Installing collected packages: custom-ops
+  Attempting uninstall: custom-ops
+    Found existing installation: custom-ops 1.0
+    Uninstalling custom-ops-1.0:
+      Successfully uninstalled custom-ops-1.0
+Successfully installed custom-ops-1.0
+WARNING: You are using pip version 21.0.1; however, version 26.0.1 is available.
+You should consider upgrading via the '/home/ma-user/anaconda3/envs/MindSpore/bin/python3.9 -m pip install --upgrade pip' command.
+[INFO] Start profiling...
+Fail to import hypothesis in common_utils, tests are not derandomized
+1
+test pass
+case1 verify result pass!
+[INFO] Start export data in PROF_000001_20260813175114233_EODHLLKGGFKCQFBC.
+Thu 13 Aug 2026 17:51:38 [INFO] [MSVP] [41518] msprof_common.py: Start analyzing data in "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260813175114233_EODHLLKGGFKCQFBC/host" ...
+Thu 13 Aug 2026 17:51:38 [INFO] [MSVP] [41518] msprof_common.py: It may take few minutes, please be patient ...
+Thu 13 Aug 2026 17:51:38 [INFO] [MSVP] [41518] msprof_common.py: Analysis data in "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260813175114233_EODHLLKGGFKCQFBC/host" finished.
+Thu 13 Aug 2026 17:51:39 [INFO] [MSVP] [41518] msprof_common.py: Start analyzing data in "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260813175114233_EODHLLKGGFKCQFBC/device_0" ...
+Thu 13 Aug 2026 17:51:39 [INFO] [MSVP] [41518] msprof_common.py: It may take few minutes, please be patient ...
+Thu 13 Aug 2026 17:51:39 [INFO] [MSVP] [41518] msprof_common.py: Analysis data in "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260813175114233_EODHLLKGGFKCQFBC/device_0" finished.
+Thu 13 Aug 2026 17:51:39 [INFO] [MSVP] [41518] msprof_export.py: All collected data will be exported, path is: /home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260813175114233_EODHLLKGGFKCQFBC/device_0.
+Thu 13 Aug 2026 17:51:39 [INFO] [MSVP] [41518] msprof_export.py: There is no timeline data to export for "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260813175114233_EODHLLKGGFKCQFBC/host"
+Thu 13 Aug 2026 17:51:40 [INFO] [MSVP] [41742] msprof_export.py: The data in "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260813175114233_EODHLLKGGFKCQFBC/host" has been analyzed. Parsing phase will be skipped.
+Thu 13 Aug 2026 17:51:40 [INFO] [MSVP] [41742] msprof_export.py: The data in "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260813175114233_EODHLLKGGFKCQFBC/device_0" has been analyzed. Parsing phase will be skipped.
+Thu 13 Aug 2026 17:51:40 [INFO] [MSVP] [41742] msprof_export.py: All collected data will be exported, path is: /home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260813175114233_EODHLLKGGFKCQFBC/device_0.
+Thu 13 Aug 2026 17:51:40 [INFO] [MSVP] [41742] msprof_export.py: There is no summary data to export for "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260813175114233_EODHLLKGGFKCQFBC/host"
+Thu 13 Aug 2026 17:51:40 [INFO] [MSVP] [41742] msprof_export.py: All collected data will be exported, path is: /home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260813175114233_EODHLLKGGFKCQFBC/device_0.
+Thu 13 Aug 2026 17:51:40 [INFO] [MSVP] [41742] msprof_export.py: There is no summary data to export for "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260813175114233_EODHLLKGGFKCQFBC/device_0"
+Thu 13 Aug 2026 17:51:40 [INFO] [MSVP] [41742] msprof_common.py: Start exporting summary output_file.
+Thu 13 Aug 2026 17:51:41 [INFO] [MSVP] [41742] msprof_common.py: End exporting summary output_file.The file is stored in the /home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260813175114233_EODHLLKGGFKCQFBC/mindstudio_profiler_output path.
+[INFO] Export all data in PROF_000001_20260813175114233_EODHLLKGGFKCQFBC done.
+[INFO] Start query data in PROF_000001_20260813175114233_EODHLLKGGFKCQFBC.
+Job Info	Device ID	Dir Name	Collection Time           	Model ID	Iteration Number	Top Time Iteration	Rank ID	
+
+NA      	         	host    	2026-08-13 17:51:14.235662	N/A     	N/A             	N/A               	0      	
+
+NA      	0        	device_0	2026-08-13 17:51:21.233350	N/A     	N/A             	N/A               	0      	
+
+[INFO] Query all data in PROF_000001_20260813175114233_EODHLLKGGFKCQFBC done.
+[INFO] Profiling finished.
+[INFO] Process profiling data complete. Data is saved in /home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260813175114233_EODHLLKGGFKCQFBC
+time_base = 9999999999999 time_use = 3999999
+Operator performance and accuracy have passed
