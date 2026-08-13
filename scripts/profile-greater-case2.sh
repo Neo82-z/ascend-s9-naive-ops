@@ -3,15 +3,20 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 case_dir=""
+profile_suite="case2"
 
 usage() {
-  echo "usage: $0 --case-dir PATH" >&2
+  echo "usage: $0 --case-dir PATH [--suite case2|inner-run]" >&2
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --case-dir)
       case_dir="${2:-}"
+      shift 2
+      ;;
+    --suite)
+      profile_suite="${2:-}"
       shift 2
       ;;
     *)
@@ -22,6 +27,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "${case_dir}" || ! -f "${case_dir}/setup.py" ]]; then
+  usage
+  exit 2
+fi
+if [[ "${profile_suite}" != "case2" && "${profile_suite}" != "inner-run" ]]; then
   usage
   exit 2
 fi
@@ -55,8 +64,8 @@ fi
 export ASCEND_S9_CUSTOM_OPAPI="${custom_opapi}"
 
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
-profile_root="${repo_root}/profiles/greater/case2-diagnostic-${timestamp}"
-summary_csv="${repo_root}/results/greater/${timestamp}-case2-profile-summary.csv"
+profile_root="${repo_root}/profiles/greater/${profile_suite}-${timestamp}"
+summary_csv="${repo_root}/results/greater/${timestamp}-${profile_suite}-profile-summary.csv"
 mkdir -p "${profile_root}" "$(dirname "${summary_csv}")"
 
 commit="$(git -C "${repo_root}" rev-parse --verify HEAD 2>/dev/null || echo uncommitted)"
@@ -70,6 +79,12 @@ specs=(
   "fp16-row-3008-flat|row-aligned-2024x3008|float16"
   "int32-same-3000|same-2024x3000|int32"
 )
+if [[ "${profile_suite}" == "inner-run" ]]; then
+  specs=(
+    "fp16-self-scalar-3000|two-sided-2024x3000|float16"
+    "fp16-other-scalar-3000|reverse-two-sided-2024x3000|float16"
+  )
+fi
 
 for spec in "${specs[@]}"; do
   IFS='|' read -r label benchmark_case dtype <<<"${spec}"
@@ -212,7 +227,7 @@ PY
 done
 
 echo
-echo "Case2 profile summary: ${summary_csv}"
+echo "${profile_suite} profile summary: ${summary_csv}"
 python3 - "${summary_csv}" <<'PY'
 import csv
 import sys

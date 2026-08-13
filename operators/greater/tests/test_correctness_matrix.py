@@ -94,6 +94,11 @@ BROADCAST_CASES = (
     MatrixCase("column-vector", (32, 1), (1, 64)),
     MatrixCase("column-broadcast", (32, 64), (32, 1)),
     MatrixCase("reverse-column-broadcast", (32, 1), (32, 64)),
+    # key9 scalar-contiguous CompareScalar paths in both operand orders.
+    # Include a 3000-element non-vector-aligned run so the device must compute
+    # only the aligned tail (FP16: 3072, FP32: 3008), not a full 16KiB tile.
+    MatrixCase("inner-run-self-scalar-3000", (5, 1), (1, 3000)),
+    MatrixCase("inner-run-other-scalar-3000", (1, 3000), (5, 1)),
     MatrixCase("middle-axis-broadcast", (2, 3, 17), (2, 1, 17)),
     MatrixCase("reverse-middle-axis-broadcast", (2, 1, 17), (2, 3, 17)),
     # A run longer than one UB tile must be split into independent segments;
@@ -192,6 +197,12 @@ def selected_cases(quick: bool, large: bool) -> Iterable[MatrixCase]:
         yield MatrixCase("reverse-unaligned-row-vector", (33,), (5, 33))
         yield MatrixCase("multi-tile-row-vector", (200, 48), (48,))
         yield MatrixCase("column-broadcast", (32, 64), (32, 1))
+        yield MatrixCase(
+            "inner-run-self-scalar-3000", (5, 1), (1, 3000)
+        )
+        yield MatrixCase(
+            "inner-run-other-scalar-3000", (1, 3000), (5, 1)
+        )
         yield MatrixCase("middle-axis-broadcast", (2, 3, 17), (2, 1, 17))
         yield MatrixCase("long-two-sided-inner-run", (3, 1), (1, 9001))
         yield MatrixCase("two-sided", (1, 3, 1), (2, 1, 5))

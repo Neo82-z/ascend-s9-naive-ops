@@ -18,6 +18,8 @@ from typing import Optional
 
 SCALAR = 0
 CONTIGUOUS = 1
+VECTOR_BYTES = 256
+MAX_INPUT_TILE_BYTES = 16 * 1024
 
 
 @dataclass(frozen=True)
@@ -187,6 +189,16 @@ def choose_rows_per_tile(
     return math.ceil(metadata.period_rows / desired_row_tiles)
 
 
+def choose_inner_run_tile_length(
+    total_length: int, run_length: int, type_size: int
+) -> int:
+    """Mirror the Host INNER_RUN tile cap and 256B vector alignment."""
+    max_elements = MAX_INPUT_TILE_BYTES // type_size
+    vector_elements = VECTOR_BYTES // type_size
+    logical = min(total_length, max_elements, run_length)
+    return math.ceil(logical / vector_elements) * vector_elements
+
+
 def broadcast_offset(
     output_offset: int,
     output_shape: tuple[int, ...],
@@ -232,8 +244,25 @@ class InnerRunModelTest(unittest.TestCase):
             (CONTIGUOUS, CONTIGUOUS),
         )
         self.assert_run((2024, 1), (1, 3000), 3000, (SCALAR, CONTIGUOUS))
+        self.assert_run((1, 3000), (2024, 1), 3000, (CONTIGUOUS, SCALAR))
         self.assert_run((2, 1, 4), (1, 3, 1), 4, (CONTIGUOUS, SCALAR))
         self.assert_run((5,), (2, 3, 1), 5, (CONTIGUOUS, SCALAR))
+
+    def test_inner_run_tile_is_capped_before_alignment(self) -> None:
+        total = 2024 * 3000
+        self.assertEqual(
+            choose_inner_run_tile_length(total, 3000, type_size=2),
+            3072,
+        )
+        self.assertEqual(
+            choose_inner_run_tile_length(total, 3000, type_size=4),
+            3008,
+        )
+        # A run larger than the 16KiB input budget still requires segments.
+        self.assertEqual(
+            choose_inner_run_tile_length(3 * 9001, 9001, type_size=2),
+            8192,
+        )
 
     def test_outer_period_metadata(self) -> None:
         cases = (

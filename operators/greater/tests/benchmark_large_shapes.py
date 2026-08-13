@@ -112,6 +112,12 @@ CASES = {
             "inner-run(self-scalar,other-contiguous)",
         ),
         BenchmarkCase(
+            "reverse-two-sided-2024x3000",
+            (1, 3000),
+            (2024, 1),
+            "inner-run(self-contiguous,other-scalar)",
+        ),
+        BenchmarkCase(
             "same-6d-1m2",
             (2, 3, 4, 5, 100, 100),
             (2, 3, 4, 5, 100, 100),
@@ -139,6 +145,7 @@ CASE2_DIAGNOSTIC_CASES = (
     "middle-axis-2024x30x100",
     "reverse-middle-axis-2024x30x100",
     "two-sided-2024x3000",
+    "reverse-two-sided-2024x3000",
 )
 
 DTYPES = {

@@ -7,6 +7,7 @@ namespace greater_kernel {
 // 后续改为 2 才能让相邻 tile 的搬入、计算和搬出发生重叠。
 constexpr uint32_t BUFFER_NUM = 1;
 constexpr uint32_t UB_ALIGN_BYTES = 32;
+constexpr uint32_t VECTOR_ALIGN_BYTES = 256;
 constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 
@@ -18,6 +19,9 @@ struct ComparePolicy {
     static constexpr bool USE_EXACT_SCALAR = false;
     static constexpr bool USE_EXACT_INT32_VECTOR = false;
     static constexpr bool USE_SCALAR_FILL = false;
+    // 当前默认策略只会实例化为 half/float；二者可直接使用
+    // CompareScalar，避免把广播标量 Duplicate 成整个 LocalTensor。
+    static constexpr bool USE_COMPARE_SCALAR = true;
 };
 
 template <>
@@ -29,6 +33,7 @@ struct ComparePolicy<bfloat16_t> {
     static constexpr bool USE_EXACT_SCALAR = false;
     static constexpr bool USE_EXACT_INT32_VECTOR = false;
     static constexpr bool USE_SCALAR_FILL = false;
+    static constexpr bool USE_COMPARE_SCALAR = false;
 };
 
 template <>
@@ -41,6 +46,7 @@ struct ComparePolicy<int8_t> {
     // Atlas A2/Ascend 910B 的 Vector Duplicate 不支持 int8_t 输出。
     // 标量广播先用精确的 SetValue 填充输入 UB，后续仍 Cast 到 half 比较。
     static constexpr bool USE_SCALAR_FILL = true;
+    static constexpr bool USE_COMPARE_SCALAR = false;
 };
 
 template <>
@@ -54,11 +60,21 @@ struct ComparePolicy<int32_t> {
     static constexpr bool USE_EXACT_SCALAR = false;
     static constexpr bool USE_EXACT_INT32_VECTOR = true;
     static constexpr bool USE_SCALAR_FILL = false;
+    static constexpr bool USE_COMPARE_SCALAR = false;
 };
 
 __aicore__ inline uint32_t AlignUp(uint32_t value, uint32_t alignment)
 {
     return (value + alignment - 1U) / alignment * alignment;
+}
+
+template <typename T>
+__aicore__ inline uint32_t ComputeAlignmentElements()
+{
+    // Compare/CompareScalar 的 count 要求输入数据总字节数按 256B 对齐。
+    // Select/Cast 使用同一 count，但不能据此把 FP32 小 tile
+    // 从 64 个元素扩到 128：那会超过 Host 已分配的输入 UB。
+    return VECTOR_ALIGN_BYTES / sizeof(T);
 }
 
 template <typename T>
@@ -72,7 +88,9 @@ public:
         uint64_t otherLength,
         uint64_t totalLength,
         uint64_t blockLength,
-        uint32_t tileLength)
+        uint32_t tileLength,
+        uint32_t selfInnerRunMode,
+        uint32_t otherInnerRunMode)
     {
         // Policy 决定三类计算路径：原类型直接 Compare、先 Cast 后 Compare，
         // 或 int32 的精确 Vector 比较。Host 仍然使用同一个 kernel 入口。
@@ -105,8 +123,27 @@ public:
         const uint32_t inputBytes = tileLength * sizeof(T);
         const uint32_t outputBytes = AlignUp(tileLength, UB_ALIGN_BYTES);
 
-        pipe.InitBuffer(selfQueue, BUFFER_NUM, inputBytes);
-        pipe.InitBuffer(otherQueue, BUFFER_NUM, inputBytes);
+        bool initializeSelfQueue = true;
+        bool initializeOtherQueue = true;
+        if constexpr (Policy::USE_COMPARE_SCALAR) {
+            if (TILING_KEY_IS(2) ||
+                (TILING_KEY_IS(9) &&
+                selfInnerRunMode == INNER_RUN_SCALAR &&
+                otherInnerRunMode == INNER_RUN_CONTIGUOUS)) {
+                initializeSelfQueue = false;
+            } else if (TILING_KEY_IS(3) ||
+                       (TILING_KEY_IS(9) &&
+                       selfInnerRunMode == INNER_RUN_CONTIGUOUS &&
+                       otherInnerRunMode == INNER_RUN_SCALAR)) {
+                initializeOtherQueue = false;
+            }
+        }
+        if (initializeSelfQueue) {
+            pipe.InitBuffer(selfQueue, BUFFER_NUM, inputBytes);
+        }
+        if (initializeOtherQueue) {
+            pipe.InitBuffer(otherQueue, BUFFER_NUM, inputBytes);
+        }
         pipe.InitBuffer(outputQueue, BUFFER_NUM, outputBytes);
 
         if constexpr (!Policy::USE_EXACT_SCALAR) {
@@ -238,8 +275,41 @@ public:
 
     __aicore__ inline void ProcessSelfScalarBroadcast()
     {
-        // self 只有一个元素：每个 tile 用 Duplicate 在 UB 中展开 self，
-        // other 仍从连续 GM 区间搬入。
+        using Policy = ComparePolicy<T>;
+        if constexpr (Policy::USE_COMPARE_SCALAR) {
+            // FP16/FP32: self 标量只读一次，other 仍连续搬入；
+            // CompareScalar 直接消费标量，不初始化 selfQueue，也不做
+            // Duplicate + self EnQue/DeQue/FreeTensor。
+            const T selfScalar = selfGm.GetValue(0);
+            uint64_t offset = blockOffset;
+            const uint64_t blockEnd = blockOffset + coreLength;
+            while (offset < blockEnd) {
+                const uint64_t remaining = blockEnd - offset;
+                const uint32_t validLength = remaining < tileLength
+                    ? static_cast<uint32_t>(remaining)
+                    : tileLength;
+                const uint32_t computeLength = AlignUp(
+                    validLength, ComputeAlignmentElements<T>());
+
+                AscendC::LocalTensor<T> otherProduced =
+                    AllocOtherInnerRunInput(
+                        offset,
+                        0,
+                        validLength,
+                        INNER_RUN_CONTIGUOUS);
+                otherQueue.EnQue(otherProduced);
+                AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
+                ComputeLoadedScalar<true>(
+                    otherLocal, selfScalar, computeLength);
+                CopyOut(offset, validLength);
+                otherQueue.FreeTensor(otherLocal);
+                offset += validLength;
+            }
+            return;
+        }
+
+        // BF16/INT8/INT32 仍使用旧保底：每个 tile 在 UB 展开
+        // self，other 从连续 GM 区间搬入。
         uint64_t offset = blockOffset;
         const uint64_t blockEnd = blockOffset + coreLength;
         while (offset < blockEnd) {
@@ -257,7 +327,37 @@ public:
 
     __aicore__ inline void ProcessOtherScalarBroadcast()
     {
-        // 与上一条对称：other 在 UB 中 Duplicate，self 连续搬入。
+        using Policy = ComparePolicy<T>;
+        if constexpr (Policy::USE_COMPARE_SCALAR) {
+            const T otherScalar = otherGm.GetValue(0);
+            uint64_t offset = blockOffset;
+            const uint64_t blockEnd = blockOffset + coreLength;
+            while (offset < blockEnd) {
+                const uint64_t remaining = blockEnd - offset;
+                const uint32_t validLength = remaining < tileLength
+                    ? static_cast<uint32_t>(remaining)
+                    : tileLength;
+                const uint32_t computeLength = AlignUp(
+                    validLength, ComputeAlignmentElements<T>());
+
+                AscendC::LocalTensor<T> selfProduced =
+                    AllocSelfInnerRunInput(
+                        offset,
+                        0,
+                        validLength,
+                        INNER_RUN_CONTIGUOUS);
+                selfQueue.EnQue(selfProduced);
+                AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
+                ComputeLoadedScalar<false>(
+                    selfLocal, otherScalar, computeLength);
+                CopyOut(offset, validLength);
+                selfQueue.FreeTensor(selfLocal);
+                offset += validLength;
+            }
+            return;
+        }
+
+        // BF16/INT8/INT32 保持原有 other Duplicate 路径。
         uint64_t offset = blockOffset;
         const uint64_t blockEnd = blockOffset + coreLength;
         while (offset < blockEnd) {
@@ -340,6 +440,35 @@ public:
                 GetBroadcastOffset(tileOutputOffset, selfStride);
             uint64_t otherRunBase =
                 GetBroadcastOffset(tileOutputOffset, otherStride);
+
+            using Policy = ComparePolicy<T>;
+            if constexpr (Policy::USE_COMPARE_SCALAR) {
+                // FP16/FP32 的 scalar-contiguous 组合不再把标量 Duplicate
+                // 到输入 UB，也不再为标量侧执行队列生命周期。连续侧仍用
+                // TQue 表达 MTE2 -> Vector 依赖；CompareScalar 直接消费标量。
+                if (selfInnerRunMode == INNER_RUN_SCALAR &&
+                    otherInnerRunMode == INNER_RUN_CONTIGUOUS) {
+                    ProcessSelfScalarInnerRunUnit(
+                        selfRunBase,
+                        otherRunBase,
+                        tileOutputOffset + segmentOffset,
+                        rowCount,
+                        segmentOffset,
+                        validLength);
+                    continue;
+                }
+                if (selfInnerRunMode == INNER_RUN_CONTIGUOUS &&
+                    otherInnerRunMode == INNER_RUN_SCALAR) {
+                    ProcessOtherScalarInnerRunUnit(
+                        selfRunBase,
+                        otherRunBase,
+                        tileOutputOffset + segmentOffset,
+                        rowCount,
+                        segmentOffset,
+                        validLength);
+                    continue;
+                }
+            }
 
             if (selfInnerRunStep == 0 && rowCount > 1) {
                 AscendC::LocalTensor<T> selfProduced =
@@ -856,13 +985,132 @@ private:
         return local;
     }
 
+    __aicore__ inline void ProcessSelfScalarInnerRunUnit(
+        uint64_t selfRunBase,
+        uint64_t otherRunBase,
+        uint64_t outputOffset,
+        uint64_t rowCount,
+        uint64_t segmentOffset,
+        uint32_t validLength)
+    {
+        const uint32_t computeLength = AlignUp(
+            validLength, ComputeAlignmentElements<T>());
+
+        // other 在外层行轴也广播时，一个连续 LocalTensor 可供整个 row
+        // tile 复用；否则每行只更新 other 地址并重新搬入连续输入。
+        if (otherInnerRunStep == 0 && rowCount > 1) {
+            AscendC::LocalTensor<T> otherProduced =
+                AllocOtherInnerRunInput(
+                    otherRunBase,
+                    segmentOffset,
+                    validLength,
+                    INNER_RUN_CONTIGUOUS);
+            otherQueue.EnQue(otherProduced);
+            AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
+            for (uint64_t row = 0; row < rowCount; ++row) {
+                const T selfScalar = selfGm.GetValue(selfRunBase);
+                ComputeLoadedScalar<true>(
+                    otherLocal,
+                    selfScalar,
+                    computeLength);
+                CopyOut(outputOffset, validLength);
+                selfRunBase += selfInnerRunStep;
+                outputOffset += innerRunLength;
+            }
+            otherQueue.FreeTensor(otherLocal);
+            return;
+        }
+
+        for (uint64_t row = 0; row < rowCount; ++row) {
+            AscendC::LocalTensor<T> otherProduced =
+                AllocOtherInnerRunInput(
+                    otherRunBase,
+                    segmentOffset,
+                    validLength,
+                    INNER_RUN_CONTIGUOUS);
+            otherQueue.EnQue(otherProduced);
+            AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
+            const T selfScalar = selfGm.GetValue(selfRunBase);
+            ComputeLoadedScalar<true>(
+                otherLocal,
+                selfScalar,
+                computeLength);
+            CopyOut(outputOffset, validLength);
+            otherQueue.FreeTensor(otherLocal);
+            selfRunBase += selfInnerRunStep;
+            otherRunBase += otherInnerRunStep;
+            outputOffset += innerRunLength;
+        }
+    }
+
+    __aicore__ inline void ProcessOtherScalarInnerRunUnit(
+        uint64_t selfRunBase,
+        uint64_t otherRunBase,
+        uint64_t outputOffset,
+        uint64_t rowCount,
+        uint64_t segmentOffset,
+        uint32_t validLength)
+    {
+        const uint32_t computeLength = AlignUp(
+            validLength, ComputeAlignmentElements<T>());
+
+        if (selfInnerRunStep == 0 && rowCount > 1) {
+            AscendC::LocalTensor<T> selfProduced =
+                AllocSelfInnerRunInput(
+                    selfRunBase,
+                    segmentOffset,
+                    validLength,
+                    INNER_RUN_CONTIGUOUS);
+            selfQueue.EnQue(selfProduced);
+            AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
+            for (uint64_t row = 0; row < rowCount; ++row) {
+                const T otherScalar = otherGm.GetValue(otherRunBase);
+                ComputeLoadedScalar<false>(
+                    selfLocal,
+                    otherScalar,
+                    computeLength);
+                CopyOut(outputOffset, validLength);
+                otherRunBase += otherInnerRunStep;
+                outputOffset += innerRunLength;
+            }
+            selfQueue.FreeTensor(selfLocal);
+            return;
+        }
+
+        for (uint64_t row = 0; row < rowCount; ++row) {
+            AscendC::LocalTensor<T> selfProduced =
+                AllocSelfInnerRunInput(
+                    selfRunBase,
+                    segmentOffset,
+                    validLength,
+                    INNER_RUN_CONTIGUOUS);
+            selfQueue.EnQue(selfProduced);
+            AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
+            const T otherScalar = otherGm.GetValue(otherRunBase);
+            ComputeLoadedScalar<false>(
+                selfLocal,
+                otherScalar,
+                computeLength);
+            CopyOut(outputOffset, validLength);
+            selfQueue.FreeTensor(selfLocal);
+            selfRunBase += selfInnerRunStep;
+            otherRunBase += otherInnerRunStep;
+            outputOffset += innerRunLength;
+        }
+    }
+
     __aicore__ inline void ComputeInnerRunRow(
         AscendC::LocalTensor<T> selfLocal,
         AscendC::LocalTensor<T> otherLocal,
         uint64_t outputOffset,
         uint32_t validLength)
     {
-        ComputeLoadedInputs(selfLocal, otherLocal);
+        // Vector count 接口按 256B 对齐，但最后一个 segment 不必继续计算
+        // 整个 UB tile。比如 FP16 的 3000 个有效元素只计算 3072 个，
+        // 而不是旧路径中的 8192 个。
+        const uint32_t computeLength = AlignUp(
+            validLength, ComputeAlignmentElements<T>());
+        ComputeLoadedInputs(selfLocal, otherLocal, computeLength);
         CopyOut(outputOffset, validLength);
     }
 
@@ -870,7 +1118,7 @@ private:
     {
         AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
         AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
-        ComputeLoadedInputs(selfLocal, otherLocal);
+        ComputeLoadedInputs(selfLocal, otherLocal, tileLength);
         // 输入 LocalTensor 已消费完毕，必须与 AllocTensor 成对释放，才能
         // 让下一 tile 重新使用队列对应的 UB 槽位。
         selfQueue.FreeTensor(selfLocal);
@@ -879,7 +1127,8 @@ private:
 
     __aicore__ inline void ComputeLoadedInputs(
         AscendC::LocalTensor<T> selfLocal,
-        AscendC::LocalTensor<T> otherLocal)
+        AscendC::LocalTensor<T> otherLocal,
+        uint32_t computeLength)
     {
         using Policy = ComparePolicy<T>;
         using ComputeType = typename Policy::ComputeType;
@@ -887,10 +1136,11 @@ private:
         AscendC::LocalTensor<uint8_t> outputLocal = outputQueue.AllocTensor<uint8_t>();
 
         if constexpr (Policy::USE_EXACT_INT32_VECTOR) {
-            ComputeExactInt32Vector(selfLocal, otherLocal, outputLocal);
+            ComputeExactInt32Vector(
+                selfLocal, otherLocal, outputLocal, computeLength);
         } else if constexpr (Policy::USE_EXACT_SCALAR) {
             // int32 精确保底：直接比较原始 int32，避免 FP32 转换造成误判。
-            for (uint32_t i = 0; i < tileLength; ++i) {
+            for (uint32_t i = 0; i < computeLength; ++i) {
                 outputLocal.SetValue(
                     i,
                     static_cast<uint8_t>(
@@ -911,52 +1161,91 @@ private:
                     selfCompute,
                     selfLocal,
                     AscendC::RoundMode::CAST_NONE,
-                    tileLength);
+                    computeLength);
                 AscendC::Cast(
                     otherCompute,
                     otherLocal,
                     AscendC::RoundMode::CAST_NONE,
-                    tileLength);
+                    computeLength);
                 AscendC::Compare(
                     maskLocal,
                     selfCompute,
                     otherCompute,
                     AscendC::CMPMODE::GT,
-                    tileLength);
+                    computeLength);
             } else {
                 AscendC::Compare(
                     maskLocal,
                     selfLocal,
                     otherLocal,
                     AscendC::CMPMODE::GT,
-                    tileLength);
+                    computeLength);
             }
 
-            AscendC::LocalTensor<half> onesLocal = onesBuffer.Get<half>();
-            AscendC::LocalTensor<half> selectLocal = selectBuffer.Get<half>();
-            // Compare: 生成 packed mask；Select: 展开为 half 0/1；
-            // Cast: 写成 uint8_t，最终由框架按 bool tensor 解释。
-            AscendC::Select(
-                selectLocal,
-                maskLocal,
-                onesLocal,
-                static_cast<half>(0),
-                AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
-                tileLength);
-            AscendC::Cast(
-                outputLocal,
-                selectLocal,
-                AscendC::RoundMode::CAST_NONE,
-                tileLength);
+            MaterializeMask(maskLocal, outputLocal, computeLength);
         }
 
         outputQueue.EnQue(outputLocal);
     }
 
+    template <bool ScalarIsSelf>
+    __aicore__ inline void ComputeLoadedScalar(
+        AscendC::LocalTensor<T> contiguousLocal,
+        T scalar,
+        uint32_t computeLength)
+    {
+        AscendC::LocalTensor<uint8_t> outputLocal =
+            outputQueue.AllocTensor<uint8_t>();
+        AscendC::LocalTensor<uint8_t> maskLocal = maskBuffer.Get<uint8_t>();
+
+        if constexpr (ScalarIsSelf) {
+            // selfScalar > otherTensor 等价于 otherTensor < selfScalar。
+            AscendC::CompareScalar(
+                maskLocal,
+                contiguousLocal,
+                scalar,
+                AscendC::CMPMODE::LT,
+                computeLength);
+        } else {
+            AscendC::CompareScalar(
+                maskLocal,
+                contiguousLocal,
+                scalar,
+                AscendC::CMPMODE::GT,
+                computeLength);
+        }
+        MaterializeMask(maskLocal, outputLocal, computeLength);
+        outputQueue.EnQue(outputLocal);
+    }
+
+    __aicore__ inline void MaterializeMask(
+        AscendC::LocalTensor<uint8_t> maskLocal,
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        uint32_t computeLength)
+    {
+        AscendC::LocalTensor<half> onesLocal = onesBuffer.Get<half>();
+        AscendC::LocalTensor<half> selectLocal = selectBuffer.Get<half>();
+        // Compare/CompareScalar 生成 packed mask；Select 展开为 half 0/1；
+        // Cast 再物化为 uint8_t，最终由框架按 bool tensor 解释。
+        AscendC::Select(
+            selectLocal,
+            maskLocal,
+            onesLocal,
+            static_cast<half>(0),
+            AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
+            computeLength);
+        AscendC::Cast(
+            outputLocal,
+            selectLocal,
+            AscendC::RoundMode::CAST_NONE,
+            computeLength);
+    }
+
     __aicore__ inline void ComputeExactInt32Vector(
         AscendC::LocalTensor<int32_t> selfLocal,
         AscendC::LocalTensor<int32_t> otherLocal,
-        AscendC::LocalTensor<uint8_t> outputLocal)
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        uint32_t computeLength)
     {
         // 对任意有符号 int32：
         // 1. 两数异号时，非负的 self 一定更大；
@@ -986,44 +1275,45 @@ private:
             scratch0,
             selfLocal,
             static_cast<int32_t>(31),
-            tileLength);
+            computeLength);
         AscendC::ShiftRight(
             scratch1,
             otherLocal,
             static_cast<int32_t>(31),
-            tileLength);
-        AscendC::Duplicate(zeroInt, static_cast<int32_t>(0), tileLength);
+            computeLength);
+        AscendC::Duplicate(
+            zeroInt, static_cast<int32_t>(0), computeLength);
         AscendC::Compare(
             sameSignMask,
             scratch0,
             scratch1,
             AscendC::CMPMODE::EQ,
-            tileLength);
+            computeLength);
         AscendC::Compare(
             nonNegativeAMask,
             scratch0,
             zeroInt,
             AscendC::CMPMODE::EQ,
-            tileLength);
+            computeLength);
 
-        AscendC::Sub(scratch0, selfLocal, otherLocal, tileLength);
+        AscendC::Sub(scratch0, selfLocal, otherLocal, computeLength);
         AscendC::ShiftRight(
             scratch1,
             scratch0,
             static_cast<int32_t>(31),
-            tileLength);
+            computeLength);
         AscendC::Compare(
             zeroDiffMask,
             scratch0,
             zeroInt,
             AscendC::CMPMODE::EQ,
-            tileLength);
+            computeLength);
         AscendC::Compare(
             nonNegativeDiffMask,
             scratch1,
             zeroInt,
             AscendC::CMPMODE::EQ,
-            tileLength);
+            computeLength);
 
         AscendC::LocalTensor<half> onesLocal = onesBuffer.Get<half>();
         AscendC::LocalTensor<half> zeroHalf =
@@ -1041,7 +1331,7 @@ private:
             onesLocal,
             static_cast<half>(0),
             AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
-            tileLength);
+            computeLength);
         // sameSignResult = (diff == 0) ? 0 : (diff >= 0)，即 diff > 0。
         AscendC::Select(
             sameSignResult,
@@ -1049,7 +1339,7 @@ private:
             zeroHalf,
             temporary,
             AscendC::SELMODE::VSEL_TENSOR_TENSOR_MODE,
-            tileLength);
+            computeLength);
         // temporary 复用为异号结果：(self >= 0) ? 1 : 0。
         AscendC::Select(
             temporary,
@@ -1057,7 +1347,7 @@ private:
             onesLocal,
             static_cast<half>(0),
             AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
-            tileLength);
+            computeLength);
         // 同号取精确差值结果，异号取 self 的符号结果。
         AscendC::Select(
             finalResult,
@@ -1065,12 +1355,12 @@ private:
             sameSignResult,
             temporary,
             AscendC::SELMODE::VSEL_TENSOR_TENSOR_MODE,
-            tileLength);
+            computeLength);
         AscendC::Cast(
             outputLocal,
             finalResult,
             AscendC::RoundMode::CAST_NONE,
-            tileLength);
+            computeLength);
     }
 
     __aicore__ inline void CopyOut(uint64_t offset, uint32_t validLength)
@@ -1165,7 +1455,9 @@ extern "C" __global__ __aicore__ void greater(
         tilingData.otherLength,
         tilingData.totalLength,
         tilingData.blockLength,
-        tilingData.tileLength);
+        tilingData.tileLength,
+        tilingData.selfInnerRunMode,
+        tilingData.otherInnerRunMode);
     if (TILING_KEY_IS(1)) {
         // key 1: 同 shape、单 tile、输入输出均满足对齐。
         op.ProcessAlignedOneTile();

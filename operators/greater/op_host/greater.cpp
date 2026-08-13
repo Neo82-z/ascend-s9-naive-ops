@@ -653,6 +653,14 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     } else if (pattern == BroadcastPattern::OTHER_UNALIGNED_REPEAT) {
         logicalTileLength = std::min<uint64_t>(
             logicalTileLength, tiling->otherLength);
+    } else if (pattern == BroadcastPattern::INNER_RUN) {
+        // INNER_RUN 的一个 segment 永远不会跨越连续尾部 run。若 run 只有
+        // 3000 个 FP16 元素，继续沿用 16KiB 上限会把 tileLength 补成
+        // 8192，导致每一行都对 5192 个无效补位执行 Compare/Select/Cast。
+        // 先限制到真实 run，再做 256B Vector 对齐：FP16
+        // 3000 -> 3072，FP32 3000 -> 3008。
+        logicalTileLength = std::min<uint64_t>(
+            logicalTileLength, tiling->innerRunLength);
     }
     const uint32_t tileLength = static_cast<uint32_t>(
         AlignUp(logicalTileLength, vectorElements));
