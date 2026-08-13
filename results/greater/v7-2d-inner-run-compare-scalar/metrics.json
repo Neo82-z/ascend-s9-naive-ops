@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "operator": "Greater",
+  "experiment": "v7-2d-inner-run-compare-scalar",
+  "source_commit": "25cdb3b01a50",
+  "implementation_commit": "a1efd1c",
+  "archive_sha256": "d03a79e814c083d5fd1377d3b1c44b7ea53dc6906bf30e33be48501daf3d1dad",
+  "run_sha256": "b77a0fb6324bc55700e5e7cbcaa600e5a5de5402e7d422557f6c9d992250d5fe",
+  "accuracy": "all five hidden cases and all pipeline probes passed",
+  "official_result_us": {
+    "case1": 3.65,
+    "case2": 881.37,
+    "case3": 58.04,
+    "case4": 77.45,
+    "case5": 193.63,
+    "sum": 1214.14
+  },
+  "previous_v5_sum_us": 1713.4,
+  "sum_change_percent": -29.1385549,
+  "pipeline_profile_timestamp_utc": "20260813T141404Z",
+  "pipeline_findings": {
+    "middle_axis_task_us_v5": 671.82,
+    "middle_axis_task_us_v7": 424.2,
+    "middle_axis_task_change_percent": -36.8589801,
+    "middle_axis_vector_us_v5": 329.442,
+    "middle_axis_vector_us_v7": 79.17,
+    "middle_axis_vector_change_percent": -75.9687172,
+    "two_sided_3072_task_us_v5": 28.16,
+    "two_sided_3072_task_us_v7": 21.18,
+    "two_sided_3000_task_us_v5": 32.92,
+    "two_sided_3000_task_us_v7": 28.72,
+    "segment_8193_core_spread_percent": 78.5
+  },
+  "attribution_limit": "CompareScalar and compute-length changes coexist on scalar-contiguous probes; run a cap-on/CompareScalar-off ablation to separate them."
+}

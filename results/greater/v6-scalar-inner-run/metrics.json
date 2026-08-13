@@ -1,6 +1,9 @@
 {
-  "experiment": "v6-scalar-inner-run",
-  "implementation_commit": "a1efd1c",
+  "experiment": "v6-scalar-inner-run-invalid-package",
+  "status": "invalid_for_performance_attribution",
+  "intended_implementation_commit": "a1efd1c",
+  "audited_archive_implementation_commit": "ec591f2",
+  "archive_sha256": "190f291fa17b230685a2858c7500eb922034c72bc2e8f5669b1bf02d401c6b34",
   "accuracy": "all hidden cases passed",
   "official_result_us": {
     "case1": 4.05,
@@ -20,5 +23,5 @@
   },
   "sum_delta_us": 68.6,
   "sum_change_percent": 4.003735,
-  "conclusion": "Correct but regressed; hidden Case2 identity remains unknown. Profile attributable synthetic controls before double buffering."
+  "conclusion": "Packaging incident: the submitted archive contained old ec591f2 Host/Device sources and cannot evaluate a1efd1c."
 }

@@ -29,6 +29,10 @@
 - [`v5-2d-inner-run`](v5-2d-inner-run/README.md): 将 key 9 从逐行 inner run
   调度扩展为二维周期 tile；FP16 `[2024,1]` vs `[1,3000]` 真机
   Task Duration 为 `33.521 us`，40 AIV 全部启用。
-- [`v6-scalar-inner-run`](v6-scalar-inner-run/README.md): key 9 缩短对齐计算区
-  并引入 `CompareScalar` 后的官方隐藏 case 结果；正确性全过，但总耗时从
-  `1713.4 us` 回退到 `1782.0 us`，因此先进入可归因的流水 A/B 测试。
+- [`v6-scalar-inner-run`](v6-scalar-inner-run/README.md): **无效归因记录**。
+  审计确认当时提交包实际仍是 `ec591f2` 旧源码；`1782.0 us` 不可用于
+  评价 `a1efd1c`，保留本目录仅用于记录打包事故。
+- [`v7-2d-inner-run-compare-scalar`](v7-2d-inner-run-compare-scalar/README.md):
+  首个经源码、run 内嵌 kernel 和 Git 提交三方一致性验证的 `a1efd1c`
+  核心实现。官方隐藏 case 总耗时 `1214.14 us`；同口径 pipeline A/B
+  证明 tile cap/真实 compute length 与 scalar fast path 均已生效。
