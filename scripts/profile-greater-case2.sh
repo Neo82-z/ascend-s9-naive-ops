@@ -6,7 +6,7 @@ case_dir=""
 profile_suite="case2"
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--suite case2|inner-run]" >&2
+  echo "usage: $0 --case-dir PATH [--suite case2|inner-run|pipeline]" >&2
 }
 
 while [[ $# -gt 0 ]]; do
@@ -30,7 +30,9 @@ if [[ -z "${case_dir}" || ! -f "${case_dir}/setup.py" ]]; then
   usage
   exit 2
 fi
-if [[ "${profile_suite}" != "case2" && "${profile_suite}" != "inner-run" ]]; then
+if [[ "${profile_suite}" != "case2" && \
+      "${profile_suite}" != "inner-run" && \
+      "${profile_suite}" != "pipeline" ]]; then
   usage
   exit 2
 fi
@@ -84,6 +86,23 @@ if [[ "${profile_suite}" == "inner-run" ]]; then
     "fp16-self-scalar-3000|two-sided-2024x3000|float16"
     "fp16-other-scalar-3000|reverse-two-sided-2024x3000|float16"
   )
+elif [[ "${profile_suite}" == "pipeline" ]]; then
+  # The local labels describe our synthetic probes, not the hidden official
+  # Case2.  Keep dtype fixed so that shape/pipeline effects remain comparable.
+  specs=(
+    "fp16-same-2024x3000|same-2024x3000|float16"
+    "fp16-global-other-scalar|scalar-2024x3000|float16"
+    "fp16-global-self-scalar|reverse-scalar-2024x3000|float16"
+    "fp16-inner-run-nonscalar|middle-axis-2024x30x100|float16"
+    "fp16-two-sided-1row-core|two-sided-40x3072|float16"
+    "fp16-two-sided-2rows-core|two-sided-80x3072|float16"
+    "fp16-two-sided-51rows-core|two-sided-2024x3072|float16"
+    "fp16-two-sided-3000-padding|two-sided-2024x3000|float16"
+    "fp16-reverse-two-sided-51rows-core|reverse-two-sided-2024x3000|float16"
+    "fp16-two-sided-8192-one-segment|two-sided-760x8192|float16"
+    "fp16-two-sided-8193-two-segments|two-sided-760x8193|float16"
+    "fp16-two-sided-10000-two-segments|two-sided-608x10000|float16"
+  )
 fi
 
 for spec in "${specs[@]}"; do
@@ -109,10 +128,29 @@ for spec in "${specs[@]}"; do
   block_dim=$(awk -F': *' \
     '/^[[:space:]]*Block Dim:/ {value=$2} END {print value}' \
     "${profile_log}")
+  kernel_name=$(awk -F': *' \
+    '/^[[:space:]]*Op Name:/ {value=$2} END {print value}' \
+    "${profile_log}")
+  output_elements=$(awk '
+    /case=.*output_elements=/ {
+      for (i = 1; i <= NF; ++i) {
+        if ($i ~ /^output_elements=/) {
+          split($i, pair, "="); value=pair[2]
+        }
+      }
+    }
+    END {print value}
+  ' "${profile_log}")
+  tiling_key=""
+  if [[ "${kernel_name}" =~ _([0-9]+)$ ]]; then
+    tiling_key="${BASH_REMATCH[1]}"
+  fi
   pipe_csv=$(find "${profile_out}" -type f \
     -iname 'PipeUtilization.csv' -print -quit)
 
-  if [[ -z "${task_duration}" || -z "${block_dim}" || -z "${pipe_csv}" ]]; then
+  if [[ -z "${task_duration}" || -z "${block_dim}" || \
+        -z "${kernel_name}" || -z "${output_elements}" || \
+        -z "${pipe_csv}" ]]; then
     echo "profile output is incomplete for ${label}; see ${profile_log}" >&2
     exit 1
   fi
@@ -120,7 +158,8 @@ for spec in "${specs[@]}"; do
   python3 - \
     "${pipe_csv}" "${summary_csv}" "${label}" "${benchmark_case}" \
     "${dtype}" "${task_duration}" "${block_dim}" "${timestamp}" \
-    "${commit}" "${state}" <<'PY'
+    "${commit}" "${state}" "${kernel_name}" "${tiling_key}" \
+    "${output_elements}" <<'PY'
 import csv
 import statistics
 import sys
@@ -137,6 +176,9 @@ from pathlib import Path
     timestamp,
     commit,
     state,
+    kernel_name,
+    tiling_key,
+    output_elements,
 ) = sys.argv[1:]
 
 with Path(pipe_path).open(newline="", encoding="utf-8-sig") as file:
@@ -157,7 +199,29 @@ def mean(field: str) -> str:
     return f"{statistics.mean(values):.6f}" if values else ""
 
 
+def numeric_mean(field: str):
+    values = numbers(field)
+    return statistics.mean(values) if values else None
+
+
 aiv_times = numbers("aiv_time(us)")
+scalar_mean = numeric_mean("aiv_scalar_time(us)")
+mte2_mean = numeric_mean("aiv_mte2_time(us)")
+vector_mean = numeric_mean("aiv_vec_time(us)")
+mte3_mean = numeric_mean("aiv_mte3_time(us)")
+aiv_mean = statistics.mean(aiv_times) if aiv_times else None
+task_duration_value = float(task_duration)
+output_element_count = int(output_elements)
+task_ns_per_element = (
+    task_duration_value * 1_000.0 / output_element_count
+    if output_element_count
+    else None
+)
+data_stage_sum = (
+    mte2_mean + vector_mean + mte3_mean
+    if None not in (mte2_mean, vector_mean, mte3_mean)
+    else None
+)
 fieldnames = [
     "timestamp_utc",
     "commit",
@@ -165,13 +229,18 @@ fieldnames = [
     "label",
     "case",
     "dtype",
+    "kernel_name",
+    "tiling_key",
+    "output_elements",
     "task_duration_us",
+    "task_ns_per_element",
     "block_dim",
     "profiled_core_count",
     "aiv_time_min_us",
     "aiv_time_median_us",
     "aiv_time_mean_us",
     "aiv_time_max_us",
+    "aiv_core_spread_over_mean",
     "aiv_scalar_time_mean_us",
     "aiv_scalar_ratio_mean",
     "aiv_mte2_time_mean_us",
@@ -181,6 +250,8 @@ fieldnames = [
     "aiv_vec_ratio_mean",
     "aiv_mte3_time_mean_us",
     "aiv_mte3_ratio_mean",
+    "data_stage_sum_mean_us",
+    "data_stage_sum_over_aiv_mean",
     "pipe_csv",
 ]
 
@@ -198,7 +269,15 @@ with summary.open("a", newline="", encoding="utf-8") as file:
             "label": label,
             "case": benchmark_case,
             "dtype": dtype,
+            "kernel_name": kernel_name,
+            "tiling_key": tiling_key,
+            "output_elements": output_elements,
             "task_duration_us": task_duration,
+            "task_ns_per_element": (
+                f"{task_ns_per_element:.9f}"
+                if task_ns_per_element is not None
+                else ""
+            ),
             "block_dim": block_dim,
             "profiled_core_count": len(rows),
             "aiv_time_min_us": f"{min(aiv_times):.6f}" if aiv_times else "",
@@ -209,17 +288,38 @@ with summary.open("a", newline="", encoding="utf-8") as file:
                 f"{statistics.mean(aiv_times):.6f}" if aiv_times else ""
             ),
             "aiv_time_max_us": f"{max(aiv_times):.6f}" if aiv_times else "",
-            "aiv_scalar_time_mean_us": mean("aiv_scalar_time(us)"),
+            "aiv_core_spread_over_mean": (
+                f"{(max(aiv_times) - min(aiv_times)) / aiv_mean:.6f}"
+                if aiv_times and aiv_mean
+                else ""
+            ),
+            "aiv_scalar_time_mean_us": (
+                f"{scalar_mean:.6f}" if scalar_mean is not None else ""
+            ),
             "aiv_scalar_ratio_mean": mean("aiv_scalar_ratio"),
-            "aiv_mte2_time_mean_us": mean("aiv_mte2_time(us)"),
+            "aiv_mte2_time_mean_us": (
+                f"{mte2_mean:.6f}" if mte2_mean is not None else ""
+            ),
             "aiv_mte2_ratio_mean": mean("aiv_mte2_ratio"),
             "aiv_mte2_active_bw_mean_gb_s": mean(
                 "aiv_mte2_active_bw(GB/s)"
             ),
-            "aiv_vec_time_mean_us": mean("aiv_vec_time(us)"),
+            "aiv_vec_time_mean_us": (
+                f"{vector_mean:.6f}" if vector_mean is not None else ""
+            ),
             "aiv_vec_ratio_mean": mean("aiv_vec_ratio"),
-            "aiv_mte3_time_mean_us": mean("aiv_mte3_time(us)"),
+            "aiv_mte3_time_mean_us": (
+                f"{mte3_mean:.6f}" if mte3_mean is not None else ""
+            ),
             "aiv_mte3_ratio_mean": mean("aiv_mte3_ratio"),
+            "data_stage_sum_mean_us": (
+                f"{data_stage_sum:.6f}" if data_stage_sum is not None else ""
+            ),
+            "data_stage_sum_over_aiv_mean": (
+                f"{data_stage_sum / aiv_mean:.6f}"
+                if data_stage_sum is not None and aiv_mean
+                else ""
+            ),
             "pipe_csv": pipe_path,
         }
     )
@@ -228,6 +328,10 @@ done
 
 echo
 echo "${profile_suite} profile summary: ${summary_csv}"
+if [[ "${profile_suite}" == "pipeline" ]]; then
+  python3 "${repo_root}/scripts/summarize-greater-pipeline.py" "${summary_csv}" \
+    | tee "${summary_csv%.csv}.md"
+fi
 python3 - "${summary_csv}" <<'PY'
 import csv
 import sys

@@ -1,0 +1,24 @@
+{
+  "experiment": "v6-scalar-inner-run",
+  "implementation_commit": "a1efd1c",
+  "accuracy": "all hidden cases passed",
+  "official_result_us": {
+    "case1": 4.05,
+    "case2": 1427.76,
+    "case3": 80.24,
+    "case4": 74.22,
+    "case5": 195.73,
+    "sum": 1782.0
+  },
+  "previous_v5_us": {
+    "case1": 5.472,
+    "case2": 1346.5,
+    "case3": 77.748,
+    "case4": 79.568,
+    "case5": 204.112,
+    "sum": 1713.4
+  },
+  "sum_delta_us": 68.6,
+  "sum_change_percent": 4.003735,
+  "conclusion": "Correct but regressed; hidden Case2 identity remains unknown. Profile attributable synthetic controls before double buffering."
+}

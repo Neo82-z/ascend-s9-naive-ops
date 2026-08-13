@@ -117,6 +117,46 @@ CASES = {
             (2024, 1),
             "inner-run(self-contiguous,other-scalar)",
         ),
+        # Pipeline controls.  The 40/80/2024-row cases keep the same inner
+        # run while changing the approximate rows handled by each of 40 AIVs
+        # from 1 to 2 to about 51.  The 8192/8193 pair crosses the FP16 16KiB
+        # input-tile boundary with almost the same number of output elements.
+        BenchmarkCase(
+            "two-sided-40x3072",
+            (40, 1),
+            (1, 3072),
+            "inner-run(self-scalar,other-contiguous;about-1-row/core)",
+        ),
+        BenchmarkCase(
+            "two-sided-80x3072",
+            (80, 1),
+            (1, 3072),
+            "inner-run(self-scalar,other-contiguous;about-2-rows/core)",
+        ),
+        BenchmarkCase(
+            "two-sided-2024x3072",
+            (2024, 1),
+            (1, 3072),
+            "inner-run(self-scalar,other-contiguous;about-51-rows/core)",
+        ),
+        BenchmarkCase(
+            "two-sided-760x8192",
+            (760, 1),
+            (1, 8192),
+            "inner-run(self-scalar,other-contiguous;one-full-segment)",
+        ),
+        BenchmarkCase(
+            "two-sided-760x8193",
+            (760, 1),
+            (1, 8193),
+            "inner-run(self-scalar,other-contiguous;two-segments)",
+        ),
+        BenchmarkCase(
+            "two-sided-608x10000",
+            (608, 1),
+            (1, 10000),
+            "inner-run(self-scalar,other-contiguous;two-large-segments)",
+        ),
         BenchmarkCase(
             "same-6d-1m2",
             (2, 3, 4, 5, 100, 100),
@@ -146,6 +186,24 @@ CASE2_DIAGNOSTIC_CASES = (
     "reverse-middle-axis-2024x30x100",
     "two-sided-2024x3000",
     "reverse-two-sided-2024x3000",
+)
+
+# This suite is deliberately small enough to profile in one server session,
+# but each case has a specific attribution role.  It must not be interpreted
+# as a reconstruction of the hidden official Case2.
+PIPELINE_DIAGNOSTIC_CASES = (
+    "same-2024x3000",
+    "scalar-2024x3000",
+    "reverse-scalar-2024x3000",
+    "middle-axis-2024x30x100",
+    "two-sided-40x3072",
+    "two-sided-80x3072",
+    "two-sided-2024x3000",
+    "two-sided-2024x3072",
+    "reverse-two-sided-2024x3000",
+    "two-sided-760x8192",
+    "two-sided-760x8193",
+    "two-sided-608x10000",
 )
 
 DTYPES = {
@@ -195,7 +253,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--case",
-        choices=(*CASES, "all", "case2-diagnostic"),
+        choices=(*CASES, "all", "case2-diagnostic", "pipeline-diagnostic"),
         default="same-2024x3000",
     )
     parser.add_argument(
@@ -257,6 +315,10 @@ def main() -> int:
         selected_cases = tuple(CASES.values())
     elif args.case == "case2-diagnostic":
         selected_cases = tuple(CASES[name] for name in CASE2_DIAGNOSTIC_CASES)
+    elif args.case == "pipeline-diagnostic":
+        selected_cases = tuple(
+            CASES[name] for name in PIPELINE_DIAGNOSTIC_CASES
+        )
     else:
         selected_cases = (CASES[args.case],)
 

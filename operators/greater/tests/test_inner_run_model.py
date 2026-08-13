@@ -264,6 +264,37 @@ class InnerRunModelTest(unittest.TestCase):
             8192,
         )
 
+    def test_pipeline_probe_scheduler_geometry(self) -> None:
+        # Aligned N=3072 makes rows map cleanly to 40 AIVs.  This gives the
+        # profile suite true 1/2/about-51-row-per-core slope controls.
+        for rows, expected_rows_per_tile in ((40, 1), (80, 2), (2024, 51)):
+            metadata = derive_inner_run((rows, 1), (1, 3072))
+            self.assertIsNotNone(metadata)
+            assert metadata is not None
+            tile_length = choose_inner_run_tile_length(
+                rows * 3072, 3072, type_size=2
+            )
+            self.assertEqual(tile_length, 3072)
+            self.assertEqual(
+                choose_rows_per_tile(metadata, tile_length, 40),
+                expected_rows_per_tile,
+            )
+
+        # 8192 and 8193 have nearly equal element counts but cross from one
+        # segment to two.  With 760 rows both produce 40 work units; the 8193
+        # units alternate between one full and one one-element segment.  This
+        # intentionally exposes the current unit-count load balancer.
+        one_segment = derive_inner_run((760, 1), (1, 8192))
+        two_segments = derive_inner_run((760, 1), (1, 8193))
+        assert one_segment is not None and two_segments is not None
+        one_tile = choose_inner_run_tile_length(760 * 8192, 8192, 2)
+        two_tile = choose_inner_run_tile_length(760 * 8193, 8193, 2)
+        self.assertEqual((one_tile, two_tile), (8192, 8192))
+        self.assertEqual(choose_rows_per_tile(one_segment, one_tile, 40), 19)
+        self.assertEqual(choose_rows_per_tile(two_segments, two_tile, 40), 38)
+        self.assertEqual(math.ceil(760 / 19), 40)
+        self.assertEqual(math.ceil(760 / 38) * 2, 40)
+
     def test_outer_period_metadata(self) -> None:
         cases = (
             # 一侧标量每行前进，另一侧整行在 UB 中复用。

@@ -29,3 +29,6 @@
 - [`v5-2d-inner-run`](v5-2d-inner-run/README.md): 将 key 9 从逐行 inner run
   调度扩展为二维周期 tile；FP16 `[2024,1]` vs `[1,3000]` 真机
   Task Duration 为 `33.521 us`，40 AIV 全部启用。
+- [`v6-scalar-inner-run`](v6-scalar-inner-run/README.md): key 9 缩短对齐计算区
+  并引入 `CompareScalar` 后的官方隐藏 case 结果；正确性全过，但总耗时从
+  `1713.4 us` 回退到 `1782.0 us`，因此先进入可归因的流水 A/B 测试。
