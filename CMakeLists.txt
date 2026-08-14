@@ -27,6 +27,17 @@ set(
   CACHE STRING
   "Rows combined into one Greater INNER_RUN MTE3 copy (1, 4, or 8)"
 )
+option(
+  ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER
+  "Enable the path-local Greater INNER_RUN double-buffer experiment"
+  OFF
+)
+
+if(ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER)
+  set(ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER_VALUE 1)
+else()
+  set(ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER_VALUE 0)
+endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AscendS9Operators.cmake")
 ascend_s9_resolve_operator("${ASCEND_S9_OPERATOR}" ASCEND_S9_OPERATOR_DIR)

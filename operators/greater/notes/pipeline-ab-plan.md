@@ -83,8 +83,26 @@ Interpretation:
 - balanced cores plus repeated MTE/Vector/MTE3 serialization: double buffer is
   justified.
 
-The first double-buffer experiment should be a separate candidate and should
-not combine queue-depth, tile-size, and scheduling changes.  `BUFFER_NUM=2`
-alone does not create overlap; the loop must be staged so that copy-in of the
-next unit, compute of the current unit, and copy-out of the previous unit can
-be outstanding on distinct queue slots.
+The first double-buffer experiment is implemented behind
+`ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER`.  It does not change the global
+queue depth: key 10 keeps self in one slot and double-buffers other/output;
+key 11 does the symmetric layout.  Key 9 remains the OFF baseline and all
+ineligible paths fall back to it.  The loop explicitly prefetches the next
+changing input before computing the current row so that copy-in of unit
+`n+1`, compute of `n`, and copy-out of `n-1` can be outstanding.
+
+Build the stable A/B with fixed core/MTE3 settings:
+
+```bash
+./scripts/run-greater-double-buffer-ab.sh \
+  --case-dir /path/to/case_910b/Greater
+```
+
+The controller builds `0/8/OFF` and `0/8/ON` in isolated directories, runs the
+large correctness matrix, profiles `--suite double-buffer` five times, and
+passes both median summary paths to:
+
+```bash
+python3 scripts/evaluate-greater-experiments.py \
+  double-buffer <db0-medians.csv> <db1-medians.csv>
+```

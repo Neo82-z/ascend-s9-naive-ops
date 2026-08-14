@@ -37,6 +37,11 @@ case 全正确，总耗时 `1214.14 us`。
 - build 会生成唯一 `experiment.env`，后续 profile、trace、correctness 与
   官方五 case 应先加载它；即使遗漏，脚本也会给 `default/manual` 添加
   UTC 与进程号，避免重复实验目录，但这种证据不应用于正式 A/B 归因。
+- 已增加默认关闭的路径局部 double-buffer A/B：key 10 表示 self 常驻单
+  slot、other/output 双 slot，key 11 表示其对称布局。Host 只为 FP16/FP32、
+  单 segment、两侧 run 内连续、恰好一侧跨行复用、period 与每核行数至少
+  4 且静态 UB 不超过 128KiB 的形态选择它；其他形态继续使用 key 9。
+  这只是待真机验证的候选，尚无提速结论。
 
 ## 第一轮：逐函数契约与审查
 
@@ -80,7 +85,7 @@ A/B。大 shape 两探针 Task Duration 中位数之和最快者为基准，3% �
 
 ### Host / `TilingFunc`
 
-契约：校验同 dtype 和支持类型，生成广播元数据，分类 10 个 tiling key，
+契约：校验同 dtype 和支持类型，生成广播元数据，分类 12 个 tiling key，
 计算 16KiB 输入上限和 256B Vector 对齐 tile，设置 blockDim/workspace。
 
 审查结果：
@@ -100,7 +105,9 @@ A/B。大 shape 两探针 Task Duration 中位数之和最快者为基准，3% �
 
 静态 UB 模型：FP16、`tileLength=8192`、batch 8 时，一侧输入 16KiB、输出
 64KiB、packed mask 1KiB、ones/select 32KiB，共 115712B。未计入编译器隐藏
-开销，因此 CANN 编译报告是硬门槛。
+开销，因此 CANN 编译报告是硬门槛。key 10/11 的最坏 FP16 源码模型为
+99328B：常驻/双缓冲输入合计 48KiB、双 VECOUT 16KiB、其余公共临时区
+约 33KiB；重临时区 dtype 不实例化该 specialization。
 
 ### Device / INNER_RUN 三层调度
 
@@ -151,6 +158,8 @@ GM；任一条件不满足都立即回到单行 `CopyOut` 稳定路径。
 | 5/6 | 对齐 flat repeat | 完整连续块周期重复 |
 | 7/8 | 非对齐 flat repeat | 每轮停在 period 边界 |
 | 9 | 最大 scalar/contiguous inner suffix | row 分核、period chunk、全 segment |
+| 10 | INNER_RUN self 跨行复用 | self 单 slot，other/output 双缓冲实验 |
+| 11 | INNER_RUN other 跨行复用 | other 单 slot，self/output 双缓冲实验 |
 
 公共接口仍为 `Greater(self, other) -> bool`；支持 FP16、FP32、BF16、INT32、
 INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上限 8。
@@ -221,8 +230,9 @@ comparison；没有暴露 source 时只标记证据缺口，不能据此宣称�
   固定为 14 或 27。
 - 3000 FP16 的 MTE3 占比约 52%，3072 control 约 40%；二维搬出是合理假设，
   但 ratio 下降本身不代表 Task 下降。
-- double buffer 暂不启用：先消除负载、核数和逐行 MTE3 问题；只有 trace
-  仍显示相邻 MTE2/Vector/MTE3 串行且 UB 允许时再讨论。
+- double buffer 不做全局 `BUFFER_NUM=2`。当前实现以构建开关做 key 9 对
+  key 10/11 的单变量 A/B；middle-axis 两方向必须同时下降，scalar r8 三个
+  control 最大回退不超过 3%，再进入官方 suite。
 
 ## 公开一手灵感
 

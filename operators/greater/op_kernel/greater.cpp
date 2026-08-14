@@ -3,9 +3,11 @@
 
 namespace greater_kernel {
 
-// 当前队列深度为 1：实现清晰的 MTE2 -> Vector -> MTE3 串行流水。
-// 后续改为 2 才能让相邻 tile 的搬入、计算和搬出发生重叠。
-constexpr uint32_t BUFFER_NUM = 1;
+// 普通路径保持单 buffer。Host 只把满足复用、行数和 UB 门槛的
+// materialized INNER_RUN 送到 key 10/11；对应 kernel specialization 才会
+// 为变化输入和输出各分配两个 queue slot。
+constexpr uint32_t SINGLE_BUFFER = 1;
+constexpr uint32_t DOUBLE_BUFFER = 2;
 constexpr uint32_t UB_ALIGN_BYTES = 32;
 constexpr uint32_t VECTOR_ALIGN_BYTES = 256;
 constexpr uint32_t INNER_RUN_SCALAR = 0;
@@ -77,7 +79,11 @@ __aicore__ inline uint32_t ComputeAlignmentElements()
     return VECTOR_ALIGN_BYTES / sizeof(T);
 }
 
-template <typename T>
+template <
+    typename T,
+    uint32_t SelfQueueDepth = SINGLE_BUFFER,
+    uint32_t OtherQueueDepth = SINGLE_BUFFER,
+    uint32_t OutputQueueDepth = SINGLE_BUFFER>
 class KernelGreater {
 public:
     __aicore__ inline void Init(
@@ -151,14 +157,14 @@ public:
             }
         }
         if (initializeSelfQueue) {
-            pipe.InitBuffer(selfQueue, BUFFER_NUM, inputBytes);
+            pipe.InitBuffer(selfQueue, SelfQueueDepth, inputBytes);
         }
         if (initializeOtherQueue) {
-            pipe.InitBuffer(otherQueue, BUFFER_NUM, inputBytes);
+            pipe.InitBuffer(otherQueue, OtherQueueDepth, inputBytes);
         }
         pipe.InitBuffer(
             outputQueue,
-            BUFFER_NUM,
+            OutputQueueDepth,
             outputBytes * this->innerRunOutputBatchRowCount);
 
         if constexpr (!Policy::USE_EXACT_SCALAR) {
@@ -582,6 +588,19 @@ public:
         uint64_t segmentOffset,
         uint32_t validLength)
     {
+        if constexpr (SelfQueueDepth == SINGLE_BUFFER &&
+                      OtherQueueDepth == DOUBLE_BUFFER &&
+                      OutputQueueDepth == DOUBLE_BUFFER) {
+            ProcessPipelinedReusedSelfInnerRunSegment(
+                selfRunBase,
+                otherRunBase,
+                segmentOutputOffset,
+                rowCount,
+                segmentOffset,
+                validLength);
+            return;
+        }
+
         AscendC::LocalTensor<T> selfProduced =
             AllocSelfInnerRunInput(
                 selfRunBase,
@@ -622,6 +641,19 @@ public:
         uint64_t segmentOffset,
         uint32_t validLength)
     {
+        if constexpr (SelfQueueDepth == DOUBLE_BUFFER &&
+                      OtherQueueDepth == SINGLE_BUFFER &&
+                      OutputQueueDepth == DOUBLE_BUFFER) {
+            ProcessPipelinedReusedOtherInnerRunSegment(
+                selfRunBase,
+                otherRunBase,
+                segmentOutputOffset,
+                rowCount,
+                segmentOffset,
+                validLength);
+            return;
+        }
+
         AscendC::LocalTensor<T> otherProduced =
             AllocOtherInnerRunInput(
                 otherRunBase,
@@ -650,6 +682,112 @@ public:
             selfQueue.FreeTensor(selfLocal);
             rowSelfBase += selfPeriodRowStep;
             rowOutputOffset += innerRunLength;
+        }
+        otherQueue.FreeTensor(otherLocal);
+    }
+
+    __aicore__ inline void ProcessPipelinedReusedSelfInnerRunSegment(
+        uint64_t selfRunBase,
+        uint64_t otherRunBase,
+        uint64_t segmentOutputOffset,
+        uint64_t rowCount,
+        uint64_t segmentOffset,
+        uint32_t validLength)
+    {
+        // key 10：self 只搬一次并常驻单 slot；other/output 使用 ping-pong
+        // slot。先预取 row 0，steady state 在计算当前行前发出下一行 MTE2，
+        // 而上一行 MTE3 可继续消费另一个 VECOUT slot。
+        AscendC::LocalTensor<T> selfProduced =
+            AllocSelfInnerRunInput(
+                selfRunBase,
+                segmentOffset,
+                validLength,
+                selfInnerRunMode);
+        selfQueue.EnQue(selfProduced);
+        AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
+
+        AscendC::LocalTensor<T> firstOtherProduced =
+            AllocOtherInnerRunInput(
+                otherRunBase,
+                segmentOffset,
+                validLength,
+                otherInnerRunMode);
+        otherQueue.EnQue(firstOtherProduced);
+        otherRunBase += otherPeriodRowStep;
+
+        const uint32_t computeLength = AlignUp(
+            validLength, ComputeAlignmentElements<T>());
+        uint64_t outputOffset = segmentOutputOffset;
+        for (uint64_t row = 0; row < rowCount; ++row) {
+            if (row + 1 < rowCount) {
+                AscendC::LocalTensor<T> nextOtherProduced =
+                    AllocOtherInnerRunInput(
+                        otherRunBase,
+                        segmentOffset,
+                        validLength,
+                        otherInnerRunMode);
+                otherQueue.EnQue(nextOtherProduced);
+                otherRunBase += otherPeriodRowStep;
+            }
+
+            AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
+            ComputeLoadedInputs(
+                selfLocal, otherLocal, computeLength);
+            otherQueue.FreeTensor(otherLocal);
+            CopyOut(outputOffset, validLength);
+            outputOffset += innerRunLength;
+        }
+        selfQueue.FreeTensor(selfLocal);
+    }
+
+    __aicore__ inline void ProcessPipelinedReusedOtherInnerRunSegment(
+        uint64_t selfRunBase,
+        uint64_t otherRunBase,
+        uint64_t segmentOutputOffset,
+        uint64_t rowCount,
+        uint64_t segmentOffset,
+        uint32_t validLength)
+    {
+        // key 11：与 key 10 对称，other 常驻，self/output 双缓冲。
+        AscendC::LocalTensor<T> otherProduced =
+            AllocOtherInnerRunInput(
+                otherRunBase,
+                segmentOffset,
+                validLength,
+                otherInnerRunMode);
+        otherQueue.EnQue(otherProduced);
+        AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
+
+        AscendC::LocalTensor<T> firstSelfProduced =
+            AllocSelfInnerRunInput(
+                selfRunBase,
+                segmentOffset,
+                validLength,
+                selfInnerRunMode);
+        selfQueue.EnQue(firstSelfProduced);
+        selfRunBase += selfPeriodRowStep;
+
+        const uint32_t computeLength = AlignUp(
+            validLength, ComputeAlignmentElements<T>());
+        uint64_t outputOffset = segmentOutputOffset;
+        for (uint64_t row = 0; row < rowCount; ++row) {
+            if (row + 1 < rowCount) {
+                AscendC::LocalTensor<T> nextSelfProduced =
+                    AllocSelfInnerRunInput(
+                        selfRunBase,
+                        segmentOffset,
+                        validLength,
+                        selfInnerRunMode);
+                selfQueue.EnQue(nextSelfProduced);
+                selfRunBase += selfPeriodRowStep;
+            }
+
+            AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
+            ComputeLoadedInputs(
+                selfLocal, otherLocal, computeLength);
+            selfQueue.FreeTensor(selfLocal);
+            CopyOut(outputOffset, validLength);
+            outputOffset += innerRunLength;
         }
         otherQueue.FreeTensor(otherLocal);
     }
@@ -1618,9 +1756,9 @@ private:
     // 三条 TQue 分别连接 MTE2->Vector 和 Vector->MTE3；TBuf 是只在
     // Vector 计算阶段使用的临时区，不参与 EnQue/DeQue 生命周期。
     AscendC::TPipe pipe;
-    AscendC::TQue<AscendC::TPosition::VECIN, BUFFER_NUM> selfQueue;
-    AscendC::TQue<AscendC::TPosition::VECIN, BUFFER_NUM> otherQueue;
-    AscendC::TQue<AscendC::TPosition::VECOUT, BUFFER_NUM> outputQueue;
+    AscendC::TQue<AscendC::TPosition::VECIN, SelfQueueDepth> selfQueue;
+    AscendC::TQue<AscendC::TPosition::VECIN, OtherQueueDepth> otherQueue;
+    AscendC::TQue<AscendC::TPosition::VECOUT, OutputQueueDepth> outputQueue;
     AscendC::TBuf<AscendC::TPosition::VECCALC> maskBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> onesBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> selectBuffer;
@@ -1659,6 +1797,50 @@ private:
     uint64_t otherStride[GREATER_MAX_DIMS] = {};
 };
 
+template <
+    typename T,
+    uint32_t SelfQueueDepth,
+    uint32_t OtherQueueDepth,
+    uint32_t OutputQueueDepth>
+__aicore__ inline void RunInnerRun(
+    GM_ADDR self,
+    GM_ADDR other,
+    GM_ADDR output,
+    const GreaterTilingData &tilingData)
+{
+    KernelGreater<
+        T,
+        SelfQueueDepth,
+        OtherQueueDepth,
+        OutputQueueDepth> op;
+    op.Init(
+        self,
+        other,
+        output,
+        tilingData.selfLength,
+        tilingData.otherLength,
+        tilingData.totalLength,
+        tilingData.blockLength,
+        tilingData.tileLength,
+        tilingData.selfInnerRunMode,
+        tilingData.otherInnerRunMode,
+        tilingData.innerRunOutputBatchRowCount);
+    op.InitInnerRunMetadata(
+        tilingData.rank,
+        tilingData.outputShape,
+        tilingData.selfStride,
+        tilingData.otherStride,
+        tilingData.innerRunLength,
+        tilingData.innerRunRowCount,
+        tilingData.innerRunPeriodRowCount,
+        tilingData.selfPeriodRowStep,
+        tilingData.otherPeriodRowStep,
+        tilingData.innerRunSegmentCount,
+        tilingData.selfInnerRunMode,
+        tilingData.otherInnerRunMode);
+    op.ProcessInnerRunBroadcast();
+}
+
 }  // namespace greater_kernel
 
 extern "C" __global__ __aicore__ void greater(
@@ -1676,6 +1858,33 @@ extern "C" __global__ __aicore__ void greater(
     if (tilingData.totalLength == 0) {
         // 空 tensor 没有 GM 数据可访问，也不需要初始化任何 UB 队列。
         return;
+    }
+
+    if constexpr (
+        greater_kernel::ComparePolicy<DTYPE_SELF>::USE_COMPARE_SCALAR) {
+        // Host 只会为 FP16/FP32 选择 key 10/11；这里再用编译期 Policy
+        // 裁掉 BF16/INT8/INT32 的双缓冲实例，避免重临时区 dtype 无谓增加
+        // UB 分配和编译产物复杂度。
+        if (TILING_KEY_IS(10)) {
+            // key 10: self 跨行复用；other 和 output 使用两个 queue slot。
+            greater_kernel::RunInnerRun<
+                DTYPE_SELF,
+                greater_kernel::SINGLE_BUFFER,
+                greater_kernel::DOUBLE_BUFFER,
+                greater_kernel::DOUBLE_BUFFER>(
+                    self, other, output, tilingData);
+            return;
+        }
+        if (TILING_KEY_IS(11)) {
+            // key 11: other 跨行复用；self 和 output 使用两个 queue slot。
+            greater_kernel::RunInnerRun<
+                DTYPE_SELF,
+                greater_kernel::DOUBLE_BUFFER,
+                greater_kernel::SINGLE_BUFFER,
+                greater_kernel::DOUBLE_BUFFER>(
+                    self, other, output, tilingData);
+            return;
+        }
     }
 
     greater_kernel::KernelGreater<DTYPE_SELF> op;

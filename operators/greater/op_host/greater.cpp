@@ -12,6 +12,9 @@
 #ifndef ASCEND_S9_GREATER_MTE3_BATCH_ROWS
 #define ASCEND_S9_GREATER_MTE3_BATCH_ROWS 8
 #endif
+#ifndef ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER
+#define ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER 0
+#endif
 
 namespace {
 
@@ -31,6 +34,8 @@ constexpr uint64_t OTHER_FLAT_REPEAT_TILING_KEY = 6;
 constexpr uint64_t SELF_UNALIGNED_REPEAT_TILING_KEY = 7;
 constexpr uint64_t OTHER_UNALIGNED_REPEAT_TILING_KEY = 8;
 constexpr uint64_t INNER_RUN_BROADCAST_TILING_KEY = 9;
+constexpr uint64_t INNER_RUN_REUSED_SELF_DOUBLE_BUFFER_TILING_KEY = 10;
+constexpr uint64_t INNER_RUN_REUSED_OTHER_DOUBLE_BUFFER_TILING_KEY = 11;
 
 constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
@@ -38,6 +43,10 @@ constexpr uint32_t INNER_RUN_CORE_CAP =
     ASCEND_S9_GREATER_INNER_RUN_CORE_CAP;
 constexpr uint32_t INNER_RUN_OUTPUT_BATCH_ROWS =
     ASCEND_S9_GREATER_MTE3_BATCH_ROWS;
+constexpr bool INNER_RUN_DOUBLE_BUFFER_ENABLED =
+    ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER != 0;
+constexpr uint64_t INNER_RUN_DOUBLE_BUFFER_UB_LIMIT = 128 * 1024;
+constexpr uint64_t INNER_RUN_DOUBLE_BUFFER_MIN_ROWS = 4;
 static_assert(
     INNER_RUN_OUTPUT_BATCH_ROWS >= 1 &&
         INNER_RUN_OUTPUT_BATCH_ROWS <=
@@ -567,6 +576,63 @@ uint64_t GetTilingKey(
     }
 }
 
+uint64_t EstimateInnerRunDoubleBufferUbBytes(
+    const GreaterTilingData &tiling,
+    uint32_t typeSize)
+{
+    // 专用流水只给跨行变化的一侧两个 VECIN slot，复用侧保持一个；
+    // VECOUT 使用两个 slot。FP16/FP32 共用的 mask/ones/select TBuf
+    // 仍各保留一份，因为单条 Vector pipe 本身按顺序消费它们。
+    const uint64_t inputBytes =
+        static_cast<uint64_t>(tiling.tileLength) * typeSize;
+    const uint64_t outputBytes =
+        AlignUp(tiling.tileLength, DATA_COPY_ALIGN_BYTES);
+    const uint64_t maskBytes = AlignUp(
+        CeilDiv(tiling.tileLength, 8), DATA_COPY_ALIGN_BYTES);
+    const uint64_t selectBytes =
+        static_cast<uint64_t>(tiling.tileLength) * sizeof(uint16_t);
+    return 3 * inputBytes + 2 * outputBytes + maskBytes + 2 * selectBytes;
+}
+
+uint64_t GetInnerRunTilingKey(
+    const GreaterTilingData &tiling,
+    ge::DataType dataType,
+    uint32_t blockDim)
+{
+    if (!INNER_RUN_DOUBLE_BUFFER_ENABLED || blockDim == 0 ||
+        tiling.innerRunSegmentCount != 1 ||
+        tiling.selfInnerRunMode != INNER_RUN_CONTIGUOUS ||
+        tiling.otherInnerRunMode != INNER_RUN_CONTIGUOUS ||
+        (dataType != ge::DT_FLOAT16 && dataType != ge::DT_FLOAT)) {
+        return INNER_RUN_BROADCAST_TILING_KEY;
+    }
+
+    // 只有一侧跨 period 行保持不变时，才能用一个常驻输入 slot 配合另一侧
+    // 的 ping-pong 输入。两侧都变化会增加 UB；两侧都不变则没有 MTE2
+    // steady state，均继续走稳定的 key 9。
+    const bool reuseSelf = tiling.selfPeriodRowStep == 0 &&
+        tiling.otherPeriodRowStep != 0;
+    const bool reuseOther = tiling.otherPeriodRowStep == 0 &&
+        tiling.selfPeriodRowStep != 0;
+    if (reuseSelf == reuseOther) {
+        return INNER_RUN_BROADCAST_TILING_KEY;
+    }
+
+    // 预热和排空会吞掉短循环的收益。period 本身和每核总行数都至少为 4
+    // 才进入实验路径；核边界产生的极短 chunk 仍可由 Device 正确处理。
+    const uint64_t minRowsPerCore = tiling.innerRunRowCount / blockDim;
+    if (tiling.innerRunPeriodRowCount < INNER_RUN_DOUBLE_BUFFER_MIN_ROWS ||
+        minRowsPerCore < INNER_RUN_DOUBLE_BUFFER_MIN_ROWS ||
+        EstimateInnerRunDoubleBufferUbBytes(tiling, TypeSize(dataType)) >
+            INNER_RUN_DOUBLE_BUFFER_UB_LIMIT) {
+        return INNER_RUN_BROADCAST_TILING_KEY;
+    }
+
+    return reuseSelf
+        ? INNER_RUN_REUSED_SELF_DOUBLE_BUFFER_TILING_KEY
+        : INNER_RUN_REUSED_OTHER_DOUBLE_BUFFER_TILING_KEY;
+}
+
 }  // namespace
 
 namespace optiling {
@@ -687,7 +753,10 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     const uint32_t blockDim = pattern == BroadcastPattern::INNER_RUN
         ? ConfigureInnerRunMultiCoreTiling(context, *tiling)
         : ConfigureMultiCoreTiling(context, *tiling, vectorElements);
-    context->SetTilingKey(GetTilingKey(pattern, useAlignedOneTile));
+    const uint64_t tilingKey = pattern == BroadcastPattern::INNER_RUN
+        ? GetInnerRunTilingKey(*tiling, selfType, blockDim)
+        : GetTilingKey(pattern, useAlignedOneTile);
+    context->SetTilingKey(tilingKey);
     context->SetBlockDim(blockDim);
     size_t *workspaceSizes = context->GetWorkspaceSizes(1);
     workspaceSizes[0] = 0;

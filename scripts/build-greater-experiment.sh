@@ -4,6 +4,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 core_cap="${1:-0}"
 mte3_batch_rows="${2:-1}"
+inner_run_double_buffer="${3:-OFF}"
 save_kernel_temps="${ASCEND_S9_SAVE_KERNEL_TEMPS:-ON}"
 
 if [[ ! "${core_cap}" =~ ^[0-9]+$ ]]; then
@@ -14,6 +15,11 @@ if [[ "${mte3_batch_rows}" != "1" && \
       "${mte3_batch_rows}" != "4" && \
       "${mte3_batch_rows}" != "8" ]]; then
   echo "MTE3 batch rows must be 1, 4, or 8" >&2
+  exit 2
+fi
+if [[ "${inner_run_double_buffer}" != "ON" && \
+      "${inner_run_double_buffer}" != "OFF" ]]; then
+  echo "INNER_RUN double buffer must be ON or OFF" >&2
   exit 2
 fi
 if [[ "${save_kernel_temps}" != "ON" && "${save_kernel_temps}" != "OFF" ]]; then
@@ -52,7 +58,12 @@ else
   jobs=4
 fi
 
-config_label="core${core_cap}-mte3r${mte3_batch_rows}"
+if [[ "${inner_run_double_buffer}" == "ON" ]]; then
+  double_buffer_label=1
+else
+  double_buffer_label=0
+fi
+config_label="core${core_cap}-mte3r${mte3_batch_rows}-db${double_buffer_label}"
 experiment_base="${ASCEND_S9_EXPERIMENT_LABEL:-${config_label}}"
 if [[ ! "${experiment_base}" =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "ASCEND_S9_EXPERIMENT_LABEL contains unsafe path characters" >&2
@@ -109,6 +120,7 @@ fi
   echo "build_dir=${build_dir}"
   echo "core_cap=${core_cap}"
   echo "mte3_batch_rows=${mte3_batch_rows}"
+  echo "inner_run_double_buffer=${inner_run_double_buffer}"
   echo "save_kernel_temps=${save_kernel_temps}"
   echo "jobs=${jobs}"
 } > "${evidence_dir}/build-identity.txt"
@@ -117,6 +129,7 @@ fi
   echo "  -DASCEND_CANN_PACKAGE_PATH=${cann_root}"
   echo "  -DASCEND_S9_GREATER_INNER_RUN_CORE_CAP=${core_cap}"
   echo "  -DASCEND_S9_GREATER_MTE3_BATCH_ROWS=${mte3_batch_rows}"
+  echo "  -DASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER=${inner_run_double_buffer}"
   echo "  -DASCEND_S9_SAVE_KERNEL_TEMPS=${save_kernel_temps}"
 } > "${evidence_dir}/cmake-arguments.txt"
 
@@ -127,6 +140,7 @@ fi
     -DASCEND_CANN_PACKAGE_PATH="${cann_root}" \
     -DASCEND_S9_GREATER_INNER_RUN_CORE_CAP="${core_cap}" \
     -DASCEND_S9_GREATER_MTE3_BATCH_ROWS="${mte3_batch_rows}" \
+    -DASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER="${inner_run_double_buffer}" \
     -DASCEND_S9_SAVE_KERNEL_TEMPS="${save_kernel_temps}"
   "${cmake_bin}" --build "${build_dir}" --target binary --parallel "${jobs}"
   "${cmake_bin}" --build "${build_dir}" --target package --parallel "${jobs}"

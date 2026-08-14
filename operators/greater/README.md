@@ -20,13 +20,17 @@ y = x1 > x2
 - FP16 / FP32 / BF16 / INT32 / INT8，输出均为 bool。
 - PyTorch 风格的右对齐广播，最多 8 维。
 - 按实际工作量启用多 AI Core；INNER_RUN 以完整 logical row 分核。
-- 队列深度为 1；FP16/FP32 的单 segment scalar-contiguous INNER_RUN
-  默认以 8 行二维 MTE3 批量搬出，其他形态保留单行 fallback。
+- 普通路径队列深度为 1；FP16/FP32 的单 segment scalar-contiguous
+  INNER_RUN 默认以 8 行二维 MTE3 批量搬出。
+- 可通过 `ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER=ON` 为单 segment、
+  一侧跨行复用且有稳定行循环的 FP16/FP32 materialized INNER_RUN 启用
+  路径局部双缓冲；复用输入仍为单 slot，变化输入和输出各为双 slot。
+  默认 OFF，未满足行数、dtype、segment 或 128KiB 静态 UB 门槛时回退 key 9。
 - `TPipe` / `TQue` 管理 MTE2 → Vector → MTE3 依赖。
 - 逻辑尾块只访问有效 GM 字节，Vector 计算长度在 UB 内对齐到 256B。
 - 空 Tensor 在 kernel 分配 UB 或访问 GM 之前直接返回。
 
-当前广播实现按 10 个 tiling key 分类；复杂广播始终保留通用 correctness
+当前广播实现按 12 个 tiling key 分类；复杂广播始终保留通用 correctness
 fallback。INNER_RUN 的逐函数契约、真机门禁与当前待验证实验见
 [`notes/review-ledger.md`](notes/review-ledger.md)。
 
@@ -43,7 +47,8 @@ fallback。INNER_RUN 的逐函数契约、真机门禁与当前待验证实验�
 
 最后一层有整数除法、取模和 scalar GM 访问，目标是覆盖未知 OJ case，并不是
 最终性能实现。不兼容的 shape、超过 8 维的输入以及未支持的 dtype 会由 host
-tiling 明确拒绝。双缓冲仍需 profile/trace 与 UB 证据后再讨论。
+tiling 明确拒绝。key 10/11 双缓冲仍是待 CANN 8.5.0/910B A/B 的实验
+路径，不能从本地模型或静态 UB 预算推断提速。
 
 源码约定：
 

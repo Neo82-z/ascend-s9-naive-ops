@@ -21,6 +21,11 @@ SCALAR = 0
 CONTIGUOUS = 1
 VECTOR_BYTES = 256
 MAX_INPUT_TILE_BYTES = 16 * 1024
+INNER_RUN_TILING_KEY = 9
+INNER_RUN_REUSED_SELF_DOUBLE_BUFFER_TILING_KEY = 10
+INNER_RUN_REUSED_OTHER_DOUBLE_BUFFER_TILING_KEY = 11
+INNER_RUN_DOUBLE_BUFFER_MIN_ROWS = 4
+INNER_RUN_DOUBLE_BUFFER_UB_LIMIT = 128 * 1024
 
 
 @dataclass(frozen=True)
@@ -360,6 +365,82 @@ def compare_scalar_ub_bytes(
     return input_queue + output_queue + mask + ones_and_select
 
 
+def inner_run_double_buffer_ub_bytes(
+    tile_length: int, type_size: int
+) -> int:
+    """Model one reused input, one double input, and double VECOUT."""
+    input_bytes = tile_length * type_size
+    output_bytes = math.ceil(tile_length / 32) * 32
+    mask_bytes = math.ceil(math.ceil(tile_length / 8) / 32) * 32
+    select_bytes = tile_length * 2
+    return (
+        3 * input_bytes
+        + 2 * output_bytes
+        + mask_bytes
+        + 2 * select_bytes
+    )
+
+
+def choose_inner_run_tiling_key(
+    metadata: RunMetadata,
+    tile_length: int,
+    block_count: int,
+    dtype: str,
+    enabled: bool,
+) -> int:
+    """Mirror the conservative Host gate for the path-local DB experiment."""
+    segment_count = math.ceil(metadata.run_length / tile_length)
+    if (
+        not enabled
+        or block_count == 0
+        or segment_count != 1
+        or metadata.self_mode != CONTIGUOUS
+        or metadata.other_mode != CONTIGUOUS
+        or dtype not in {"float16", "float32"}
+    ):
+        return INNER_RUN_TILING_KEY
+
+    reuse_self = metadata.self_step == 0 and metadata.other_step != 0
+    reuse_other = metadata.other_step == 0 and metadata.self_step != 0
+    if reuse_self == reuse_other:
+        return INNER_RUN_TILING_KEY
+
+    min_rows_per_core = metadata.run_count // block_count
+    type_size = 2 if dtype == "float16" else 4
+    if (
+        metadata.period_rows < INNER_RUN_DOUBLE_BUFFER_MIN_ROWS
+        or min_rows_per_core < INNER_RUN_DOUBLE_BUFFER_MIN_ROWS
+        or inner_run_double_buffer_ub_bytes(tile_length, type_size)
+        > INNER_RUN_DOUBLE_BUFFER_UB_LIMIT
+    ):
+        return INNER_RUN_TILING_KEY
+    return (
+        INNER_RUN_REUSED_SELF_DOUBLE_BUFFER_TILING_KEY
+        if reuse_self
+        else INNER_RUN_REUSED_OTHER_DOUBLE_BUFFER_TILING_KEY
+    )
+
+
+def pipelined_stream_order(
+    row_count: int, first_base: int, row_step: int
+) -> tuple[list[int], int]:
+    """Mirror key 10/11 prefetch FIFO order and peak live input slots."""
+    if row_count <= 0:
+        return [], 0
+    queue = [first_base]
+    next_base = first_base + row_step
+    consumed = []
+    peak_depth = 1
+    for row in range(row_count):
+        if row + 1 < row_count:
+            queue.append(next_base)
+            next_base += row_step
+            peak_depth = max(peak_depth, len(queue))
+        consumed.append(queue.pop(0))
+    assert not queue
+    return consumed, peak_depth
+
+
 def broadcast_offset(
     output_offset: int,
     output_shape: tuple[int, ...],
@@ -460,6 +541,112 @@ class InnerRunModelTest(unittest.TestCase):
         # bool output rows, packed mask, and two half materialization buffers.
         self.assertEqual(compare_scalar_ub_bytes(8192, 2, 8), 115712)
         self.assertLess(compare_scalar_ub_bytes(8192, 2, 8), 128 * 1024)
+
+    def test_path_local_double_buffer_gate_and_ub_budget(self) -> None:
+        forward = derive_inner_run(
+            (2024, 30, 100), (2024, 1, 100)
+        )
+        reverse = derive_inner_run(
+            (2024, 1, 100), (2024, 30, 100)
+        )
+        assert forward is not None and reverse is not None
+        tile_length = choose_inner_run_tile_length(
+            math.prod(forward.output_shape), forward.run_length, 2
+        )
+        block_count = choose_inner_run_block_count(
+            forward, tile_length, 40
+        )
+        self.assertEqual(tile_length, 128)
+        self.assertEqual(
+            choose_inner_run_tiling_key(
+                forward, tile_length, block_count, "float16", True
+            ),
+            INNER_RUN_REUSED_OTHER_DOUBLE_BUFFER_TILING_KEY,
+        )
+        self.assertEqual(
+            choose_inner_run_tiling_key(
+                reverse, tile_length, block_count, "float16", True
+            ),
+            INNER_RUN_REUSED_SELF_DOUBLE_BUFFER_TILING_KEY,
+        )
+        self.assertEqual(
+            choose_inner_run_tiling_key(
+                forward, tile_length, block_count, "float16", False
+            ),
+            INNER_RUN_TILING_KEY,
+        )
+
+        # Worst admitted FP16 tile remains below the conservative 128 KiB
+        # source-level budget: self/other queues 16+32 KiB, VECOUT 16 KiB,
+        # plus the common mask/half temporaries.
+        self.assertEqual(
+            inner_run_double_buffer_ub_bytes(8192, 2), 99328
+        )
+        self.assertLess(
+            inner_run_double_buffer_ub_bytes(8192, 2),
+            INNER_RUN_DOUBLE_BUFFER_UB_LIMIT,
+        )
+
+    def test_path_local_double_buffer_gate_keeps_fallbacks(self) -> None:
+        scalar = derive_inner_run((2024, 1), (1, 3000))
+        short_period = derive_inner_run(
+            (2024, 3, 100), (2024, 1, 100)
+        )
+        short_per_core = derive_inner_run(
+            (2, 30, 100), (2, 1, 100)
+        )
+        multi_segment = derive_inner_run(
+            (10, 3, 9001), (10, 1, 9001)
+        )
+        assert scalar is not None
+        assert short_period is not None
+        assert short_per_core is not None
+        assert multi_segment is not None
+
+        cases = (
+            (scalar, "float16"),
+            (short_period, "float16"),
+            (short_per_core, "float16"),
+            (multi_segment, "float16"),
+            (
+                derive_inner_run(
+                    (2024, 30, 100), (2024, 1, 100)
+                ),
+                "bfloat16",
+            ),
+        )
+        for metadata, dtype in cases:
+            assert metadata is not None
+            type_size = 4 if dtype == "float32" else 2
+            tile_length = choose_inner_run_tile_length(
+                math.prod(metadata.output_shape),
+                metadata.run_length,
+                type_size,
+            )
+            block_count = choose_inner_run_block_count(
+                metadata, tile_length, 40
+            )
+            self.assertEqual(
+                choose_inner_run_tiling_key(
+                    metadata,
+                    tile_length,
+                    block_count,
+                    dtype,
+                    True,
+                ),
+                INNER_RUN_TILING_KEY,
+            )
+
+    def test_path_local_double_buffer_prefetch_is_fifo_and_bounded(self) -> None:
+        consumed, peak_depth = pipelined_stream_order(
+            row_count=30, first_base=700, row_step=100
+        )
+        self.assertEqual(consumed, [700 + row * 100 for row in range(30)])
+        self.assertEqual(peak_depth, 2)
+
+        one_row, one_row_peak = pipelined_stream_order(1, 19, 7)
+        self.assertEqual(one_row, [19])
+        self.assertEqual(one_row_peak, 1)
 
     def test_pipeline_probe_scheduler_geometry(self) -> None:
         # Aligned N=3072 makes rows map cleanly to 40 AIVs.  This gives the

@@ -9,7 +9,7 @@ experiment_label="${ASCEND_S9_EXPERIMENT_LABEL:-default-${timestamp}-p$$}"
 profile_repeats="${ASCEND_S9_PROFILE_REPEATS:-5}"
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--suite case2|inner-run|pipeline|balance|core|mte3]" >&2
+  echo "usage: $0 --case-dir PATH [--suite case2|inner-run|pipeline|balance|core|mte3|double-buffer]" >&2
 }
 
 while [[ $# -gt 0 ]]; do
@@ -43,7 +43,7 @@ if [[ ! "${profile_repeats}" =~ ^[1-9][0-9]*$ || \
   exit 2
 fi
 case "${profile_suite}" in
-  case2|inner-run|pipeline|balance|core|mte3) ;;
+  case2|inner-run|pipeline|balance|core|mte3|double-buffer) ;;
   *)
     usage
     exit 2
@@ -184,6 +184,17 @@ elif [[ "${profile_suite}" == "mte3" ]]; then
     "fp16-two-sided-3000-padding|two-sided-2024x3000|float16"
     "fp16-reverse-two-sided-3000-padding|reverse-two-sided-2024x3000|float16"
     "fp16-two-sided-3072-control|two-sided-2024x3072|float16"
+  )
+elif [[ "${profile_suite}" == "double-buffer" ]]; then
+  # Compare the path-local key 10/11 candidate with the exact same build using
+  # the feature OFF.  The first two probes must change from key 9 to 11/10;
+  # scalar r8 controls must remain on key 9 and within normal variation.
+  specs=(
+    "fp16-middle-axis-reuse-other|middle-axis-2024x30x100|float16"
+    "fp16-middle-axis-reuse-self|reverse-middle-axis-2024x30x100|float16"
+    "fp16-db-control-two-sided-3000|two-sided-2024x3000|float16"
+    "fp16-db-control-reverse-3000|reverse-two-sided-2024x3000|float16"
+    "fp16-db-control-3072|two-sided-2024x3072|float16"
   )
 fi
 

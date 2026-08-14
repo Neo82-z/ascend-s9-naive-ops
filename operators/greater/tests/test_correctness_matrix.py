@@ -169,6 +169,16 @@ LARGE_CASES = (
     MatrixCase("large-row-broadcast", (2024, 3000), (3000,)),
     MatrixCase("large-scalar-broadcast", (2024, 3000), ()),
     MatrixCase("large-two-sided-broadcast", (2024, 1), (1, 3000)),
+    # FP16/FP32 with the DB feature ON select key 11/10 respectively.  The
+    # shape is intentionally small but has period=8 and at least four rows per
+    # core under both dtype tile alignments, so correctness exercises the real
+    # pipelined FIFO rather than the short-loop key-9 fallback.
+    MatrixCase(
+        "double-buffer-reuse-other", (32, 8, 17), (32, 1, 17)
+    ),
+    MatrixCase(
+        "double-buffer-reuse-self", (32, 1, 17), (32, 8, 17)
+    ),
     MatrixCase(
         "large-nd-same",
         (2, 3, 4, 5, 100, 100),

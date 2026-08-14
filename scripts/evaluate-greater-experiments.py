@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply the recorded Greater balance/core/MTE3 acceptance rules."""
+"""Apply the recorded Greater balance/core/MTE3/double-buffer rules."""
 
 from __future__ import annotations
 
@@ -26,12 +26,22 @@ BALANCE_PROBES = (
     "fp16-two-sided-8193-two-segments",
     "fp16-two-sided-10000-two-segments",
 )
+DOUBLE_BUFFER_CANDIDATE_KEYS = {
+    "fp16-middle-axis-reuse-other": "11",
+    "fp16-middle-axis-reuse-self": "10",
+}
+DOUBLE_BUFFER_CONTROLS = (
+    "fp16-db-control-two-sided-3000",
+    "fp16-db-control-reverse-3000",
+    "fp16-db-control-3072",
+)
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "mode", choices=("equivalence", "balance", "core", "mte3")
+        "mode",
+        choices=("equivalence", "balance", "core", "mte3", "double-buffer"),
     )
     parser.add_argument("summary_csv", nargs="+", type=Path)
     return parser.parse_args()
@@ -237,6 +247,81 @@ def evaluate_mte3(rows: list[dict[str, str]]) -> int:
     return 0
 
 
+def evaluate_double_buffer(rows: list[dict[str, str]]) -> int:
+    indexed = index_rows(rows)
+    experiments = sorted({row["experiment"] for row in rows})
+    if len(experiments) != 2:
+        raise ValueError(
+            "double-buffer comparison requires exactly two experiments"
+        )
+
+    baseline_candidates = []
+    enabled_candidates = []
+    for experiment in experiments:
+        candidate_keys = {
+            probe: indexed[(experiment, probe)].get("tiling_key", "")
+            for probe in DOUBLE_BUFFER_CANDIDATE_KEYS
+        }
+        control_keys = {
+            indexed[(experiment, probe)].get("tiling_key", "")
+            for probe in DOUBLE_BUFFER_CONTROLS
+        }
+        if set(candidate_keys.values()) == {"9"} and control_keys == {"9"}:
+            baseline_candidates.append(experiment)
+        if candidate_keys == DOUBLE_BUFFER_CANDIDATE_KEYS and control_keys == {"9"}:
+            enabled_candidates.append(experiment)
+    if len(baseline_candidates) != 1 or len(enabled_candidates) != 1:
+        raise ValueError(
+            "could not identify one key-9 baseline and one key-10/11 candidate"
+        )
+    baseline = baseline_candidates[0]
+    candidate = enabled_candidates[0]
+
+    both_candidate_tasks_down = all(
+        number(indexed[(candidate, probe)], "task_duration_us")
+        < number(indexed[(baseline, probe)], "task_duration_us")
+        for probe in DOUBLE_BUFFER_CANDIDATE_KEYS
+    )
+    control_regressions = {
+        probe: (
+            number(indexed[(candidate, probe)], "task_duration_us")
+            / number(indexed[(baseline, probe)], "task_duration_us")
+            - 1.0
+        )
+        for probe in DOUBLE_BUFFER_CONTROLS
+    }
+    max_control_regression = max(control_regressions.values())
+    retain = both_candidate_tasks_down and max_control_regression <= 0.03
+
+    print(
+        "probe,baseline_key,candidate_key,baseline_task_us,"
+        "candidate_task_us,task_change,stage_overlap_change"
+    )
+    for probe in (*DOUBLE_BUFFER_CANDIDATE_KEYS, *DOUBLE_BUFFER_CONTROLS):
+        baseline_row = indexed[(baseline, probe)]
+        candidate_row = indexed[(candidate, probe)]
+        baseline_task = number(baseline_row, "task_duration_us")
+        candidate_task = number(candidate_row, "task_duration_us")
+        overlap_change = (
+            number(candidate_row, "data_stage_sum_over_aiv_mean")
+            - number(baseline_row, "data_stage_sum_over_aiv_mean")
+        )
+        print(
+            f"{probe},{baseline_row.get('tiling_key', '')},"
+            f"{candidate_row.get('tiling_key', '')},{baseline_task:.6f},"
+            f"{candidate_task:.6f},{candidate_task / baseline_task - 1.0:.6f},"
+            f"{overlap_change:.6f}"
+        )
+    print(f"both_candidate_tasks_down={str(both_candidate_tasks_down).lower()}")
+    print(f"max_control_regression={max_control_regression:.6f}")
+    print(f"retain_double_buffer={str(retain).lower()}")
+    print(
+        "selected_double_buffer_experiment="
+        f"{candidate if retain else baseline}"
+    )
+    return 0
+
+
 def main() -> int:
     args = parse_args()
     rows = read_rows(args.summary_csv)
@@ -246,7 +331,9 @@ def main() -> int:
         return evaluate_balance(rows)
     if args.mode == "core":
         return evaluate_core(rows)
-    return evaluate_mte3(rows)
+    if args.mode == "mte3":
+        return evaluate_mte3(rows)
+    return evaluate_double_buffer(rows)
 
 
 if __name__ == "__main__":
