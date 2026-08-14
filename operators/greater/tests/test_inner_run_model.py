@@ -472,6 +472,84 @@ class InnerRunModelTest(unittest.TestCase):
             (metadata.self_mode, metadata.other_mode), expected_modes
         )
 
+    def test_nonempty_dense_broadcast_always_has_an_inner_run(self) -> None:
+        # For a legal dense broadcast with more than one output element, the
+        # innermost non-singleton output axis gives each input stride 0 or 1.
+        # BuildInnerRunMetadata must therefore find at least a scalar or
+        # contiguous run of length two. A large key-4 observation would be a
+        # classifier/metadata anomaly, not an ordinary broadcast pattern.
+        for rank in range(1, 5):
+            for output_shape in itertools.product((1, 2, 3), repeat=rank):
+                if math.prod(output_shape) <= 1:
+                    continue
+                axis_choices = [
+                    ((1, 1),)
+                    if output_dim == 1
+                    else (
+                        (output_dim, output_dim),
+                        (1, output_dim),
+                        (output_dim, 1),
+                    )
+                    for output_dim in output_shape
+                ]
+                for axes in itertools.product(*axis_choices):
+                    self_shape = tuple(axis[0] for axis in axes)
+                    other_shape = tuple(axis[1] for axis in axes)
+                    self.assertIsNotNone(
+                        derive_inner_run(self_shape, other_shape),
+                        (self_shape, other_shape),
+                    )
+
+        rng = random.Random(0x4B455934)
+        for _ in range(1000):
+            rank = rng.randint(5, 8)
+            output_shape = tuple(
+                rng.choice((1, 2, 3, 5)) for _ in range(rank)
+            )
+            if math.prod(output_shape) <= 1:
+                output_shape = output_shape[:-1] + (2,)
+            axes = [
+                (1, 1)
+                if output_dim == 1
+                else rng.choice(
+                    (
+                        (output_dim, output_dim),
+                        (1, output_dim),
+                        (output_dim, 1),
+                    )
+                )
+                for output_dim in output_shape
+            ]
+            self_shape = tuple(axis[0] for axis in axes)
+            other_shape = tuple(axis[1] for axis in axes)
+
+            # Exercise right-aligned rank mismatch by removing only leading
+            # size-one axes, which preserves the represented dense tensor.
+            self_leading_ones = next(
+                (
+                    index
+                    for index, dimension in enumerate(self_shape)
+                    if dimension != 1
+                ),
+                len(self_shape),
+            )
+            other_leading_ones = next(
+                (
+                    index
+                    for index, dimension in enumerate(other_shape)
+                    if dimension != 1
+                ),
+                len(other_shape),
+            )
+            self_trim = rng.randint(0, self_leading_ones)
+            other_trim = rng.randint(0, other_leading_ones)
+            self_shape = self_shape[self_trim:]
+            other_shape = other_shape[other_trim:]
+            self.assertIsNotNone(
+                derive_inner_run(self_shape, other_shape),
+                (self_shape, other_shape),
+            )
+
     def test_common_broadcast_classes(self) -> None:
         self.assert_run(
             (2024, 3000), (2024, 1), 3000, (CONTIGUOUS, SCALAR)

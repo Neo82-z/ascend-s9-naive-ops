@@ -4,9 +4,15 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 case_dir=""
 profile_repeats="${ASCEND_S9_PROFILE_REPEATS:-5}"
+experiment_order="OFF,ON"
 
 usage() {
-  echo "usage: $0 --case-dir PATH" >&2
+  cat >&2 <<'EOF'
+usage: run-greater-double-buffer-ab.sh --case-dir PATH [--order OFF,ON|ON,OFF]
+
+The default preserves the original baseline-first order.  Use --order ON,OFF
+for the counterbalanced reverse-order confirmation.
+EOF
 }
 
 while [[ $# -gt 0 ]]; do
@@ -14,6 +20,14 @@ while [[ $# -gt 0 ]]; do
     --case-dir)
       case_dir="${2:-}"
       shift 2
+      ;;
+    --order)
+      experiment_order="${2:-}"
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
       ;;
     *)
       usage
@@ -32,13 +46,28 @@ if [[ ! "${profile_repeats}" =~ ^[1-9][0-9]*$ || \
   echo "ASCEND_S9_PROFILE_REPEATS must be in [1, 20]" >&2
   exit 2
 fi
+IFS=',' read -r -a modes <<< "${experiment_order}"
+if [[ "${#modes[@]}" -ne 2 || \
+      "${modes[0]}" == "${modes[1]}" || \
+      ( "${modes[0]}" != "OFF" && "${modes[0]}" != "ON" ) || \
+      ( "${modes[1]}" != "OFF" && "${modes[1]}" != "ON" ) ]]; then
+  echo "--order must contain OFF and ON exactly once" >&2
+  exit 2
+fi
 
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 controller_root="${repo_root}/profiles/greater/double-buffer-ab-controller-${timestamp}-p$$"
 mkdir -p "${controller_root}"
+{
+  echo "commit=$(git -C "${repo_root}" rev-parse --verify HEAD)"
+  echo "case_dir=${case_dir}"
+  echo "profile_repeats=${profile_repeats}"
+  echo "experiment_order=${experiment_order}"
+} > "${controller_root}/controller-identity.txt"
 
 summaries=()
-for mode in OFF ON; do
+experiment_envs=()
+for mode in "${modes[@]}"; do
   if [[ "${mode}" == "ON" ]]; then
     db_value=1
   else
@@ -63,6 +92,7 @@ for mode in OFF ON; do
     echo "experiment.env missing for ${label}" >&2
     exit 1
   fi
+  experiment_envs+=("${experiment_env}")
 
   (
     set -euo pipefail
@@ -110,4 +140,7 @@ python3 "${repo_root}/scripts/evaluate-greater-experiments.py" \
 
 printf '%s\n' "${summaries[@]}" \
   > "${controller_root}/median-summaries.txt"
+printf '%s\n' "${experiment_envs[@]}" \
+  > "${controller_root}/experiment-envs.txt"
+echo "double_buffer_order=${experiment_order}"
 echo "Double-buffer A/B evidence: ${controller_root}"

@@ -198,8 +198,16 @@ def analyze(trace_path: Path) -> dict[str, Any]:
         for event in sync_events
     )
 
+    sync_event_details = []
+    for event in sorted(sync_events, key=lambda item: float(item["ts"])):
+        detail = relative_event(event, kernel_start)
+        detail["lane"] = process_names.get(
+            int(event["pid"]), str(event["pid"])
+        )
+        sync_event_details.append(detail)
+
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "trace_file": trace_path.name,
         "trace_display_time_unit": document.get("displayTimeUnit"),
         "phases": phases,
@@ -220,6 +228,7 @@ def analyze(trace_path: Path) -> dict[str, Any]:
             f"{lane}:{instruction}": count
             for (lane, instruction), count in sorted(sync_counts.items())
         },
+        "sync_events": sync_event_details,
         "flows": flows,
         "source_mapped_event_count": sum(
             bool(event.get("args", {}).get("code")) for event in core_events

@@ -11,6 +11,8 @@ case 全正确，总耗时 `1214.14 us`。
 
 本轮路径局部 double-buffer 的五次数据、归一化计算和流水图单独归档在
 [`double-buffer-ab-f36b4b6.md`](double-buffer-ab-f36b4b6.md)。
+反序复验、四份固定 instruction trace 和 Case2 key 分流契约记录在
+[`double-buffer-reverse-trace-plan.md`](double-buffer-reverse-trace-plan.md)。
 
 ## 当前结论
 
@@ -45,7 +47,15 @@ case 全正确，总耗时 `1214.14 us`。
   对称布局；Host 门禁之外仍回退 key 9。两个 middle-axis 方向的 Task 中位数
   分别从 `425.029/424.048 us` 降到 `342.147/341.327 us`，均约下降
   `19.50%`；三个未改路径的 key 9 control 均未回退。按预设门槛保留 db1，
-  但正式默认和提交包须等官方五 case 验证后再切换。
+  并进入正式提交包；是否长期保留仍等官方隐藏 case 验证。
+- clean commit `7748394` 已显式以 `core0-mte3r8-db1` 生成正式 ZIP；完整
+  correctness 为 `350/350`，公开 Case1 为 `3.85 us`，ZIP SHA256 为
+  `6c7d2a0c...b90b9fda0`。下载回本机的 ZIP、其中 Host/Kernel 源码和 RUN
+  内嵌 kernel 已逐字节复核；隐藏 Case2--5 成绩尚未作为证据写入。
+- Host 模型新增 key 4 可达性门禁：rank 1..4 合法非空 dense broadcast
+  穷举，加 rank 5..8 固定 seed 随机检查，均必须得到
+  `innerRunLength > 1`。因此若高耗时官方 Case2 报告 key 4，应先审计
+  metadata/分类拒绝原因，而不是把它当作普通广播直接优化 GENERAL loop。
 
 ## 第一轮：逐函数契约与审查
 
@@ -124,7 +134,7 @@ A/B。大 shape 两探针 Task Duration 中位数之和最快者为基准，3% �
 
 证明边界：blockDim 由 Host 限制为 `<= innerRunRowCount`，故不会产生空核；
 所有 block 行数最多差 1；segment 循环完整覆盖 `[0, innerRunLength)`；各行
-输出区间天然互斥。15 个 Host 模型测试中包含整理前后
+输出区间天然互斥。Host 模型测试中包含整理前后
 block/chunk/segment 映射的逐项比较，用于固定当前重构不改变调度映射。
 
 ### Device / 路径局部 double buffer
@@ -219,15 +229,17 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
 
 1. 先用已验证的 db1 隔离安装运行五个官方 case；记录每 case 与总耗时，
    确认没有因 host 分类或 UB 压力产生榜单回退。
-2. 为排除固定 `db0 -> db1` 顺序带来的系统漂移，可用已有两个安装做一次
-   `db1 -> db0` 的短反序确认；这是置信度增强，不推翻本轮已经通过的保留
-   门槛。
-3. 正式选择 db1 后，从 clean commit 重新生成 CANN 8.5.0 package，并在
-   打包脚本中显式断言 double-buffer 为 ON；保存 dirty.patch、CMakeCache、
-   compiler temp、UB report、RUN/安装文件 SHA256 和实际加载路径。
-4. clean package 再跑完整 matrix 加 `--large`；`(3,1,9001)` 反例和
-   `(1,16385)` shape alias 必须通过。最终五个官方 case 都正确，总耗时以
-   低于 `1214.14 us` 为目标。
+2. 为排除固定 `db0 -> db1` 顺序带来的系统漂移，用独立 build/install 执行
+   `db1 -> db0` 反序确认；保持 probe 顺序不变。两轮 raw/control-normalized
+   改善同号、差值不超过 5 个百分点后，才把约 19.5% 作为稳定机制收益。
+3. 复用反序 controller 的两个 `experiment.env`，采集 middle-axis 两个方向
+   的 key `9 -> 11` 与 `9 -> 10` simulator trace；按相同 core 比较 lane
+   overlap、sync duration、flow distance 和 instruction count。
+4. clean db1 package、`350/350` matrix、公开 Case1 和 ZIP 三方一致性已完成；
+   继续保存服务器 stage/evidence 中的 dirty.patch、CMakeCache、compiler
+   temp、RUN/安装文件 SHA256 和实际加载路径，等待官方 Case2--5 返回。
+5. 最终五个官方 case 都正确且总耗时低于 `1214.14 us` 才完成冲榜门禁；
+   Case2 的实际 `Greater_<key>` 决定 trace 和下一条优化路径。
 
 ## 工具链与证据链
 
@@ -245,6 +257,10 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
   op-api 与 kernel 名；
 - `scripts/evaluate-greater-experiments.py`：balance/core/MTE3 接受条件；
 - `scripts/trace-greater-experiment.sh`：关键候选的 simulator instruction trace。
+- `scripts/run-greater-double-buffer-trace.sh`：从已完成的反序 controller 复用
+  两份隔离安装，采集四份 key 9/10/11 trace 并做同核比较；
+- `scripts/compare-greater-traces.py`：比较 JSON trace 的 lane overlap、同步、
+  flow 和 instruction delta；
 - `scripts/run-greater-official-suite.sh`：不改 organizer runner，依次保存五个
   case 的 accuracy/performance 日志并汇总官方 `time_use`。
 

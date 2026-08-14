@@ -102,6 +102,26 @@ if [[ -z "${loaded_opapi}" || \
   exit 1
 fi
 
+kernel_name=$(awk -F': *' \
+  '/^[[:space:]]*Op Name:/ {value=$2} END {print value}' \
+  "${trace_root}/trace.log")
+if [[ -z "${kernel_name}" ]]; then
+  kernel_name=$(grep -Eo 'Greater_[0-9]+' "${trace_root}/trace.log" \
+    | tail -1 || true)
+fi
+if [[ -z "${kernel_name}" ]]; then
+  kernel_name=$(find "${trace_root}/raw" -print \
+    | grep -Eo 'Greater_[0-9]+' | tail -1 || true)
+fi
+tiling_key=""
+if [[ "${kernel_name}" =~ _([0-9]+)$ ]]; then
+  tiling_key="${BASH_REMATCH[1]}"
+fi
+{
+  echo "kernel_name=${kernel_name:-unknown}"
+  echo "tiling_key=${tiling_key:-unknown}"
+} >> "${trace_root}/trace-identity.txt"
+
 find "${trace_root}/raw" -type f -name trace.json -print | LC_ALL=C sort \
   > "${trace_root}/trace-files.txt"
 if [[ ! -s "${trace_root}/trace-files.txt" ]]; then
@@ -112,6 +132,10 @@ while IFS= read -r trace_file; do
   trace_name=$(basename "$(dirname "${trace_file}")")
   python3 "${repo_root}/scripts/analyze-msprof-trace.py" "${trace_file}" \
     > "${trace_root}/${trace_name}-summary.md"
+  python3 "${repo_root}/scripts/analyze-msprof-trace.py" "${trace_file}" \
+    --format json > "${trace_root}/${trace_name}-summary.json"
 done < "${trace_root}/trace-files.txt"
 
+echo "trace_kernel_name=${kernel_name:-unknown}"
+echo "trace_tiling_key=${tiling_key:-unknown}"
 echo "Instruction trace evidence: ${trace_root}"
