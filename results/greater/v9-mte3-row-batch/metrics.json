@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "operator": "Greater",
+  "experiment": "v9-mte3-row-batch",
+  "source_commit": "d18f2ff2d51641f889dd344b491affd87acd1076",
+  "source_worktree_recorded_as": "dirty",
+  "cann_version": "8.5.0",
+  "target": "Ascend 910B",
+  "tiling_key": 9,
+  "block_dim": 40,
+  "profile_repeats": 5,
+  "selected_batch_rows": 8,
+  "selected_experiment": "core0-mte3r8-20260814T070544Z-p52897",
+  "selected_accuracy": "340/340",
+  "two_3000_task_sum_us": {
+    "r1": 54.090819,
+    "r4": 38.607721,
+    "r8": 33.906782
+  },
+  "r8_two_3000_sum_change_vs_r1_percent": -37.315089,
+  "r8_two_3000_sum_change_vs_r4_percent": -12.176163,
+  "control_3072_task_change_vs_r1_percent": -26.1599,
+  "raw_console_attachment_sha256": "4bf90d4b6747d4a6ac4fac5de476907b80db0133ddc41c5b82fc15f2ffa3bb24",
+  "attribution_limit": "This A/B selects MTE3 batch rows only. Core-count selection and stronger Vector/MTE3 overlap remain separate experiments. Rebuild from a clean commit to close the source-to-OPP evidence chain."
+}

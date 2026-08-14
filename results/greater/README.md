@@ -36,3 +36,9 @@
   首个经源码、run 内嵌 kernel 和 Git 提交三方一致性验证的 `a1efd1c`
   核心实现。官方隐藏 case 总耗时 `1214.14 us`；同口径 pipeline A/B
   证明 tile cap/真实 compute length 与 scalar fast path 均已生效。
+- [`v8-inner-run-row-scheduling`](v8-inner-run-row-scheduling/README.md):
+  INNER_RUN 改按完整 logical row 分核；`760x8193` 的 core spread 从
+  `78.5%` 降至 `14.6%`，Task Duration 降低 `10.7%`。
+- [`v9-mte3-row-batch`](v9-mte3-row-batch/README.md): 固定 40 AIV 比较
+  MTE3 row batch `1/4/8`；r8 让两个 3000 方向的 Task 总和相对 r1
+  降低 `37.32%`，并通过 `340/340` correctness matrix。
