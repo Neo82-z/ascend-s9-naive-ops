@@ -157,9 +157,9 @@ build_log="${controller_root}/build.log"
 
 (
   cd "${clean_repo}"
-  ASCEND_S9_EXPERIMENT_LABEL="core0-mte3r8-submission-${short_commit}" \
+  ASCEND_S9_EXPERIMENT_LABEL="core0-mte3r8-db1-submission-${short_commit}" \
   ASCEND_S9_SAVE_KERNEL_TEMPS=ON \
-    ./scripts/build-greater-experiment.sh 0 8
+    ./scripts/build-greater-experiment.sh 0 8 ON
 ) 2>&1 | tee "${build_log}"
 
 experiment_env="$(
@@ -184,7 +184,14 @@ source "${experiment_env}"
 cache="${ASCEND_S9_EXPERIMENT_BUILD_DIR}/CMakeCache.txt"
 grep -Eq '^ASCEND_S9_GREATER_INNER_RUN_CORE_CAP:[^=]+=0$' "${cache}"
 grep -Eq '^ASCEND_S9_GREATER_MTE3_BATCH_ROWS:[^=]+=8$' "${cache}"
+grep -Eq \
+  '^ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER:[^=]+=ON$' \
+  "${cache}"
 grep -Fx "commit=${resolved_commit}" "${build_evidence}/build-identity.txt"
+grep -Fx 'configuration=core0-mte3r8-db1' \
+  "${build_evidence}/build-identity.txt"
+grep -Fx 'inner_run_double_buffer=ON' \
+  "${build_evidence}/build-identity.txt"
 test -s "${build_evidence}/run.sha256"
 test -s "${build_evidence}/source-files.sha256"
 test -s "${build_evidence}/compiler-temps.tar.gz"
@@ -449,7 +456,7 @@ archive_hash="$(sha256sum "${versioned_archive}" | awk '{print $1}')"
 cat > "${destination_stage}/PACKAGE_INFO.txt" <<EOF
 operator=greater
 commit=${resolved_commit}
-configuration=core0-mte3r8
+configuration=core0-mte3r8-db1
 correctness=${correctness_summary}
 official_total_us=${official_total_us}
 official_cases=${official_cases_resolved}
@@ -476,7 +483,7 @@ completed=1
 echo
 echo "CLEAN GREATER SUBMISSION READY"
 echo "commit=${resolved_commit}"
-echo "configuration=core0-mte3r8"
+echo "configuration=core0-mte3r8-db1"
 echo "correctness=${correctness_summary}"
 echo "official_cases=${official_cases_resolved}"
 echo "official_total_us=${official_total_us}"
