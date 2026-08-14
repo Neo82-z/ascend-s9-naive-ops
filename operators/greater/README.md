@@ -17,25 +17,32 @@ y = x1 > x2
 
 当前 correctness baseline：
 
-- FP16 / FP32。
+- FP16 / FP32 / BF16 / INT32 / INT8，输出均为 bool。
 - PyTorch 风格的右对齐广播，最多 8 维。
-- 单 AI Core、单 buffer。
+- 按实际工作量启用多 AI Core；INNER_RUN 以完整 logical row 分核。
+- 队列深度为 1；二维 MTE3 行批次仍是待真机 A/B 的实验参数。
 - `TPipe` / `TQue` 管理 MTE2 → Vector → MTE3 依赖。
 - 逻辑尾块只访问有效 GM 字节，Vector 计算长度在 UB 内对齐到 256B。
 - 空 Tensor 在 kernel 分配 UB 或访问 GM 之前直接返回。
 
-当前广播实现分为四层：
+当前广播实现按 10 个 tiling key 分类；复杂广播始终保留通用 correctness
+fallback。INNER_RUN 的逐函数契约、真机门禁与当前待验证实验见
+[`notes/review-ledger.md`](notes/review-ledger.md)。
+
+主要广播层次为：
 
 1. 同形状继续走已有的连续搬运快路径。
-2. 任一输入只有一个元素时，在 UB 中 `Duplicate`，另一输入连续搬运。
+2. 任一输入只有一个元素时，FP16/FP32 使用 `CompareScalar`；其他类型在
+   UB 中精确展开，另一输入连续搬运。
 3. `[M,N]` 与 `[N]` 一类连续后缀广播按周期分段 DMA 到 UB。
-4. 其余广播用 host 生成的 output shape 与零步长 stride，在 kernel 中逐元素
+4. 最大连续/标量尾部使用 INNER_RUN：按 logical row 均分 AIV，每个核完成
+   自己行的所有 segment，并在 period 边界重新计算 ND 基址。
+5. 其余广播用 host 生成的 output shape 与零步长 stride，在 kernel 中逐元素
    映射输入偏移，作为通用 correctness fallback。
 
-第 4 层有整数除法、取模和 scalar GM 访问，目标是先覆盖未知 OJ case，并不是
-最终性能实现。确认隐藏 shape 后，应优先把 `[M,N]` 与 `[N]`、连续维展开等模式
-替换为 DMA + Vector 广播专用路径。BF16、INT32、INT8、多核和双缓冲仍待加入。
-不兼容的 shape、超过 8 维的输入以及尚未支持的 dtype 会由 host tiling 明确拒绝。
+最后一层有整数除法、取模和 scalar GM 访问，目标是覆盖未知 OJ case，并不是
+最终性能实现。不兼容的 shape、超过 8 维的输入以及未支持的 dtype 会由 host
+tiling 明确拒绝。双缓冲仍需 profile/trace 与 UB 证据后再讨论。
 
 源码约定：
 
@@ -57,8 +64,11 @@ op_kernel/greater.cpp
 
 ./scripts/test-greater-matrix.sh \
   --case-dir /path/to/case_910b/Greater
+
+./scripts/test-greater-matrix.sh \
+  --case-dir /path/to/case_910b/Greater --large
 ```
 
-矩阵覆盖 FP16/FP32、空 Tensor、标量/行/列/跨 rank 广播、32B/256B
+矩阵覆盖五种 dtype、空 Tensor、标量/行/列/跨 rank 广播、32B/256B
 边界、单 tile、多 tile、逻辑尾块以及 NaN/±Inf。它只验证正确性；性能仍以
 官方 runner 为准。

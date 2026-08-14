@@ -90,7 +90,8 @@ public:
         uint64_t blockLength,
         uint32_t tileLength,
         uint32_t selfInnerRunMode,
-        uint32_t otherInnerRunMode)
+        uint32_t otherInnerRunMode,
+        uint32_t innerRunOutputBatchRows)
     {
         // Policy 决定三类计算路径：原类型直接 Compare、先 Cast 后 Compare，
         // 或 int32 的精确 Vector 比较。Host 仍然使用同一个 kernel 入口。
@@ -101,6 +102,12 @@ public:
         this->otherLength = otherLength;
         this->totalLength = totalLength;
         this->tileLength = tileLength;
+        this->innerRunOutputBatchRows = 1;
+        if constexpr (Policy::USE_COMPARE_SCALAR) {
+            if (TILING_KEY_IS(9)) {
+                this->innerRunOutputBatchRows = innerRunOutputBatchRows;
+            }
+        }
 
         // 所有 AIV 执行同一份 kernel，通过 block_idx 取得各自负责的扁平
         // 输出区间。最后一个核只处理剩余元素，不会越过 totalLength。
@@ -120,6 +127,10 @@ public:
 
         // 输入 tile 按 T 的字节数占用 UB；bool 输出在 GM/UB 中按 uint8_t
         // 存放，所以每个输出元素占 1 字节，并向上补齐到 32B。
+        // FP16/FP32 CompareScalar 的最坏实验配置是 FP16 tile=8192、8 行
+        // VECOUT：一侧输入 16KiB + 输出 64KiB + mask 1KiB + ones/select
+        // 32KiB，共 113KiB（115,712B）。目标编译器的 UB 报告仍是
+        // 最终依据，实验包在报告确认前不能形成正式提交。
         const uint32_t inputBytes = tileLength * sizeof(T);
         const uint32_t outputBytes = AlignUp(tileLength, UB_ALIGN_BYTES);
 
@@ -144,7 +155,10 @@ public:
         if (initializeOtherQueue) {
             pipe.InitBuffer(otherQueue, BUFFER_NUM, inputBytes);
         }
-        pipe.InitBuffer(outputQueue, BUFFER_NUM, outputBytes);
+        pipe.InitBuffer(
+            outputQueue,
+            BUFFER_NUM,
+            outputBytes * this->innerRunOutputBatchRows);
 
         if constexpr (!Policy::USE_EXACT_SCALAR) {
             // Vector Compare 的结果是 packed bit mask：8 个逻辑结果占 1B。
@@ -222,10 +236,8 @@ public:
         const uint64_t *selfStride,
         const uint64_t *otherStride,
         uint64_t innerRunLength,
-        uint64_t innerRunWorkUnitCount,
+        uint64_t innerRunCount,
         uint64_t innerRunPeriodRows,
-        uint64_t innerRunRowsPerTile,
-        uint64_t innerRunRowTileCount,
         uint64_t selfInnerRunStep,
         uint64_t otherInnerRunStep,
         uint32_t innerRunSegments,
@@ -234,10 +246,8 @@ public:
     {
         InitBroadcastMetadata(rank, outputShape, selfStride, otherStride);
         this->innerRunLength = innerRunLength;
-        this->innerRunWorkUnitCount = innerRunWorkUnitCount;
+        this->innerRunCount = innerRunCount;
         this->innerRunPeriodRows = innerRunPeriodRows;
-        this->innerRunRowsPerTile = innerRunRowsPerTile;
-        this->innerRunRowTileCount = innerRunRowTileCount;
         this->selfInnerRunStep = selfInnerRunStep;
         this->otherInnerRunStep = otherInnerRunStep;
         this->innerRunSegments = innerRunSegments;
@@ -394,180 +404,195 @@ public:
 
     __aicore__ inline void ProcessInnerRunBroadcast()
     {
-        // work unit 从旧版的“一行×一个 segment”提升为
-        // “周期中若干行×一个 segment”。每个 unit 只对左上角
-        // 做两次 ND 寻址，后续行用预计算 step 累加；step=0 的
-        // 广播侧则把同一个 LocalTensor 保留到整个 row tile 结束。
+        // 按全部 logical rows 均分，每个 AIV 的行数最多相差一行。核内
+        // 不能让一个 chunk 跨 period，因为更高维坐标进位后 step 不再
+        // 描述下一行；因此在 period 边界切开并重新计算两侧 ND 基址。
+        // 每个 chunk 在核内跑完全部 segment，full/tail 永远不会跨核。
         const uint64_t blockIndex =
             static_cast<uint64_t>(AscendC::GetBlockIdx());
         const uint64_t blockCount =
             static_cast<uint64_t>(AscendC::GetBlockNum());
-        const uint64_t unitsPerBlock = innerRunWorkUnitCount / blockCount;
-        const uint64_t extraUnits = innerRunWorkUnitCount % blockCount;
-        const uint64_t unitBegin =
-            blockIndex * unitsPerBlock +
-            (blockIndex < extraUnits ? blockIndex : extraUnits);
-        const uint64_t unitCount =
-            unitsPerBlock + static_cast<uint64_t>(blockIndex < extraUnits);
-        const uint64_t unitEnd = unitBegin + unitCount;
+        const uint64_t rowsPerBlock = innerRunCount / blockCount;
+        const uint64_t extraRows = innerRunCount % blockCount;
+        uint64_t runIndex =
+            blockIndex * rowsPerBlock +
+            (blockIndex < extraRows ? blockIndex : extraRows);
+        const uint64_t coreRows =
+            rowsPerBlock + static_cast<uint64_t>(blockIndex < extraRows);
+        const uint64_t runEnd = runIndex + coreRows;
 
-        const uint64_t unitsPerPeriod =
-            innerRunRowTileCount * innerRunSegments;
-        for (uint64_t unit = unitBegin; unit < unitEnd; ++unit) {
-            const uint64_t periodIndex = unit / unitsPerPeriod;
-            const uint64_t unitInPeriod =
-                unit - periodIndex * unitsPerPeriod;
-            const uint64_t rowTileIndex = unitInPeriod / innerRunSegments;
-            const uint32_t segmentIndex = static_cast<uint32_t>(
-                unitInPeriod - rowTileIndex * innerRunSegments);
-            const uint64_t rowBegin = rowTileIndex * innerRunRowsPerTile;
-            const uint64_t remainingRows = innerRunPeriodRows - rowBegin;
-            const uint64_t rowCount = remainingRows < innerRunRowsPerTile
-                ? remainingRows
-                : innerRunRowsPerTile;
-            const uint64_t segmentOffset =
-                static_cast<uint64_t>(segmentIndex) * tileLength;
-            const uint64_t remainingInRun = innerRunLength - segmentOffset;
-            const uint32_t validLength = remainingInRun < tileLength
-                ? static_cast<uint32_t>(remainingInRun)
-                : tileLength;
-            const uint64_t firstRunIndex =
-                periodIndex * innerRunPeriodRows + rowBegin;
-            const uint64_t tileOutputOffset =
-                firstRunIndex * innerRunLength;
-
-            uint64_t selfRunBase =
+        while (runIndex < runEnd) {
+            const uint64_t rowInPeriod =
+                runIndex % innerRunPeriodRows;
+            const uint64_t rowsUntilPeriodEnd =
+                innerRunPeriodRows - rowInPeriod;
+            const uint64_t remainingCoreRows = runEnd - runIndex;
+            const uint64_t rowCount = remainingCoreRows < rowsUntilPeriodEnd
+                ? remainingCoreRows
+                : rowsUntilPeriodEnd;
+            const uint64_t tileOutputOffset = runIndex * innerRunLength;
+            const uint64_t groupSelfBase =
                 GetBroadcastOffset(tileOutputOffset, selfStride);
-            uint64_t otherRunBase =
+            const uint64_t groupOtherBase =
                 GetBroadcastOffset(tileOutputOffset, otherStride);
 
-            using Policy = ComparePolicy<T>;
-            if constexpr (Policy::USE_COMPARE_SCALAR) {
-                // FP16/FP32 的 scalar-contiguous 组合不再把标量 Duplicate
-                // 到输入 UB，也不再为标量侧执行队列生命周期。连续侧仍用
-                // TQue 表达 MTE2 -> Vector 依赖；CompareScalar 直接消费标量。
-                if (selfInnerRunMode == INNER_RUN_SCALAR &&
-                    otherInnerRunMode == INNER_RUN_CONTIGUOUS) {
-                    ProcessSelfScalarInnerRunUnit(
-                        selfRunBase,
-                        otherRunBase,
-                        tileOutputOffset + segmentOffset,
-                        rowCount,
-                        segmentOffset,
-                        validLength);
-                    continue;
-                }
-                if (selfInnerRunMode == INNER_RUN_CONTIGUOUS &&
-                    otherInnerRunMode == INNER_RUN_SCALAR) {
-                    ProcessOtherScalarInnerRunUnit(
-                        selfRunBase,
-                        otherRunBase,
-                        tileOutputOffset + segmentOffset,
-                        rowCount,
-                        segmentOffset,
-                        validLength);
-                    continue;
-                }
+            for (uint32_t segmentIndex = 0;
+                 segmentIndex < innerRunSegments;
+                 ++segmentIndex) {
+                ProcessInnerRunSegment(
+                    groupSelfBase,
+                    groupOtherBase,
+                    tileOutputOffset,
+                    rowCount,
+                    segmentIndex);
             }
+            runIndex += rowCount;
+        }
+    }
 
-            if (selfInnerRunStep == 0 && rowCount > 1) {
-                AscendC::LocalTensor<T> selfProduced =
-                    AllocSelfInnerRunInput(
-                        selfRunBase,
-                        segmentOffset,
-                        validLength,
-                        selfInnerRunMode);
-                selfQueue.EnQue(selfProduced);
-                AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
-                uint64_t rowOtherBase = otherRunBase;
-                uint64_t rowOutputOffset =
-                    tileOutputOffset + segmentOffset;
-                for (uint64_t row = 0; row < rowCount; ++row) {
-                    AscendC::LocalTensor<T> otherProduced =
-                        AllocOtherInnerRunInput(
-                            rowOtherBase,
-                            segmentOffset,
-                            validLength,
-                            otherInnerRunMode);
-                    otherQueue.EnQue(otherProduced);
-                    AscendC::LocalTensor<T> otherLocal =
-                        otherQueue.DeQue<T>();
-                    ComputeInnerRunRow(
-                        selfLocal,
-                        otherLocal,
-                        rowOutputOffset,
-                        validLength);
-                    otherQueue.FreeTensor(otherLocal);
-                    rowOtherBase += otherInnerRunStep;
-                    rowOutputOffset += innerRunLength;
-                }
-                selfQueue.FreeTensor(selfLocal);
-            } else if (otherInnerRunStep == 0 && rowCount > 1) {
+    __aicore__ inline void ProcessInnerRunSegment(
+        uint64_t groupSelfBase,
+        uint64_t groupOtherBase,
+        uint64_t groupOutputOffset,
+        uint64_t rowCount,
+        uint32_t segmentIndex)
+    {
+        const uint64_t segmentOffset =
+            static_cast<uint64_t>(segmentIndex) * tileLength;
+        const uint64_t remainingInRun = innerRunLength - segmentOffset;
+        const uint32_t validLength = remainingInRun < tileLength
+            ? static_cast<uint32_t>(remainingInRun)
+            : tileLength;
+        uint64_t selfRunBase = groupSelfBase;
+        uint64_t otherRunBase = groupOtherBase;
+        const uint64_t segmentOutputOffset =
+            groupOutputOffset + segmentOffset;
+
+        using Policy = ComparePolicy<T>;
+        if constexpr (Policy::USE_COMPARE_SCALAR) {
+            // FP16/FP32 的 scalar-contiguous 组合不再把标量 Duplicate
+            // 到输入 UB，也不再为标量侧执行队列生命周期。连续侧仍用
+            // TQue 表达 MTE2 -> Vector 依赖；CompareScalar 直接消费标量。
+            if (selfInnerRunMode == INNER_RUN_SCALAR &&
+                otherInnerRunMode == INNER_RUN_CONTIGUOUS) {
+                ProcessSelfScalarInnerRunUnit(
+                    selfRunBase,
+                    otherRunBase,
+                    segmentOutputOffset,
+                    rowCount,
+                    segmentOffset,
+                    validLength);
+                return;
+            }
+            if (selfInnerRunMode == INNER_RUN_CONTIGUOUS &&
+                otherInnerRunMode == INNER_RUN_SCALAR) {
+                ProcessOtherScalarInnerRunUnit(
+                    selfRunBase,
+                    otherRunBase,
+                    segmentOutputOffset,
+                    rowCount,
+                    segmentOffset,
+                    validLength);
+                return;
+            }
+        }
+
+        if (selfInnerRunStep == 0 && rowCount > 1) {
+            AscendC::LocalTensor<T> selfProduced =
+                AllocSelfInnerRunInput(
+                    selfRunBase,
+                    segmentOffset,
+                    validLength,
+                    selfInnerRunMode);
+            selfQueue.EnQue(selfProduced);
+            AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
+            uint64_t rowOtherBase = otherRunBase;
+            uint64_t rowOutputOffset = segmentOutputOffset;
+            for (uint64_t row = 0; row < rowCount; ++row) {
                 AscendC::LocalTensor<T> otherProduced =
                     AllocOtherInnerRunInput(
-                        otherRunBase,
+                        rowOtherBase,
                         segmentOffset,
                         validLength,
                         otherInnerRunMode);
                 otherQueue.EnQue(otherProduced);
-                AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
-                uint64_t rowSelfBase = selfRunBase;
-                uint64_t rowOutputOffset =
-                    tileOutputOffset + segmentOffset;
-                for (uint64_t row = 0; row < rowCount; ++row) {
-                    AscendC::LocalTensor<T> selfProduced =
-                        AllocSelfInnerRunInput(
-                            rowSelfBase,
-                            segmentOffset,
-                            validLength,
-                            selfInnerRunMode);
-                    selfQueue.EnQue(selfProduced);
-                    AscendC::LocalTensor<T> selfLocal =
-                        selfQueue.DeQue<T>();
-                    ComputeInnerRunRow(
-                        selfLocal,
-                        otherLocal,
-                        rowOutputOffset,
-                        validLength);
-                    selfQueue.FreeTensor(selfLocal);
-                    rowSelfBase += selfInnerRunStep;
-                    rowOutputOffset += innerRunLength;
-                }
+                AscendC::LocalTensor<T> otherLocal =
+                    otherQueue.DeQue<T>();
+                ComputeInnerRunRow(
+                    selfLocal,
+                    otherLocal,
+                    rowOutputOffset,
+                    validLength);
                 otherQueue.FreeTensor(otherLocal);
-            } else {
-                uint64_t rowOutputOffset =
-                    tileOutputOffset + segmentOffset;
-                for (uint64_t row = 0; row < rowCount; ++row) {
-                    AscendC::LocalTensor<T> selfProduced =
-                        AllocSelfInnerRunInput(
-                            selfRunBase,
-                            segmentOffset,
-                            validLength,
-                            selfInnerRunMode);
-                    AscendC::LocalTensor<T> otherProduced =
-                        AllocOtherInnerRunInput(
-                            otherRunBase,
-                            segmentOffset,
-                            validLength,
-                            otherInnerRunMode);
-                    selfQueue.EnQue(selfProduced);
-                    otherQueue.EnQue(otherProduced);
-                    AscendC::LocalTensor<T> selfLocal =
-                        selfQueue.DeQue<T>();
-                    AscendC::LocalTensor<T> otherLocal =
-                        otherQueue.DeQue<T>();
-                    ComputeInnerRunRow(
-                        selfLocal,
-                        otherLocal,
-                        rowOutputOffset,
-                        validLength);
-                    selfQueue.FreeTensor(selfLocal);
-                    otherQueue.FreeTensor(otherLocal);
-                    selfRunBase += selfInnerRunStep;
-                    otherRunBase += otherInnerRunStep;
-                    rowOutputOffset += innerRunLength;
-                }
+                rowOtherBase += otherInnerRunStep;
+                rowOutputOffset += innerRunLength;
             }
+            selfQueue.FreeTensor(selfLocal);
+            return;
+        }
+
+        if (otherInnerRunStep == 0 && rowCount > 1) {
+            AscendC::LocalTensor<T> otherProduced =
+                AllocOtherInnerRunInput(
+                    otherRunBase,
+                    segmentOffset,
+                    validLength,
+                    otherInnerRunMode);
+            otherQueue.EnQue(otherProduced);
+            AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
+            uint64_t rowSelfBase = selfRunBase;
+            uint64_t rowOutputOffset = segmentOutputOffset;
+            for (uint64_t row = 0; row < rowCount; ++row) {
+                AscendC::LocalTensor<T> selfProduced =
+                    AllocSelfInnerRunInput(
+                        rowSelfBase,
+                        segmentOffset,
+                        validLength,
+                        selfInnerRunMode);
+                selfQueue.EnQue(selfProduced);
+                AscendC::LocalTensor<T> selfLocal =
+                    selfQueue.DeQue<T>();
+                ComputeInnerRunRow(
+                    selfLocal,
+                    otherLocal,
+                    rowOutputOffset,
+                    validLength);
+                selfQueue.FreeTensor(selfLocal);
+                rowSelfBase += selfInnerRunStep;
+                rowOutputOffset += innerRunLength;
+            }
+            otherQueue.FreeTensor(otherLocal);
+            return;
+        }
+
+        uint64_t rowOutputOffset = segmentOutputOffset;
+        for (uint64_t row = 0; row < rowCount; ++row) {
+            AscendC::LocalTensor<T> selfProduced =
+                AllocSelfInnerRunInput(
+                    selfRunBase,
+                    segmentOffset,
+                    validLength,
+                    selfInnerRunMode);
+            AscendC::LocalTensor<T> otherProduced =
+                AllocOtherInnerRunInput(
+                    otherRunBase,
+                    segmentOffset,
+                    validLength,
+                    otherInnerRunMode);
+            selfQueue.EnQue(selfProduced);
+            otherQueue.EnQue(otherProduced);
+            AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
+            AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
+            ComputeInnerRunRow(
+                selfLocal,
+                otherLocal,
+                rowOutputOffset,
+                validLength);
+            selfQueue.FreeTensor(selfLocal);
+            otherQueue.FreeTensor(otherLocal);
+            selfRunBase += selfInnerRunStep;
+            otherRunBase += otherInnerRunStep;
+            rowOutputOffset += innerRunLength;
         }
     }
 
@@ -1007,6 +1032,18 @@ private:
                     INNER_RUN_CONTIGUOUS);
             otherQueue.EnQue(otherProduced);
             AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
+            if (innerRunOutputBatchRows > 1 &&
+                innerRunSegments == 1 && validLength == innerRunLength) {
+                ProcessReusedInputScalarRows<true>(
+                    otherLocal,
+                    selfRunBase,
+                    outputOffset,
+                    rowCount,
+                    selfInnerRunStep,
+                    computeLength);
+                otherQueue.FreeTensor(otherLocal);
+                return;
+            }
             for (uint64_t row = 0; row < rowCount; ++row) {
                 const T selfScalar = selfGm.GetValue(selfRunBase);
                 ComputeLoadedScalar<true>(
@@ -1063,6 +1100,18 @@ private:
                     INNER_RUN_CONTIGUOUS);
             selfQueue.EnQue(selfProduced);
             AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
+            if (innerRunOutputBatchRows > 1 &&
+                innerRunSegments == 1 && validLength == innerRunLength) {
+                ProcessReusedInputScalarRows<false>(
+                    selfLocal,
+                    otherRunBase,
+                    outputOffset,
+                    rowCount,
+                    otherInnerRunStep,
+                    computeLength);
+                selfQueue.FreeTensor(selfLocal);
+                return;
+            }
             for (uint64_t row = 0; row < rowCount; ++row) {
                 const T otherScalar = otherGm.GetValue(otherRunBase);
                 ComputeLoadedScalar<false>(
@@ -1196,6 +1245,18 @@ private:
     {
         AscendC::LocalTensor<uint8_t> outputLocal =
             outputQueue.AllocTensor<uint8_t>();
+        ComputeLoadedScalarTo<ScalarIsSelf>(
+            contiguousLocal, scalar, outputLocal, computeLength);
+        outputQueue.EnQue(outputLocal);
+    }
+
+    template <bool ScalarIsSelf>
+    __aicore__ inline void ComputeLoadedScalarTo(
+        AscendC::LocalTensor<T> contiguousLocal,
+        T scalar,
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        uint32_t computeLength)
+    {
         AscendC::LocalTensor<uint8_t> maskLocal = maskBuffer.Get<uint8_t>();
 
         if constexpr (ScalarIsSelf) {
@@ -1215,7 +1276,50 @@ private:
                 computeLength);
         }
         MaterializeMask(maskLocal, outputLocal, computeLength);
-        outputQueue.EnQue(outputLocal);
+    }
+
+    template <bool ScalarIsSelf>
+    __aicore__ inline void ProcessReusedInputScalarRows(
+        AscendC::LocalTensor<T> contiguousLocal,
+        uint64_t scalarOffset,
+        uint64_t outputOffset,
+        uint64_t rowCount,
+        uint64_t scalarStep,
+        uint32_t computeLength)
+    {
+        // 将多行结果写入同一个 VECOUT tensor 的对齐 row slot，最后由
+        // 一条二维 DataCopyPad 搬回连续 GM。对于 N=3000，UB row pitch
+        // 是 3072B。DataCopyPad 会把 3000B 的 block 自动读到 3008B，
+        // MTE3 再用 srcStride 跳过 UB 行距中剩余的 64B。
+        uint64_t completedRows = 0;
+        while (completedRows < rowCount) {
+            const uint64_t remainingRows = rowCount - completedRows;
+            const uint32_t batchRows = static_cast<uint32_t>(
+                remainingRows < innerRunOutputBatchRows
+                    ? remainingRows
+                    : innerRunOutputBatchRows);
+            AscendC::LocalTensor<uint8_t> outputLocal =
+                outputQueue.AllocTensor<uint8_t>();
+            for (uint32_t row = 0; row < batchRows; ++row) {
+                const T scalar = ScalarIsSelf
+                    ? selfGm.GetValue(scalarOffset)
+                    : otherGm.GetValue(scalarOffset);
+                ComputeLoadedScalarTo<ScalarIsSelf>(
+                    contiguousLocal,
+                    scalar,
+                    outputLocal[row * tileLength],
+                    computeLength);
+                scalarOffset += scalarStep;
+            }
+            outputQueue.EnQue(outputLocal);
+            CopyOutRows(
+                outputOffset,
+                batchRows,
+                static_cast<uint32_t>(innerRunLength));
+            outputOffset +=
+                static_cast<uint64_t>(batchRows) * innerRunLength;
+            completedRows += batchRows;
+        }
     }
 
     __aicore__ inline void MaterializeMask(
@@ -1373,6 +1477,28 @@ private:
         outputQueue.FreeTensor(outputLocal);
     }
 
+    __aicore__ inline void CopyOutRows(
+        uint64_t offset,
+        uint32_t rowCount,
+        uint32_t validLength)
+    {
+        AscendC::LocalTensor<uint8_t> outputLocal =
+            outputQueue.DeQue<uint8_t>();
+        const uint32_t paddedRowBytes =
+            AlignUp(validLength, UB_ALIGN_BYTES);
+        const uint32_t sourceGapBlocks =
+            (tileLength - paddedRowBytes) / UB_ALIGN_BYTES;
+        AscendC::DataCopyExtParams copyParams{
+            static_cast<uint16_t>(rowCount),
+            validLength,
+            sourceGapBlocks,
+            0,
+            0,
+        };
+        AscendC::DataCopyPad(outputGm[offset], outputLocal, copyParams);
+        outputQueue.FreeTensor(outputLocal);
+    }
+
     __aicore__ inline void CopyOutAlignedOneTile()
     {
         AscendC::LocalTensor<uint8_t> outputLocal =
@@ -1411,10 +1537,8 @@ private:
     uint64_t blockOffset = 0;
     uint64_t coreLength = 0;
     uint64_t innerRunLength = 0;
-    uint64_t innerRunWorkUnitCount = 0;
+    uint64_t innerRunCount = 0;
     uint64_t innerRunPeriodRows = 0;
-    uint64_t innerRunRowsPerTile = 0;
-    uint64_t innerRunRowTileCount = 0;
     uint64_t selfInnerRunStep = 0;
     uint64_t otherInnerRunStep = 0;
     uint32_t tileLength = 0;
@@ -1422,6 +1546,7 @@ private:
     uint32_t innerRunSegments = 0;
     uint32_t selfInnerRunMode = INNER_RUN_CONTIGUOUS;
     uint32_t otherInnerRunMode = INNER_RUN_CONTIGUOUS;
+    uint32_t innerRunOutputBatchRows = 1;
     uint64_t outputShape[GREATER_MAX_DIMS] = {};
     uint64_t selfStride[GREATER_MAX_DIMS] = {};
     uint64_t otherStride[GREATER_MAX_DIMS] = {};
@@ -1457,7 +1582,8 @@ extern "C" __global__ __aicore__ void greater(
         tilingData.blockLength,
         tilingData.tileLength,
         tilingData.selfInnerRunMode,
-        tilingData.otherInnerRunMode);
+        tilingData.otherInnerRunMode,
+        tilingData.innerRunOutputBatchRows);
     if (TILING_KEY_IS(1)) {
         // key 1: 同 shape、单 tile、输入输出均满足对齐。
         op.ProcessAlignedOneTile();
@@ -1488,18 +1614,17 @@ extern "C" __global__ __aicore__ void greater(
     } else if (TILING_KEY_IS(8)) {
         op.ProcessOtherUnalignedRepeat();
     } else if (TILING_KEY_IS(9)) {
-        // key 9: 最大连续尾部 run + 外层周期行。多核按
-        // [row tile, inner segment] 分工，复杂广播仍由 key 4 保底。
+        // key 9: 最大连续尾部 run + 外层周期行。多核按连续 logical
+        // rows 分工，每核处理其所有 inner segments；复杂广播仍由 key 4
+        // 保底。
         op.InitInnerRunMetadata(
             tilingData.rank,
             tilingData.outputShape,
             tilingData.selfStride,
             tilingData.otherStride,
             tilingData.innerRunLength,
-            tilingData.innerRunWorkUnitCount,
+            tilingData.innerRunCount,
             tilingData.innerRunPeriodRows,
-            tilingData.innerRunRowsPerTile,
-            tilingData.innerRunRowTileCount,
             tilingData.selfInnerRunStep,
             tilingData.otherInnerRunStep,
             tilingData.innerRunSegments,

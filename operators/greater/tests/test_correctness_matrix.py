@@ -80,6 +80,10 @@ BROADCAST_CASES = (
     MatrixCase("other-size1-scalar", (33,), (1,)),
     MatrixCase("row-vector", (32, 64), (64,)),
     MatrixCase("reverse-row-vector", (64,), (32, 64)),
+    # Both operands are already a flat one-to-one mapping to the output.  The
+    # singleton/rank spelling difference must use the continuous multicore
+    # path instead of collapsing one very long INNER_RUN onto one AIV.
+    MatrixCase("shape-alias-long-contiguous", (1, 16385), (16385,)),
     # The int32 input generator fills this pair with exact boundary cases that
     # would fail under a lossy int32 -> FP32 comparison implementation.
     MatrixCase("int32-edge-row-vector", (2, 8), (8,)),
@@ -104,6 +108,11 @@ BROADCAST_CASES = (
     # A run longer than one UB tile must be split into independent segments;
     # the scheduler should still cover every output exactly once.
     MatrixCase("long-two-sided-inner-run", (3, 1), (1, 9001)),
+    # Regression for periodCount>1 with two unequal segments. Every AIV must
+    # keep each logical row's full and tail segments together.
+    MatrixCase(
+        "multi-period-long-inner-run", (3, 1, 9001), (1, 100, 1)
+    ),
     # Explicitly exercise trailing-axis alignment. Missing leading dimensions
     # behave as size-one dimensions under PyTorch broadcasting.
     MatrixCase("right-aligned-vector", (5,), (2, 3, 1)),
@@ -192,6 +201,9 @@ def selected_cases(quick: bool, large: bool) -> Iterable[MatrixCase]:
         yield MatrixCase("self-scalar", (), (33,))
         yield MatrixCase("other-scalar", (33,), ())
         yield MatrixCase("row-vector", (32, 64), (64,))
+        yield MatrixCase(
+            "shape-alias-long-contiguous", (1, 16385), (16385,)
+        )
         yield MatrixCase("int32-edge-row-vector", (2, 8), (8,))
         yield MatrixCase("unaligned-row-vector", (5, 33), (33,))
         yield MatrixCase("reverse-unaligned-row-vector", (33,), (5, 33))
@@ -205,6 +217,9 @@ def selected_cases(quick: bool, large: bool) -> Iterable[MatrixCase]:
         )
         yield MatrixCase("middle-axis-broadcast", (2, 3, 17), (2, 1, 17))
         yield MatrixCase("long-two-sided-inner-run", (3, 1), (1, 9001))
+        yield MatrixCase(
+            "multi-period-long-inner-run", (3, 1, 9001), (1, 100, 1)
+        )
         yield MatrixCase("two-sided", (1, 3, 1), (2, 1, 5))
         yield MatrixCase("fp32-tile-tail", (4097,), (4097,))
         yield MatrixCase("fp16-tile-tail", (8193,), (8193,))

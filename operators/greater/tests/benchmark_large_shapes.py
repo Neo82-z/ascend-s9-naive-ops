@@ -158,6 +158,12 @@ CASES = {
             "inner-run(self-scalar,other-contiguous;two-large-segments)",
         ),
         BenchmarkCase(
+            "multi-period-3x100x9001",
+            (3, 1, 9001),
+            (1, 100, 1),
+            "inner-run(period-count-3;all-segments-stay-with-row)",
+        ),
+        BenchmarkCase(
             "same-6d-1m2",
             (2, 3, 4, 5, 100, 100),
             (2, 3, 4, 5, 100, 100),
@@ -204,6 +210,7 @@ PIPELINE_DIAGNOSTIC_CASES = (
     "two-sided-760x8192",
     "two-sided-760x8193",
     "two-sided-608x10000",
+    "multi-period-3x100x9001",
 )
 
 DTYPES = {

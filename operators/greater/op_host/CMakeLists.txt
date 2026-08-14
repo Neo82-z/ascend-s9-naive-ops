@@ -31,6 +31,13 @@ npu_op_library(
   ${greater_autogen_fallback_sources}
 )
 
+target_compile_definitions(
+  greater_optiling
+  PRIVATE
+    ASCEND_S9_GREATER_INNER_RUN_CORE_CAP=${ASCEND_S9_GREATER_INNER_RUN_CORE_CAP}
+    ASCEND_S9_GREATER_MTE3_BATCH_ROWS=${ASCEND_S9_GREATER_MTE3_BATCH_ROWS}
+)
+
 target_compile_options(greater_opapi PRIVATE -fvisibility=hidden)
 target_compile_options(greater_opproto PRIVATE -fvisibility=hidden)
 target_compile_options(greater_optiling PRIVATE -fvisibility=hidden)

@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Apply the recorded Greater balance/core/MTE3 acceptance rules."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import re
+from pathlib import Path
+
+
+CORE_LABEL = re.compile(
+    r"^core(?P<cores>[0-9]+)-mte3r(?P<rows>[148])"
+    r"(?:-[A-Za-z0-9._-]+)?$"
+)
+LARGE_CORE_PROBES = (
+    "fp16-two-sided-51rows-core",
+    "fp16-two-sided-3000-padding",
+)
+MTE3_CANDIDATE_PROBES = (
+    "fp16-two-sided-3000-padding",
+    "fp16-reverse-two-sided-3000-padding",
+)
+MTE3_CONTROL = "fp16-two-sided-3072-control"
+BALANCE_PROBES = (
+    "fp16-two-sided-8193-two-segments",
+    "fp16-two-sided-10000-two-segments",
+)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "mode", choices=("equivalence", "balance", "core", "mte3")
+    )
+    parser.add_argument("summary_csv", nargs="+", type=Path)
+    return parser.parse_args()
+
+
+def read_rows(paths: list[Path]) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    for path in paths:
+        with path.open(newline="", encoding="utf-8-sig") as file:
+            current = list(csv.DictReader(file))
+        if not current:
+            raise ValueError(f"no rows in {path}")
+        for row in current:
+            if not row.get("repeat", "").startswith("median("):
+                raise ValueError(f"{path} is not a median summary")
+        rows.extend(current)
+    return rows
+
+
+def index_rows(rows: list[dict[str, str]]) -> dict[tuple[str, str], dict[str, str]]:
+    indexed: dict[tuple[str, str], dict[str, str]] = {}
+    for row in rows:
+        key = (row["experiment"], row["label"])
+        if key in indexed:
+            raise ValueError(f"duplicate experiment/probe row: {key}")
+        indexed[key] = row
+    return indexed
+
+
+def number(row: dict[str, str], field: str) -> float:
+    value = row.get(field, "")
+    if not value:
+        raise ValueError(f"{field} is empty for {row.get('experiment')}/{row.get('label')}")
+    return float(value)
+
+
+def experiment_config(experiment: str) -> tuple[int, int]:
+    match = CORE_LABEL.fullmatch(experiment)
+    if not match:
+        raise ValueError(f"unexpected experiment label: {experiment}")
+    return int(match.group("cores")), int(match.group("rows"))
+
+
+def experiments_by_config(
+    experiments: set[str],
+) -> dict[tuple[int, int], str]:
+    """Require one uniquely named experiment for every tested configuration."""
+    indexed: dict[tuple[int, int], str] = {}
+    for experiment in sorted(experiments):
+        config = experiment_config(experiment)
+        if config in indexed:
+            raise ValueError(
+                "duplicate experiment configuration "
+                f"{config}: {indexed[config]} and {experiment}"
+            )
+        indexed[config] = experiment
+    return indexed
+
+
+def evaluate_balance(rows: list[dict[str, str]]) -> int:
+    indexed = index_rows(rows)
+    experiments = sorted({row["experiment"] for row in rows})
+    failed = False
+    print("experiment,probe,task_us,core_spread,status")
+    for experiment in experiments:
+        for probe in BALANCE_PROBES:
+            row = indexed.get((experiment, probe))
+            if row is None:
+                raise ValueError(f"missing {experiment}/{probe}")
+            spread = number(row, "aiv_core_spread_over_mean")
+            status = "PASS" if spread <= 0.20 else "FAIL"
+            failed |= status == "FAIL"
+            print(
+                f"{experiment},{probe},{number(row, 'task_duration_us'):.6f},"
+                f"{spread:.6f},{status}"
+            )
+    return int(failed)
+
+
+def evaluate_equivalence(rows: list[dict[str, str]]) -> int:
+    indexed = index_rows(rows)
+    experiments = {row["experiment"] for row in rows}
+    by_config = experiments_by_config(experiments)
+    baseline = by_config.get((0, 1))
+    explicit = by_config.get((40, 1))
+    if baseline is None or explicit is None:
+        raise ValueError(
+            "equivalence requires one core0-mte3r1 and one "
+            "core40-mte3r1 experiment"
+        )
+    probes = sorted(
+        label for experiment, label in indexed if experiment == baseline
+    )
+    if not probes:
+        raise ValueError(f"missing {baseline} rows")
+    identity_fields = (
+        "case",
+        "dtype",
+        "kernel_name",
+        "tiling_key",
+        "output_elements",
+        "block_dim",
+        "profiled_core_count",
+    )
+    failed = False
+    print("probe,identity_equal,core0_task_us,core40_task_us,task_change")
+    for probe in probes:
+        left = indexed[(baseline, probe)]
+        right = indexed.get((explicit, probe))
+        if right is None:
+            raise ValueError(f"missing {explicit}/{probe}")
+        equal = all(left[field] == right[field] for field in identity_fields)
+        failed |= not equal
+        left_task = number(left, "task_duration_us")
+        right_task = number(right, "task_duration_us")
+        print(
+            f"{probe},{str(equal).lower()},{left_task:.6f},{right_task:.6f},"
+            f"{right_task / left_task - 1.0:.6f}"
+        )
+    return int(failed)
+
+
+def evaluate_core(rows: list[dict[str, str]]) -> int:
+    indexed = index_rows(rows)
+    scores: list[tuple[float, int, str]] = []
+    experiments = {row["experiment"] for row in rows}
+    by_config = experiments_by_config(experiments)
+    for (cores, batch_rows), experiment in sorted(by_config.items()):
+        if cores == 0:
+            raise ValueError(
+                "core0 is the default-equivalence control, not a selectable cap"
+            )
+        if batch_rows != 1:
+            raise ValueError(f"core selection requires mte3r1: {experiment}")
+        task_sum = sum(
+            number(indexed[(experiment, probe)], "task_duration_us")
+            for probe in LARGE_CORE_PROBES
+        )
+        scores.append((task_sum, cores, experiment))
+    fastest = min(score for score, _, _ in scores)
+    eligible = [item for item in scores if item[0] <= fastest * 1.03]
+    selected = min(eligible, key=lambda item: (item[1], item[0]))
+    print("experiment,large_probe_task_sum_us,within_3_percent,selected")
+    for score, _, experiment in sorted(scores, key=lambda item: item[1]):
+        print(
+            f"{experiment},{score:.6f},{str(score <= fastest * 1.03).lower()},"
+            f"{str(experiment == selected[2]).lower()}"
+        )
+    print(f"selected_core_experiment={selected[2]}")
+    return 0
+
+
+def evaluate_mte3(rows: list[dict[str, str]]) -> int:
+    indexed = index_rows(rows)
+    experiments = {row["experiment"] for row in rows}
+    by_config = experiments_by_config(experiments)
+    configs = {experiment: config for config, experiment in by_config.items()}
+    core_counts = {cores for cores, _ in configs.values()}
+    if len(core_counts) != 1:
+        raise ValueError("MTE3 comparison must use one fixed core cap")
+    baseline = next(
+        (experiment for experiment, (_, batch) in configs.items() if batch == 1),
+        None,
+    )
+    if baseline is None:
+        raise ValueError("MTE3 comparison is missing the mte3r1 baseline")
+
+    retained: list[tuple[float, int, str]] = []
+    print("experiment,both_3000_task_down,both_3000_mte3_down,control_regression,retain")
+    for experiment, (_, batch_rows) in sorted(
+        configs.items(), key=lambda item: item[1][1]
+    ):
+        if experiment == baseline:
+            continue
+        task_down = all(
+            number(indexed[(experiment, probe)], "task_duration_us")
+            < number(indexed[(baseline, probe)], "task_duration_us")
+            for probe in MTE3_CANDIDATE_PROBES
+        )
+        mte3_down = all(
+            number(indexed[(experiment, probe)], "aiv_mte3_time_mean_us")
+            < number(indexed[(baseline, probe)], "aiv_mte3_time_mean_us")
+            for probe in MTE3_CANDIDATE_PROBES
+        )
+        control_ratio = (
+            number(indexed[(experiment, MTE3_CONTROL)], "task_duration_us")
+            / number(indexed[(baseline, MTE3_CONTROL)], "task_duration_us")
+            - 1.0
+        )
+        keep = task_down and mte3_down and control_ratio <= 0.05
+        if keep:
+            score = sum(
+                number(indexed[(experiment, probe)], "task_duration_us")
+                for probe in MTE3_CANDIDATE_PROBES
+            )
+            retained.append((score, batch_rows, experiment))
+        print(
+            f"{experiment},{str(task_down).lower()},{str(mte3_down).lower()},"
+            f"{control_ratio:.6f},{str(keep).lower()}"
+        )
+    selected = min(retained, default=(0.0, 1, baseline), key=lambda item: (item[0], item[1]))
+    print(f"selected_mte3_experiment={selected[2]}")
+    return 0
+
+
+def main() -> int:
+    args = parse_args()
+    rows = read_rows(args.summary_csv)
+    if args.mode == "equivalence":
+        return evaluate_equivalence(rows)
+    if args.mode == "balance":
+        return evaluate_balance(rows)
+    if args.mode == "core":
+        return evaluate_core(rows)
+    return evaluate_mte3(rows)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

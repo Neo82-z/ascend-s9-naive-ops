@@ -6,6 +6,13 @@
 #include "register/op_def_registry.h"
 #include "tiling/platform/platform_ascendc.h"
 
+#ifndef ASCEND_S9_GREATER_INNER_RUN_CORE_CAP
+#define ASCEND_S9_GREATER_INNER_RUN_CORE_CAP 0
+#endif
+#ifndef ASCEND_S9_GREATER_MTE3_BATCH_ROWS
+#define ASCEND_S9_GREATER_MTE3_BATCH_ROWS 1
+#endif
+
 namespace {
 
 // VECTOR_BYTES 用于保证 Vector 指令的计算长度满足 256B 对齐；
@@ -27,6 +34,15 @@ constexpr uint64_t INNER_RUN_BROADCAST_TILING_KEY = 9;
 
 constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
+constexpr uint32_t INNER_RUN_CORE_CAP =
+    ASCEND_S9_GREATER_INNER_RUN_CORE_CAP;
+constexpr uint32_t INNER_RUN_OUTPUT_BATCH_ROWS =
+    ASCEND_S9_GREATER_MTE3_BATCH_ROWS;
+static_assert(
+    INNER_RUN_OUTPUT_BATCH_ROWS >= 1 &&
+        INNER_RUN_OUTPUT_BATCH_ROWS <=
+            GREATER_MAX_INNER_RUN_OUTPUT_BATCH_ROWS,
+    "INNER_RUN output batch rows exceed the kernel UB allocation");
 
 // Host 侧先按广播形态分类，再通过 tiling key 让 device 侧只执行对应路径。
 // 这样常见形态不必全部退化到逐元素地址计算的 GENERAL 路径。
@@ -96,6 +112,21 @@ uint64_t CeilDiv(uint64_t value, uint64_t divisor)
     return value / divisor + static_cast<uint64_t>(value % divisor != 0);
 }
 
+uint32_t GetAvailableInnerRunAiv(gert::TilingContext *context)
+{
+    auto platform =
+        platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
+    const uint32_t hardwareAiv =
+        std::max<uint32_t>(platform.GetCoreNumAiv(), FALLBACK_BLOCK_DIM);
+    // 仅用于同一份 INNER_RUN kernel 的核数 A/B。默认 0 不改变正式包；
+    // 构建时传 14/27/40 可验证小 row tile 是否真的需要满 40 核。
+    return INNER_RUN_CORE_CAP == 0
+        ? hardwareAiv
+        : std::max<uint32_t>(
+              std::min<uint32_t>(hardwareAiv, INNER_RUN_CORE_CAP),
+              FALLBACK_BLOCK_DIM);
+}
+
 uint32_t ConfigureMultiCoreTiling(
     gert::TilingContext *context,
     GreaterTilingData &tiling,
@@ -127,17 +158,13 @@ uint32_t ConfigureInnerRunMultiCoreTiling(
     gert::TilingContext *context,
     GreaterTilingData &tiling)
 {
-    // 一个 work unit 是“周期中若干行×一个 inner segment”。
-    // Core 只领取完整二维 tile，永远不会从需要重新计算广播
-    // 基址的任意扁平元素处切开；当一行大于 UB tile 时，segment
-    // 维仍能提供并行度。
-    auto platform =
-        platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
-    const uint32_t availableAiv =
-        std::max<uint32_t>(platform.GetCoreNumAiv(), FALLBACK_BLOCK_DIM);
+    // 一个 work unit 是一个 AIV 的连续 logical-row 区间，其中包含这些
+    // 行的所有 inner segments。Device 在 period 边界再切 chunk，既不把
+    // full/tail 分核，也让各核的总行数最多相差一行。
+    const uint32_t availableAiv = GetAvailableInnerRunAiv(context);
     // 延续普通路径“每核至少约一个完整 UB tile”的门槛，避免几十个元素
-    // 的小广播因为 run 数较多就启动多个 AIV。大 shape 再同时受 work unit
-    // 数和实际 AIV 数约束。
+    // 的小广播因为 run 数较多就启动多个 AIV。大 shape 再同时受完整
+    // logical-row 数和实际 AIV 数约束。
     const uint64_t sizeLimitedCoreCount =
         std::max<uint64_t>(tiling.totalLength / tiling.tileLength, 1);
     const uint64_t usefulCoreCount = std::max<uint64_t>(
@@ -469,43 +496,22 @@ bool ConfigureInnerRun2DTile(
     gert::TilingContext *context,
     GreaterTilingData &tiling)
 {
-    // 在不牺牲 AIV 并行度的前提下，尽量让一个 work unit
-    // 包含更多行。例如 periodRows=2024、segment=1、40 个 AIV 时，
-    // 会生成约 40 个 row tile，每个 tile 处理约 51 行：
-    // 只计算一次左上角基址，并把 step=0 的行广播输入只搬一次。
-    auto platform =
-        platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
-    const uint64_t availableAiv = std::max<uint32_t>(
-        platform.GetCoreNumAiv(), FALLBACK_BLOCK_DIM);
+    // 直接把所有 logical rows 均分为不超过可用 AIV 数的连续区间。
+    // Device 遇到 period 边界时才重新计算 ND 基址；区间内部的每个
+    // period chunk 仍然可以用 step 递增，并复用 stride=0 的输入。
+    const uint64_t availableAiv = GetAvailableInnerRunAiv(context);
     const uint64_t sizeLimitedCoreCount = std::max<uint64_t>(
         tiling.totalLength / tiling.tileLength, 1);
     const uint64_t targetParallelism =
         std::min<uint64_t>(availableAiv, sizeLimitedCoreCount);
 
-    uint64_t baseUnitCount = 0;
-    if (!MultiplyWithoutOverflow(
-            tiling.innerRunPeriodCount,
-            tiling.innerRunSegments,
-            baseUnitCount)) {
-        return false;
-    }
-    const uint64_t desiredRowTiles = std::min<uint64_t>(
-        tiling.innerRunPeriodRows,
-        std::max<uint64_t>(CeilDiv(targetParallelism, baseUnitCount), 1));
+    const uint64_t desiredRowTiles = std::max<uint64_t>(
+        std::min<uint64_t>(tiling.innerRunCount, targetParallelism), 1);
     tiling.innerRunRowsPerTile =
-        CeilDiv(tiling.innerRunPeriodRows, desiredRowTiles);
-    tiling.innerRunRowTileCount =
-        CeilDiv(tiling.innerRunPeriodRows, tiling.innerRunRowsPerTile);
-
-    uint64_t periodTileCount = 0;
-    return MultiplyWithoutOverflow(
-               tiling.innerRunPeriodCount,
-               tiling.innerRunRowTileCount,
-               periodTileCount) &&
-        MultiplyWithoutOverflow(
-               periodTileCount,
-               tiling.innerRunSegments,
-               tiling.innerRunWorkUnitCount);
+        CeilDiv(tiling.innerRunCount, desiredRowTiles);
+    tiling.innerRunRowTileCount = desiredRowTiles;
+    tiling.innerRunWorkUnitCount = desiredRowTiles;
+    return true;
 }
 
 BroadcastPattern ClassifyBroadcastPattern(
@@ -515,7 +521,12 @@ BroadcastPattern ClassifyBroadcastPattern(
 {
     // 分类顺序由最便宜、最常见的路径到最通用路径。Scalar 必须先于
     // FlatRepeat 判断；GENERAL 是所有合法但无法整块重复的保底实现。
-    if (shapesEqual) {
+    if (shapesEqual ||
+        (tiling.selfLength == tiling.totalLength &&
+         tiling.otherLength == tiling.totalLength)) {
+        // 仅由 size-1 轴或 rank 表示差异造成的“广播”不会扩张任一输入。
+        // 两侧线性内存都与输出一一对应，直接走普通连续多核路径。否则
+        // INNER_RUN 的整行调度会把 (1, very_long) vs (very_long,) 压到 1 核。
         return BroadcastPattern::SAME_SHAPE;
     }
     if (tiling.selfLength == 1) {
@@ -618,6 +629,9 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     tiling->innerRunSegments = 0;
     tiling->selfInnerRunMode = INNER_RUN_CONTIGUOUS;
     tiling->otherInnerRunMode = INNER_RUN_CONTIGUOUS;
+    // 先保持单行输出；只有能够复用连续输入、且整个 inner run 只有一个
+    // segment 的 FP16/FP32 路径，后面才会打开二维 MTE3 批量搬出。
+    tiling->innerRunOutputBatchRows = 1;
     if (!BuildBroadcastMetadata(selfShape, otherShape, *tiling)) {
         return ge::GRAPH_FAILED;
     }
@@ -676,6 +690,21 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         tiling->innerRunSegments = static_cast<uint32_t>(segmentCount);
         if (!ConfigureInnerRun2DTile(context, *tiling)) {
             return ge::GRAPH_FAILED;
+        }
+        const bool compareScalarType =
+            selfType == ge::DT_FLOAT16 || selfType == ge::DT_FLOAT;
+        const bool reuseOtherAcrossRows =
+            tiling->selfInnerRunMode == INNER_RUN_SCALAR &&
+            tiling->otherInnerRunMode == INNER_RUN_CONTIGUOUS &&
+            tiling->otherInnerRunStep == 0;
+        const bool reuseSelfAcrossRows =
+            tiling->selfInnerRunMode == INNER_RUN_CONTIGUOUS &&
+            tiling->otherInnerRunMode == INNER_RUN_SCALAR &&
+            tiling->selfInnerRunStep == 0;
+        if (compareScalarType && tiling->innerRunSegments == 1 &&
+            (reuseOtherAcrossRows || reuseSelfAcrossRows)) {
+            tiling->innerRunOutputBatchRows =
+                INNER_RUN_OUTPUT_BATCH_ROWS;
         }
     }
 

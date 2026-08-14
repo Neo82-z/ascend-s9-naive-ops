@@ -99,6 +99,18 @@ if [[ "${device_mode}" -eq 1 ]]; then
     else
       fail "ASC CMake package not found under ${asc_module}"
     fi
+    toolkit_info=$(find "${cann_root}" -type f \
+      -name ascend_toolkit_install.info -print -quit 2>/dev/null || true)
+    if [[ -z "${toolkit_info}" ]]; then
+      fail "ascend_toolkit_install.info not found under ${cann_root}"
+    else
+      cann_version=$(sed -n 's/^version=//p' "${toolkit_info}" | head -n 1)
+      if [[ "${cann_version}" == "8.5.0" ]]; then
+        pass "CANN version: ${cann_version}"
+      else
+        fail "CANN 8.5.0 is required; found ${cann_version:-unknown}"
+      fi
+    fi
   fi
 else
   warn "device checks skipped; run with --device on the 910B host"

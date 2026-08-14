@@ -15,9 +15,36 @@ option(
   "Keep intermediate kernel compiler files for inspection"
   OFF
 )
+set(
+  ASCEND_S9_GREATER_INNER_RUN_CORE_CAP
+  "0"
+  CACHE STRING
+  "Maximum AIV cores for Greater INNER_RUN (0 uses all available cores)"
+)
+set(
+  ASCEND_S9_GREATER_MTE3_BATCH_ROWS
+  "1"
+  CACHE STRING
+  "Rows combined into one Greater INNER_RUN MTE3 copy (1, 4, or 8)"
+)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AscendS9Operators.cmake")
 ascend_s9_resolve_operator("${ASCEND_S9_OPERATOR}" ASCEND_S9_OPERATOR_DIR)
+
+if(ASCEND_S9_OPERATOR STREQUAL "greater")
+  if(NOT ASCEND_S9_GREATER_INNER_RUN_CORE_CAP MATCHES "^[0-9]+$")
+    message(
+      FATAL_ERROR
+      "ASCEND_S9_GREATER_INNER_RUN_CORE_CAP must be a non-negative integer"
+    )
+  endif()
+  if(NOT ASCEND_S9_GREATER_MTE3_BATCH_ROWS MATCHES "^(1|4|8)$")
+    message(
+      FATAL_ERROR
+      "ASCEND_S9_GREATER_MTE3_BATCH_ROWS must be 1, 4, or 8"
+    )
+  endif()
+endif()
 
 foreach(required_path
     "${ASCEND_S9_OPERATOR_DIR}/CMakeLists.txt"

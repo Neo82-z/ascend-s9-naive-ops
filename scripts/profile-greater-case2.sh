@@ -4,9 +4,12 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 case_dir=""
 profile_suite="case2"
+timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
+experiment_label="${ASCEND_S9_EXPERIMENT_LABEL:-default-${timestamp}-p$$}"
+profile_repeats="${ASCEND_S9_PROFILE_REPEATS:-5}"
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--suite case2|inner-run|pipeline]" >&2
+  echo "usage: $0 --case-dir PATH [--suite case2|inner-run|pipeline|balance|core|mte3]" >&2
 }
 
 while [[ $# -gt 0 ]]; do
@@ -30,12 +33,22 @@ if [[ -z "${case_dir}" || ! -f "${case_dir}/setup.py" ]]; then
   usage
   exit 2
 fi
-if [[ "${profile_suite}" != "case2" && \
-      "${profile_suite}" != "inner-run" && \
-      "${profile_suite}" != "pipeline" ]]; then
-  usage
+if [[ ! "${experiment_label}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+  echo "ASCEND_S9_EXPERIMENT_LABEL contains unsafe path characters" >&2
   exit 2
 fi
+if [[ ! "${profile_repeats}" =~ ^[1-9][0-9]*$ || \
+      "${profile_repeats}" -gt 20 ]]; then
+  echo "ASCEND_S9_PROFILE_REPEATS must be in [1, 20]" >&2
+  exit 2
+fi
+case "${profile_suite}" in
+  case2|inner-run|pipeline|balance|core|mte3) ;;
+  *)
+    usage
+    exit 2
+    ;;
+esac
 
 "${repo_root}/scripts/doctor.sh" --device
 
@@ -44,36 +57,77 @@ if ! command -v msprof >/dev/null 2>&1; then
   exit 1
 fi
 
-custom_opp_env="${repo_root}/.local-opp/vendors/customize/bin/set_env.bash"
+local_opp_root="${ASCEND_S9_LOCAL_OPP_ROOT:-${repo_root}/.local-opp}"
+custom_opp_env="${local_opp_root}/vendors/customize/bin/set_env.bash"
 if [[ ! -f "${custom_opp_env}" ]]; then
   echo "Greater custom OPP is not installed: ${custom_opp_env}" >&2
   exit 1
 fi
 
-# Generated set_env scripts may read an unset variable. Disable nounset only
-# while sourcing the generated environment, then restore strict mode.
+# Isolate this candidate from any previously sourced custom OPP.
+# A custom OPP dynamic-library directory has higher lookup priority than the
+# package path, so remove stale customize entries before sourcing this variant.
+filtered_ld_library_path=""
+IFS=':' read -r -a ld_entries <<< "${LD_LIBRARY_PATH:-}"
+for ld_entry in "${ld_entries[@]}"; do
+  if [[ -z "${ld_entry}" || "${ld_entry}" == *'/vendors/customize'* ]]; then
+    continue
+  fi
+  filtered_ld_library_path="${filtered_ld_library_path:+${filtered_ld_library_path}:}${ld_entry}"
+done
+export LD_LIBRARY_PATH="${filtered_ld_library_path}"
+export ASCEND_CUSTOM_OPP_PATH=""
 set +u
 # shellcheck disable=SC1090
 source "${custom_opp_env}"
 set -u
+export ASCEND_CUSTOM_OPP_PATH="${local_opp_root}/vendors/customize"
 
-custom_opapi=$(find "${repo_root}/.local-opp" -type f \
+custom_opapi=$(find "${local_opp_root}" -type f \
   -path '*/op_api/lib/libcust_opapi.so' -print -quit)
 if [[ -z "${custom_opapi}" ]]; then
-  echo "libcust_opapi.so not found under ${repo_root}/.local-opp" >&2
+  echo "libcust_opapi.so not found under ${local_opp_root}" >&2
   exit 1
 fi
 export ASCEND_S9_CUSTOM_OPAPI="${custom_opapi}"
 
-timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
-profile_root="${repo_root}/profiles/greater/${profile_suite}-${timestamp}"
-summary_csv="${repo_root}/results/greater/${timestamp}-${profile_suite}-profile-summary.csv"
-mkdir -p "${profile_root}" "$(dirname "${summary_csv}")"
+profile_root="${repo_root}/profiles/greater/review-input/${experiment_label}/${profile_suite}-${timestamp}"
+summary_csv="${profile_root}/profile-summary.csv"
+mkdir -p "${profile_root}"
 
 commit="$(git -C "${repo_root}" rev-parse --verify HEAD 2>/dev/null || echo uncommitted)"
 state="clean"
 if [[ -n "$(git -C "${repo_root}" status --porcelain --untracked-files=all)" ]]; then
   state="dirty"
+fi
+
+git -C "${repo_root}" status --short --untracked-files=all \
+  > "${profile_root}/git-status.txt"
+git -C "${repo_root}" diff --binary HEAD \
+  > "${profile_root}/dirty.patch"
+env | LC_ALL=C sort | awk -F= '
+  $1 ~ /^ASCEND_/ ||
+  $1 == "PATH" || $1 == "LD_LIBRARY_PATH" || $1 == "PYTHONPATH"
+' > "${profile_root}/environment.txt"
+{
+  echo "commit=${commit}"
+  echo "worktree=${state}"
+  echo "experiment=${experiment_label}"
+  echo "suite=${profile_suite}"
+  echo "profile_repeats=${profile_repeats}"
+  echo "local_opp_root=${local_opp_root}"
+  echo "custom_opapi=${custom_opapi}"
+  echo "ASCEND_CUSTOM_OPP_PATH=${ASCEND_CUSTOM_OPP_PATH}"
+} > "${profile_root}/profile-identity.txt"
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256sum "${custom_opapi}" > "${profile_root}/custom-opapi.sha256"
+fi
+if command -v npu-smi >/dev/null 2>&1; then
+  npu-smi info > "${profile_root}/npu-smi-info.txt" 2>&1 || true
+  npu-smi info -t common -i "${ASCEND_S9_DEVICE_ID:-0}" \
+    > "${profile_root}/npu-smi-common.txt" 2>&1 || true
+  npu-smi info -t board -i "${ASCEND_S9_DEVICE_ID:-0}" \
+    > "${profile_root}/npu-smi-board.txt" 2>&1 || true
 fi
 
 specs=(
@@ -102,25 +156,63 @@ elif [[ "${profile_suite}" == "pipeline" ]]; then
     "fp16-two-sided-8192-one-segment|two-sided-760x8192|float16"
     "fp16-two-sided-8193-two-segments|two-sided-760x8193|float16"
     "fp16-two-sided-10000-two-segments|two-sided-608x10000|float16"
+    "fp16-multi-period-two-segments|multi-period-3x100x9001|float16"
+  )
+elif [[ "${profile_suite}" == "balance" ]]; then
+  # Boundary probes for the 2D scheduler.  8193 is the important transition:
+  # every logical row changes from one segment to one full segment plus tail.
+  specs=(
+    "fp16-two-sided-8192-one-segment|two-sided-760x8192|float16"
+    "fp16-two-sided-8193-two-segments|two-sided-760x8193|float16"
+    "fp16-two-sided-10000-two-segments|two-sided-608x10000|float16"
+    "fp16-multi-period-two-segments|multi-period-3x100x9001|float16"
+  )
+elif [[ "${profile_suite}" == "core" ]]; then
+  # Compile this suite with different INNER_RUN core caps.  The first two
+  # probes expose launch/scheduling overhead; the latter two represent enough
+  # rows and bytes to benefit from wider core parallelism.
+  specs=(
+    "fp16-two-sided-1row-core|two-sided-40x3072|float16"
+    "fp16-two-sided-2rows-core|two-sided-80x3072|float16"
+    "fp16-two-sided-51rows-core|two-sided-2024x3072|float16"
+    "fp16-two-sided-3000-padding|two-sided-2024x3000|float16"
+  )
+elif [[ "${profile_suite}" == "mte3" ]]; then
+  # Compile this suite with MTE3 batch rows 1/4/8.  Include an aligned control
+  # and both scalar-contiguous orientations of the non-aligned 3000 path.
+  specs=(
+    "fp16-two-sided-3000-padding|two-sided-2024x3000|float16"
+    "fp16-reverse-two-sided-3000-padding|reverse-two-sided-2024x3000|float16"
+    "fp16-two-sided-3072-control|two-sided-2024x3072|float16"
   )
 fi
 
 for spec in "${specs[@]}"; do
   IFS='|' read -r label benchmark_case dtype <<<"${spec}"
-  profile_out="${profile_root}/${label}"
-  profile_log="${profile_root}/${label}.log"
   application="python3 ${repo_root}/operators/greater/tests/benchmark_large_shapes.py --case ${benchmark_case} --dtype ${dtype} --warmup 0 --iterations 1"
 
-  echo "profiling ${label}: case=${benchmark_case} dtype=${dtype}"
-  (
-    cd "${case_dir}"
-    msprof op \
-      --application="${application}" \
-      --kernel-name=Greater \
-      --launch-count=1 \
-      --aic-metrics=PipeUtilization \
-      --output="${profile_out}"
-  ) 2>&1 | tee "${profile_log}"
+  for repeat in $(seq 1 "${profile_repeats}"); do
+    profile_out="${profile_root}/${label}/repeat-${repeat}"
+    profile_log="${profile_root}/${label}/repeat-${repeat}.log"
+    mkdir -p "$(dirname "${profile_log}")"
+    echo "profiling ${label}: case=${benchmark_case} dtype=${dtype} repeat=${repeat}/${profile_repeats}"
+    (
+      cd "${case_dir}"
+      msprof op \
+        --application="${application}" \
+        --kernel-name=Greater \
+        --launch-count=1 \
+        --aic-metrics=PipeUtilization \
+        --output="${profile_out}"
+    ) 2>&1 | tee "${profile_log}"
+
+    loaded_opapi=$(awk -F= '/^custom_opapi=/ {value=$2} END {print value}' \
+      "${profile_log}")
+    if [[ -z "${loaded_opapi}" || \
+          "$(realpath "${loaded_opapi}")" != "$(realpath "${custom_opapi}")" ]]; then
+      echo "profile loaded an unexpected custom op-api: ${loaded_opapi:-missing}" >&2
+      exit 1
+    fi
 
   task_duration=$(awk -F': *' \
     '/^[[:space:]]*Task Duration\(us\):/ {value=$2} END {print value}' \
@@ -155,11 +247,12 @@ for spec in "${specs[@]}"; do
     exit 1
   fi
 
-  python3 - \
+    python3 - \
     "${pipe_csv}" "${summary_csv}" "${label}" "${benchmark_case}" \
     "${dtype}" "${task_duration}" "${block_dim}" "${timestamp}" \
-    "${commit}" "${state}" "${kernel_name}" "${tiling_key}" \
-    "${output_elements}" <<'PY'
+    "${commit}" "${state}" "${experiment_label}" \
+    "${kernel_name}" "${tiling_key}" \
+    "${output_elements}" "${repeat}" <<'PY'
 import csv
 import statistics
 import sys
@@ -176,9 +269,11 @@ from pathlib import Path
     timestamp,
     commit,
     state,
+    experiment,
     kernel_name,
     tiling_key,
     output_elements,
+    repeat,
 ) = sys.argv[1:]
 
 with Path(pipe_path).open(newline="", encoding="utf-8-sig") as file:
@@ -226,6 +321,8 @@ fieldnames = [
     "timestamp_utc",
     "commit",
     "worktree",
+    "experiment",
+    "repeat",
     "label",
     "case",
     "dtype",
@@ -266,6 +363,8 @@ with summary.open("a", newline="", encoding="utf-8") as file:
             "timestamp_utc": timestamp,
             "commit": commit,
             "worktree": state,
+            "experiment": experiment,
+            "repeat": repeat,
             "label": label,
             "case": benchmark_case,
             "dtype": dtype,
@@ -324,15 +423,21 @@ with summary.open("a", newline="", encoding="utf-8") as file:
         }
     )
 PY
+  done
 done
 
+median_summary_csv="${profile_root}/profile-summary-medians.csv"
+python3 "${repo_root}/scripts/summarize-greater-repeats.py" \
+  "${summary_csv}" "${median_summary_csv}" "${profile_repeats}"
+
 echo
-echo "${profile_suite} profile summary: ${summary_csv}"
+echo "${profile_suite} raw profile summary: ${summary_csv}"
+echo "${profile_suite} median profile summary: ${median_summary_csv}"
 if [[ "${profile_suite}" == "pipeline" ]]; then
-  python3 "${repo_root}/scripts/summarize-greater-pipeline.py" "${summary_csv}" \
-    | tee "${summary_csv%.csv}.md"
+  python3 "${repo_root}/scripts/summarize-greater-pipeline.py" \
+    "${median_summary_csv}" | tee "${median_summary_csv%.csv}.md"
 fi
-python3 - "${summary_csv}" <<'PY'
+python3 - "${median_summary_csv}" <<'PY'
 import csv
 import sys
 
@@ -341,16 +446,19 @@ with open(sys.argv[1], newline="", encoding="utf-8") as file:
 
 print(
     f"{'label':24s} {'task_us':>12s} {'block':>6s} "
-    f"{'scalar_mean':>12s} {'mte2_mean':>11s} {'vec_mean':>10s}"
+    f"{'spread':>9s} {'scalar_mean':>12s} {'mte2_mean':>11s} "
+    f"{'vec_mean':>10s} {'mte3_mean':>10s}"
 )
 for row in rows:
     print(
         f"{row['label']:24s} "
         f"{float(row['task_duration_us']):12.3f} "
         f"{row['block_dim']:>6s} "
+        f"{float(row['aiv_core_spread_over_mean'] or 0):9.3f} "
         f"{float(row['aiv_scalar_time_mean_us'] or 0):12.3f} "
         f"{float(row['aiv_mte2_time_mean_us'] or 0):11.3f} "
-        f"{float(row['aiv_vec_time_mean_us'] or 0):10.3f}"
+        f"{float(row['aiv_vec_time_mean_us'] or 0):10.3f} "
+        f"{float(row['aiv_mte3_time_mean_us'] or 0):10.3f}"
     )
 PY
 

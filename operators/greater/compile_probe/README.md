@@ -1,7 +1,7 @@
 # Greater kernel compile probe
 
-This target compiles and instantiates the author's current `Greater<float>`
-implementation without requiring `op_host/greater.cpp` or
+This target compiles and instantiates the author's current `KernelGreater`
+generic path for FP16, FP32, BF16, INT32, and INT8 without requiring `op_host/greater.cpp` or
 `op_host/greater_tiling.h`. It is a compiler diagnostic target, not a runnable
 operator and not a submission artifact.
 
@@ -12,7 +12,7 @@ source /usr/local/Ascend/cann-8.5.0/set_env.sh
 ./scripts/build-kernel-probe.sh
 ```
 
-The output object is written below:
+The output objects are written below:
 
 ```text
 build/greater-probe-Ascend910B2C/out/fatbin/greater_compile_probe/
@@ -36,4 +36,3 @@ scripts/build-kernel-probe.sh
 operators/greater/compile_probe/
 operators/greater/op_kernel/greater.cpp
 ```
-

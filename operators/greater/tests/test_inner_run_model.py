@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import random
 import unittest
 from dataclasses import dataclass
 from typing import Optional
@@ -75,6 +76,17 @@ def broadcast_metadata(
         self_stride.append(self_step if self_dim == output_dim else 0)
         other_stride.append(other_step if other_dim == output_dim else 0)
     return tuple(output), tuple(self_stride), tuple(other_stride)
+
+
+def is_flat_one_to_one(
+    self_shape: tuple[int, ...], other_shape: tuple[int, ...]
+) -> bool:
+    """Mirror the no-expansion alias classification in ClassifyBroadcastPattern."""
+    output, _, _ = broadcast_metadata(self_shape, other_shape)
+    total = math.prod(output)
+    return self_shape == other_shape or (
+        math.prod(self_shape) == total and math.prod(other_shape) == total
+    )
 
 
 def derive_inner_run(
@@ -142,27 +154,26 @@ def scheduled_ranges(
     tile_length: int,
     rows_per_tile: int,
     block_count: int,
+    row_tile_count: Optional[int] = None,
 ) -> list[tuple[int, int]]:
+    del rows_per_tile
     segments = math.ceil(metadata.run_length / tile_length)
-    row_tiles = math.ceil(metadata.period_rows / rows_per_tile)
-    unit_count = metadata.period_count * row_tiles * segments
-    block_count = min(block_count, unit_count)
+    block_count = min(
+        block_count,
+        row_tile_count or metadata.run_count,
+        metadata.run_count,
+    )
     ranges: list[tuple[int, int]] = []
     for block_index in range(block_count):
-        units_per_block, extra = divmod(unit_count, block_count)
-        begin = block_index * units_per_block + min(block_index, extra)
-        count = units_per_block + int(block_index < extra)
-        for unit in range(begin, begin + count):
-            period, within_period = divmod(unit, row_tiles * segments)
-            row_tile, segment = divmod(within_period, segments)
-            row_begin = row_tile * rows_per_tile
-            row_count = min(rows_per_tile, metadata.period_rows - row_begin)
-            run_begin = period * metadata.period_rows + row_begin
-            segment_offset = segment * tile_length
-            length = min(
-                tile_length, metadata.run_length - segment_offset
-            )
-            for row in range(row_count):
+        rows_per_block, extra = divmod(metadata.run_count, block_count)
+        run_begin = block_index * rows_per_block + min(block_index, extra)
+        row_count = rows_per_block + int(block_index < extra)
+        for row in range(row_count):
+            for segment in range(segments):
+                segment_offset = segment * tile_length
+                length = min(
+                    tile_length, metadata.run_length - segment_offset
+                )
                 offset = (
                     (run_begin + row) * metadata.run_length
                     + segment_offset
@@ -171,22 +182,47 @@ def scheduled_ranges(
     return ranges
 
 
+def block_workloads(
+    metadata: RunMetadata,
+    tile_length: int,
+    row_tile_count: int,
+    block_count: int,
+) -> list[int]:
+    del tile_length
+    block_count = min(block_count, row_tile_count, metadata.run_count)
+    workloads = []
+    for block_index in range(block_count):
+        rows_per_block, extra = divmod(metadata.run_count, block_count)
+        rows = rows_per_block + int(block_index < extra)
+        workloads.append(rows * metadata.run_length)
+    return workloads
+
+
 def choose_rows_per_tile(
     metadata: RunMetadata,
     tile_length: int,
     available_cores: int,
 ) -> int:
-    segments = math.ceil(metadata.run_length / tile_length)
     size_limited_cores = max(
         math.prod(metadata.output_shape) // tile_length, 1
     )
     target_parallelism = min(available_cores, size_limited_cores)
-    base_units = metadata.period_count * segments
-    desired_row_tiles = min(
-        metadata.period_rows,
-        max(math.ceil(target_parallelism / base_units), 1),
+    desired_row_tiles = max(
+        min(metadata.run_count, target_parallelism), 1
     )
-    return math.ceil(metadata.period_rows / desired_row_tiles)
+    return math.ceil(metadata.run_count / desired_row_tiles)
+
+
+def choose_row_tile_count(
+    metadata: RunMetadata,
+    tile_length: int,
+    available_cores: int,
+) -> int:
+    size_limited_cores = max(
+        math.prod(metadata.output_shape) // tile_length, 1
+    )
+    target_parallelism = min(available_cores, size_limited_cores)
+    return max(min(metadata.run_count, target_parallelism), 1)
 
 
 def choose_inner_run_tile_length(
@@ -197,6 +233,26 @@ def choose_inner_run_tile_length(
     vector_elements = VECTOR_BYTES // type_size
     logical = min(total_length, max_elements, run_length)
     return math.ceil(logical / vector_elements) * vector_elements
+
+
+def mte3_next_source_row(
+    valid_bytes: int, output_row_pitch: int
+) -> int:
+    """Model VECOUT->GM DataCopyPad source stepping in bytes."""
+    padded_block = math.ceil(valid_bytes / 32) * 32
+    src_stride_blocks = (output_row_pitch - padded_block) // 32
+    return padded_block + src_stride_blocks * 32
+
+
+def compare_scalar_ub_bytes(
+    tile_length: int, type_size: int, output_batch_rows: int
+) -> int:
+    """Model buffers live in the FP16/FP32 scalar-contiguous key-9 path."""
+    input_queue = tile_length * type_size
+    output_queue = math.ceil(tile_length / 32) * 32 * output_batch_rows
+    mask = math.ceil(math.ceil(tile_length / 8) / 32) * 32
+    ones_and_select = 2 * tile_length * 2
+    return input_queue + output_queue + mask + ones_and_select
 
 
 def broadcast_offset(
@@ -248,6 +304,11 @@ class InnerRunModelTest(unittest.TestCase):
         self.assert_run((2, 1, 4), (1, 3, 1), 4, (CONTIGUOUS, SCALAR))
         self.assert_run((5,), (2, 3, 1), 5, (CONTIGUOUS, SCALAR))
 
+    def test_shape_alias_without_expansion_stays_flat_multicore(self) -> None:
+        self.assertTrue(is_flat_one_to_one((1, 16385), (16385,)))
+        self.assertTrue(is_flat_one_to_one((2, 3), (1, 2, 3)))
+        self.assertFalse(is_flat_one_to_one((1, 16385), (40, 1)))
+
     def test_inner_run_tile_is_capped_before_alignment(self) -> None:
         total = 2024 * 3000
         self.assertEqual(
@@ -263,6 +324,19 @@ class InnerRunModelTest(unittest.TestCase):
             choose_inner_run_tile_length(3 * 9001, 9001, type_size=2),
             8192,
         )
+
+    def test_non_aligned_mte3_row_stride_reaches_next_ub_slot(self) -> None:
+        # 3000B is padded to 3008B by DataCopyPad.  srcStride=2 then skips
+        # another 64B, reaching the next 3072B-aligned output slot exactly.
+        self.assertEqual(mte3_next_source_row(3000, 3072), 3072)
+        self.assertEqual(mte3_next_source_row(3072, 3072), 3072)
+
+    def test_compare_scalar_mte3_batch_ub_budget(self) -> None:
+        # Static model only: the target compiler report remains authoritative.
+        # Worst enabled batch is FP16 tile=8192, one live input queue, eight
+        # bool output rows, packed mask, and two half materialization buffers.
+        self.assertEqual(compare_scalar_ub_bytes(8192, 2, 8), 115712)
+        self.assertLess(compare_scalar_ub_bytes(8192, 2, 8), 128 * 1024)
 
     def test_pipeline_probe_scheduler_geometry(self) -> None:
         # Aligned N=3072 makes rows map cleanly to 40 AIVs.  This gives the
@@ -281,9 +355,9 @@ class InnerRunModelTest(unittest.TestCase):
             )
 
         # 8192 and 8193 have nearly equal element counts but cross from one
-        # segment to two.  With 760 rows both produce 40 work units; the 8193
-        # units alternate between one full and one one-element segment.  This
-        # intentionally exposes the current unit-count load balancer.
+        # segment to two.  Row tiling must stay identical: each core receives
+        # one row group, and the 8193 case gives that core both full and tail
+        # segments instead of splitting them across heavy/light cores.
         one_segment = derive_inner_run((760, 1), (1, 8192))
         two_segments = derive_inner_run((760, 1), (1, 8193))
         assert one_segment is not None and two_segments is not None
@@ -291,9 +365,72 @@ class InnerRunModelTest(unittest.TestCase):
         two_tile = choose_inner_run_tile_length(760 * 8193, 8193, 2)
         self.assertEqual((one_tile, two_tile), (8192, 8192))
         self.assertEqual(choose_rows_per_tile(one_segment, one_tile, 40), 19)
-        self.assertEqual(choose_rows_per_tile(two_segments, two_tile, 40), 38)
+        self.assertEqual(choose_rows_per_tile(two_segments, two_tile, 40), 19)
+        self.assertEqual(
+            choose_row_tile_count(two_segments, two_tile, 40), 40
+        )
         self.assertEqual(math.ceil(760 / 19), 40)
-        self.assertEqual(math.ceil(760 / 38) * 2, 40)
+        self.assertEqual(math.ceil(760 / 19), 40)
+        workloads = block_workloads(
+            two_segments,
+            two_tile,
+            row_tile_count=40,
+            block_count=40,
+        )
+        self.assertEqual(len(set(workloads)), 1)
+
+        # 608 / 40 is not integral. Quotient/remainder row groups keep all 40
+        # cores active and bound the load difference to one complete row.
+        two_large_segments = derive_inner_run((608, 1), (1, 10000))
+        assert two_large_segments is not None
+        large_tile = choose_inner_run_tile_length(608 * 10000, 10000, 2)
+        large_workloads = block_workloads(
+            two_large_segments,
+            large_tile,
+            row_tile_count=40,
+            block_count=40,
+        )
+        self.assertEqual(len(large_workloads), 40)
+        self.assertLessEqual(
+            max(large_workloads) - min(large_workloads),
+            two_large_segments.run_length,
+        )
+
+    def test_multi_period_multi_segment_scheduler_balances_complete_rows(
+        self,
+    ) -> None:
+        # This shape is the regression for the old segment-work-unit model:
+        # periodCount=3 and two unequal segments produced 63,007..137,544
+        # elements/core. Complete-row scheduling keeps every row's full/tail
+        # together and bounds the difference to one 9,001-element row.
+        metadata = derive_inner_run((3, 1, 9001), (1, 100, 1))
+        self.assertIsNotNone(metadata)
+        assert metadata is not None
+        tile_length = choose_inner_run_tile_length(
+            math.prod(metadata.output_shape), metadata.run_length, 2
+        )
+        self.assertEqual(metadata.period_count, 3)
+        self.assertEqual(math.ceil(metadata.run_length / tile_length), 2)
+        row_tiles = choose_row_tile_count(metadata, tile_length, 40)
+        workloads = block_workloads(
+            metadata, tile_length, row_tiles, block_count=40
+        )
+        self.assertEqual(len(workloads), 40)
+        self.assertLessEqual(
+            max(workloads) - min(workloads), metadata.run_length
+        )
+
+        covered = [0] * math.prod(metadata.output_shape)
+        for begin, end in scheduled_ranges(
+            metadata,
+            tile_length=tile_length,
+            rows_per_tile=choose_rows_per_tile(metadata, tile_length, 40),
+            block_count=40,
+            row_tile_count=row_tiles,
+        ):
+            for index in range(begin, end):
+                covered[index] += 1
+        self.assertTrue(all(count == 1 for count in covered))
 
     def test_outer_period_metadata(self) -> None:
         cases = (
@@ -355,6 +492,9 @@ class InnerRunModelTest(unittest.TestCase):
                 tile_length=4096,
                 rows_per_tile=rows_per_tile,
                 block_count=40,
+                row_tile_count=choose_row_tile_count(
+                    metadata, tile_length=4096, available_cores=40
+                ),
             )
             covered = [0] * math.prod(metadata.output_shape)
             for begin, end in ranges:
@@ -376,13 +516,56 @@ class InnerRunModelTest(unittest.TestCase):
         rows_per_tile = choose_rows_per_tile(
             metadata, tile_length=4096, available_cores=40
         )
-        new_units = (
-            metadata.period_count
-            * math.ceil(metadata.period_rows / rows_per_tile)
-            * math.ceil(metadata.run_length / 4096)
+        new_units = choose_row_tile_count(
+            metadata, tile_length=4096, available_cores=40
         )
         self.assertEqual(old_units, 2024)
         self.assertEqual(new_units, 40)
+
+    def test_rank8_and_seeded_random_scheduler_is_exact(self) -> None:
+        cases = [
+            (
+                (2, 1, 2, 1, 2, 1, 2, 1),
+                (1, 3, 1, 3, 1, 3, 1, 5),
+            )
+        ]
+        rng = random.Random(20260814)
+        for _ in range(200):
+            rank = rng.randint(2, 8)
+            output = tuple(rng.randint(1, 3) for _ in range(rank - 1)) + (
+                rng.randint(2, 9),
+            )
+            self_shape = tuple(
+                dim if rng.randrange(2) else 1 for dim in output
+            )
+            other_shape = tuple(
+                dim if rng.randrange(2) else 1 for dim in output
+            )
+            cases.append((self_shape, other_shape))
+
+        checked = 0
+        for self_shape, other_shape in cases:
+            metadata = derive_inner_run(self_shape, other_shape)
+            if metadata is None:
+                continue
+            total = math.prod(metadata.output_shape)
+            tile_length = min(8, metadata.run_length)
+            row_tiles = choose_row_tile_count(metadata, tile_length, 8)
+            covered = [0] * total
+            for begin, end in scheduled_ranges(
+                metadata,
+                tile_length=tile_length,
+                rows_per_tile=choose_rows_per_tile(
+                    metadata, tile_length, 8
+                ),
+                block_count=8,
+                row_tile_count=row_tiles,
+            ):
+                for index in range(begin, end):
+                    covered[index] += 1
+            self.assertTrue(all(count == 1 for count in covered))
+            checked += 1
+        self.assertGreater(checked, 100)
 
     def test_run_address_formula_matches_general_broadcast(self) -> None:
         shapes = (
@@ -469,6 +652,63 @@ class InnerRunModelTest(unittest.TestCase):
                         ),
                     )
 
+    def test_core_ranges_split_at_period_boundaries(self) -> None:
+        # Model ProcessInnerRunBroadcast exactly when a quotient/remainder
+        # core range starts midway through a period and later crosses one or
+        # more period boundaries.
+        shapes = (
+            ((3, 1, 9001), (1, 100, 1)),
+            ((5,), (2, 3, 1)),
+            ((2024, 30, 100), (2024, 1, 100)),
+        )
+        for self_shape, other_shape in shapes:
+            metadata = derive_inner_run(self_shape, other_shape)
+            self.assertIsNotNone(metadata)
+            assert metadata is not None
+            block_count = min(40, metadata.run_count)
+            rows_per_block, extra = divmod(metadata.run_count, block_count)
+            for block in range(block_count):
+                run_index = (
+                    block * rows_per_block + min(block, extra)
+                )
+                run_end = run_index + rows_per_block + int(block < extra)
+                while run_index < run_end:
+                    row_in_period = run_index % metadata.period_rows
+                    row_count = min(
+                        run_end - run_index,
+                        metadata.period_rows - row_in_period,
+                    )
+                    output_offset = run_index * metadata.run_length
+                    self_base = broadcast_offset(
+                        output_offset,
+                        metadata.output_shape,
+                        metadata.self_stride,
+                    )
+                    other_base = broadcast_offset(
+                        output_offset,
+                        metadata.output_shape,
+                        metadata.other_stride,
+                    )
+                    for row in range(row_count):
+                        current = (run_index + row) * metadata.run_length
+                        self.assertEqual(
+                            self_base + row * metadata.self_step,
+                            broadcast_offset(
+                                current,
+                                metadata.output_shape,
+                                metadata.self_stride,
+                            ),
+                        )
+                        self.assertEqual(
+                            other_base + row * metadata.other_step,
+                            broadcast_offset(
+                                current,
+                                metadata.output_shape,
+                                metadata.other_stride,
+                            ),
+                        )
+                    run_index += row_count
+
     def test_period_model_exhaustive_small_shapes(self) -> None:
         shapes: list[tuple[int, ...]] = [()]
         for rank in range(1, 5):
@@ -544,6 +784,9 @@ class InnerRunModelTest(unittest.TestCase):
                     tile_length=8,
                     rows_per_tile=rows_per_tile,
                     block_count=8,
+                    row_tile_count=choose_row_tile_count(
+                        metadata, tile_length=8, available_cores=8
+                    ),
                 ):
                     for index in range(begin, end):
                         covered[index] += 1
