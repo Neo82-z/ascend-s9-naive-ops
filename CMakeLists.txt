@@ -32,11 +32,22 @@ option(
   "Enable the path-local Greater INNER_RUN double-buffer experiment"
   OFF
 )
+option(
+  ASCEND_S9_GREATER_SCALAR_ROW_BATCH
+  "Batch varying scalar/contiguous Greater INNER_RUN rows in UB"
+  OFF
+)
 
 if(ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER)
   set(ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER_VALUE 1)
 else()
   set(ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER_VALUE 0)
+endif()
+
+if(ASCEND_S9_GREATER_SCALAR_ROW_BATCH)
+  set(ASCEND_S9_GREATER_SCALAR_ROW_BATCH_VALUE 1)
+else()
+  set(ASCEND_S9_GREATER_SCALAR_ROW_BATCH_VALUE 0)
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AscendS9Operators.cmake")

@@ -106,6 +106,30 @@ CASES = {
             "inner-run(both-contiguous)",
         ),
         BenchmarkCase(
+            "scalar-row-middle-2024x30x100",
+            (2024, 30, 1),
+            (1, 30, 100),
+            "inner-run(self-scalar-strip,other-row-contiguous)",
+        ),
+        BenchmarkCase(
+            "reverse-scalar-row-middle-2024x30x100",
+            (1, 30, 100),
+            (2024, 30, 1),
+            "inner-run(self-row-contiguous,other-scalar-strip)",
+        ),
+        BenchmarkCase(
+            "scalar-row-long-256x8x3000",
+            (256, 8, 1),
+            (1, 8, 3000),
+            "inner-run(self-scalar-strip,other-row-contiguous;long-run)",
+        ),
+        BenchmarkCase(
+            "reverse-scalar-row-long-256x8x3000",
+            (1, 8, 3000),
+            (256, 8, 1),
+            "inner-run(self-row-contiguous,other-scalar-strip;long-run)",
+        ),
+        BenchmarkCase(
             "two-sided-2024x3000",
             (2024, 1),
             (1, 3000),
@@ -190,6 +214,10 @@ CASE2_DIAGNOSTIC_CASES = (
     "reverse-column-2024x3000",
     "middle-axis-2024x30x100",
     "reverse-middle-axis-2024x30x100",
+    "scalar-row-middle-2024x30x100",
+    "reverse-scalar-row-middle-2024x30x100",
+    "scalar-row-long-256x8x3000",
+    "reverse-scalar-row-long-256x8x3000",
     "two-sided-2024x3000",
     "reverse-two-sided-2024x3000",
 )

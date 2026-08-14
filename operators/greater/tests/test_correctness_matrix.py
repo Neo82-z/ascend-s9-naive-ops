@@ -105,6 +105,9 @@ BROADCAST_CASES = (
     MatrixCase("inner-run-other-scalar-3000", (1, 3000), (5, 1)),
     MatrixCase("middle-axis-broadcast", (2, 3, 17), (2, 1, 17)),
     MatrixCase("reverse-middle-axis-broadcast", (2, 1, 17), (2, 3, 17)),
+    # key 12/13 when scalar-row-batch is ON; key 9 remains the fallback.
+    MatrixCase("scalar-row-middle", (32, 8, 1), (1, 8, 17)),
+    MatrixCase("reverse-scalar-row-middle", (1, 8, 17), (32, 8, 1)),
     # A run longer than one UB tile must be split into independent segments;
     # the scheduler should still cover every output exactly once.
     MatrixCase("long-two-sided-inner-run", (3, 1), (1, 9001)),
