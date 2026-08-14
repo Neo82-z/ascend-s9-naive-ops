@@ -315,7 +315,8 @@ public:
                         validLength,
                         INNER_RUN_CONTIGUOUS);
                 otherQueue.EnQue(otherProduced);
-                AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
+                AscendC::LocalTensor<T> otherLocal =
+                    otherQueue.template DeQue<T>();
                 ComputeLoadedScalar<true>(
                     otherLocal, selfScalar, computeLength);
                 CopyOut(offset, validLength);
@@ -364,7 +365,8 @@ public:
                         validLength,
                         INNER_RUN_CONTIGUOUS);
                 selfQueue.EnQue(selfProduced);
-                AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
+                AscendC::LocalTensor<T> selfLocal =
+                    selfQueue.template DeQue<T>();
                 ComputeLoadedScalar<false>(
                     selfLocal, otherScalar, computeLength);
                 CopyOut(offset, validLength);
@@ -608,7 +610,7 @@ public:
                 validLength,
                 selfInnerRunMode);
         selfQueue.EnQue(selfProduced);
-        AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
+        AscendC::LocalTensor<T> selfLocal = selfQueue.template DeQue<T>();
         uint64_t rowOtherBase = otherRunBase;
         uint64_t rowOutputOffset = segmentOutputOffset;
         for (uint64_t row = 0; row < rowCount; ++row) {
@@ -620,7 +622,7 @@ public:
                     otherInnerRunMode);
             otherQueue.EnQue(otherProduced);
             AscendC::LocalTensor<T> otherLocal =
-                otherQueue.DeQue<T>();
+                otherQueue.template DeQue<T>();
             ComputeInnerRunRow(
                 selfLocal,
                 otherLocal,
@@ -661,7 +663,7 @@ public:
                 validLength,
                 otherInnerRunMode);
         otherQueue.EnQue(otherProduced);
-        AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.template DeQue<T>();
         uint64_t rowSelfBase = selfRunBase;
         uint64_t rowOutputOffset = segmentOutputOffset;
         for (uint64_t row = 0; row < rowCount; ++row) {
@@ -673,7 +675,7 @@ public:
                     selfInnerRunMode);
             selfQueue.EnQue(selfProduced);
             AscendC::LocalTensor<T> selfLocal =
-                selfQueue.DeQue<T>();
+                selfQueue.template DeQue<T>();
             ComputeInnerRunRow(
                 selfLocal,
                 otherLocal,
@@ -704,7 +706,7 @@ public:
                 validLength,
                 selfInnerRunMode);
         selfQueue.EnQue(selfProduced);
-        AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
+        AscendC::LocalTensor<T> selfLocal = selfQueue.template DeQue<T>();
 
         AscendC::LocalTensor<T> firstOtherProduced =
             AllocOtherInnerRunInput(
@@ -730,7 +732,7 @@ public:
                 otherRunBase += otherPeriodRowStep;
             }
 
-            AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
+            AscendC::LocalTensor<T> otherLocal = otherQueue.template DeQue<T>();
             ComputeLoadedInputs(
                 selfLocal, otherLocal, computeLength);
             otherQueue.FreeTensor(otherLocal);
@@ -756,7 +758,7 @@ public:
                 validLength,
                 otherInnerRunMode);
         otherQueue.EnQue(otherProduced);
-        AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.template DeQue<T>();
 
         AscendC::LocalTensor<T> firstSelfProduced =
             AllocSelfInnerRunInput(
@@ -782,7 +784,7 @@ public:
                 selfRunBase += selfPeriodRowStep;
             }
 
-            AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
+            AscendC::LocalTensor<T> selfLocal = selfQueue.template DeQue<T>();
             ComputeLoadedInputs(
                 selfLocal, otherLocal, computeLength);
             selfQueue.FreeTensor(selfLocal);
@@ -816,8 +818,8 @@ public:
                     otherInnerRunMode);
             selfQueue.EnQue(selfProduced);
             otherQueue.EnQue(otherProduced);
-            AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
-            AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
+            AscendC::LocalTensor<T> selfLocal = selfQueue.template DeQue<T>();
+            AscendC::LocalTensor<T> otherLocal = otherQueue.template DeQue<T>();
             ComputeInnerRunRow(
                 selfLocal,
                 otherLocal,
@@ -939,8 +941,8 @@ private:
     {
         // AllocTensor 从队列池取得 UB tensor；EnQue 表示 MTE2 已生产完成，
         // 后续 Compute 通过 DeQue 消费。TQue 会表达所需的流水依赖。
-        AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
-        AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> selfLocal = selfQueue.template AllocTensor<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.template AllocTensor<T>();
 
         AscendC::DataCopy(selfLocal, selfGm[blockOffset], tileLength);
         AscendC::DataCopy(otherLocal, otherGm[blockOffset], tileLength);
@@ -951,8 +953,8 @@ private:
 
     __aicore__ inline void CopyIn(uint64_t offset, uint32_t validLength)
     {
-        AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
-        AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> selfLocal = selfQueue.template AllocTensor<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.template AllocTensor<T>();
 
         AscendC::DataCopyExtParams copyParams{
             1,
@@ -976,8 +978,8 @@ private:
         uint64_t offset,
         uint32_t validLength)
     {
-        AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
-        AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> selfLocal = selfQueue.template AllocTensor<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.template AllocTensor<T>();
 
         // Scalar 值只从 GM 读取一次。常规类型由 Vector Duplicate 展开，
         // int8_t 则由 FillBroadcastScalar 的精确保底路径填充。
@@ -1000,8 +1002,8 @@ private:
         uint64_t offset,
         uint32_t validLength)
     {
-        AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
-        AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> selfLocal = selfQueue.template AllocTensor<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.template AllocTensor<T>();
 
         AscendC::DataCopyExtParams copyParams{
             1,
@@ -1057,8 +1059,8 @@ private:
         uint64_t offset,
         uint32_t validLength)
     {
-        AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
-        AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> selfLocal = selfQueue.template AllocTensor<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.template AllocTensor<T>();
 
         CopyFlatRepeat(selfLocal, selfGm, offset, validLength, selfLength);
         AscendC::DataCopyExtParams copyParams{
@@ -1079,8 +1081,8 @@ private:
         uint64_t offset,
         uint32_t validLength)
     {
-        AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
-        AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> selfLocal = selfQueue.template AllocTensor<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.template AllocTensor<T>();
 
         AscendC::DataCopyExtParams copyParams{
             1,
@@ -1102,8 +1104,8 @@ private:
         uint64_t sourceOffset,
         uint32_t validLength)
     {
-        AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
-        AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> selfLocal = selfQueue.template AllocTensor<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.template AllocTensor<T>();
 
         AscendC::DataCopyExtParams copyParams{
             1,
@@ -1127,8 +1129,8 @@ private:
         uint64_t sourceOffset,
         uint32_t validLength)
     {
-        AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
-        AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> selfLocal = selfQueue.template AllocTensor<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.template AllocTensor<T>();
 
         AscendC::DataCopyExtParams copyParams{
             1,
@@ -1167,8 +1169,8 @@ private:
         uint64_t offset,
         uint32_t validLength)
     {
-        AscendC::LocalTensor<T> selfLocal = selfQueue.AllocTensor<T>();
-        AscendC::LocalTensor<T> otherLocal = otherQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> selfLocal = selfQueue.template AllocTensor<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.template AllocTensor<T>();
 
         for (uint32_t i = 0; i < tileLength; ++i) {
             if (i < validLength) {
@@ -1227,7 +1229,7 @@ private:
         uint32_t validLength,
         uint32_t mode)
     {
-        AscendC::LocalTensor<T> local = selfQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> local = selfQueue.template AllocTensor<T>();
         LoadInnerRunInput(
             local, selfGm, runBase, segmentOffset, validLength, mode);
         return local;
@@ -1239,7 +1241,7 @@ private:
         uint32_t validLength,
         uint32_t mode)
     {
-        AscendC::LocalTensor<T> local = otherQueue.AllocTensor<T>();
+        AscendC::LocalTensor<T> local = otherQueue.template AllocTensor<T>();
         LoadInnerRunInput(
             local, otherGm, runBase, segmentOffset, validLength, mode);
         return local;
@@ -1266,7 +1268,7 @@ private:
                     validLength,
                     INNER_RUN_CONTIGUOUS);
             otherQueue.EnQue(otherProduced);
-            AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
+            AscendC::LocalTensor<T> otherLocal = otherQueue.template DeQue<T>();
             // 实验性二维 MTE3 是显式 fast path；任何条件不满足都立即
             // 落回下面逐行 CopyOut 的稳定路径。
             if (CanUseBatchedMte3FastPath(validLength)) {
@@ -1302,7 +1304,7 @@ private:
                     validLength,
                     INNER_RUN_CONTIGUOUS);
             otherQueue.EnQue(otherProduced);
-            AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
+            AscendC::LocalTensor<T> otherLocal = otherQueue.template DeQue<T>();
             const T selfScalar = selfGm.GetValue(selfRunBase);
             ComputeLoadedScalar<true>(
                 otherLocal,
@@ -1335,7 +1337,7 @@ private:
                     validLength,
                     INNER_RUN_CONTIGUOUS);
             selfQueue.EnQue(selfProduced);
-            AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
+            AscendC::LocalTensor<T> selfLocal = selfQueue.template DeQue<T>();
             if (CanUseBatchedMte3FastPath(validLength)) {
                 ProcessBatchedMte3ScalarRows<false>(
                     selfLocal,
@@ -1369,7 +1371,7 @@ private:
                     validLength,
                     INNER_RUN_CONTIGUOUS);
             selfQueue.EnQue(selfProduced);
-            AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
+            AscendC::LocalTensor<T> selfLocal = selfQueue.template DeQue<T>();
             const T otherScalar = otherGm.GetValue(otherRunBase);
             ComputeLoadedScalar<false>(
                 selfLocal,
@@ -1400,8 +1402,8 @@ private:
 
     __aicore__ inline void Compute()
     {
-        AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
-        AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
+        AscendC::LocalTensor<T> selfLocal = selfQueue.template DeQue<T>();
+        AscendC::LocalTensor<T> otherLocal = otherQueue.template DeQue<T>();
         ComputeLoadedInputs(selfLocal, otherLocal, tileLength);
         // 输入 LocalTensor 已消费完毕，必须与 AllocTensor 成对释放，才能
         // 让下一 tile 重新使用队列对应的 UB 槽位。
@@ -1417,7 +1419,8 @@ private:
         using Policy = ComparePolicy<T>;
         using ComputeType = typename Policy::ComputeType;
 
-        AscendC::LocalTensor<uint8_t> outputLocal = outputQueue.AllocTensor<uint8_t>();
+        AscendC::LocalTensor<uint8_t> outputLocal =
+            outputQueue.template AllocTensor<uint8_t>();
 
         if constexpr (Policy::USE_EXACT_INT32_VECTOR) {
             ComputeExactInt32Vector(
@@ -1479,7 +1482,7 @@ private:
         uint32_t computeLength)
     {
         AscendC::LocalTensor<uint8_t> outputLocal =
-            outputQueue.AllocTensor<uint8_t>();
+            outputQueue.template AllocTensor<uint8_t>();
         ComputeLoadedScalarTo<ScalarIsSelf>(
             contiguousLocal, scalar, outputLocal, computeLength);
         outputQueue.EnQue(outputLocal);
@@ -1544,7 +1547,7 @@ private:
                     ? remainingRows
                     : innerRunOutputBatchRowCount);
             AscendC::LocalTensor<uint8_t> outputLocal =
-                outputQueue.AllocTensor<uint8_t>();
+                outputQueue.template AllocTensor<uint8_t>();
             for (uint32_t row = 0; row < batchRows; ++row) {
                 const T scalar = ScalarIsSelf
                     ? selfGm.GetValue(scalarOffset)
@@ -1716,7 +1719,8 @@ private:
     {
         // DeQue 等待 Vector 侧产出；DataCopyPad 由 MTE3 将真实长度写回 GM，
         // FreeTensor 与 outputQueue.AllocTensor 成对结束该输出 tile 生命周期。
-        AscendC::LocalTensor<uint8_t> outputLocal = outputQueue.DeQue<uint8_t>();
+        AscendC::LocalTensor<uint8_t> outputLocal =
+            outputQueue.template DeQue<uint8_t>();
         AscendC::DataCopyExtParams copyParams{1, validLength, 0, 0, 0};
         AscendC::DataCopyPad(outputGm[offset], outputLocal, copyParams);
         outputQueue.FreeTensor(outputLocal);
@@ -1728,7 +1732,7 @@ private:
         uint32_t validLength)
     {
         AscendC::LocalTensor<uint8_t> outputLocal =
-            outputQueue.DeQue<uint8_t>();
+            outputQueue.template DeQue<uint8_t>();
         const uint32_t paddedRowBytes =
             AlignUp(validLength, UB_ALIGN_BYTES);
         const uint32_t sourceGapBlocks =
@@ -1747,14 +1751,16 @@ private:
     __aicore__ inline void CopyOutAlignedOneTile()
     {
         AscendC::LocalTensor<uint8_t> outputLocal =
-            outputQueue.DeQue<uint8_t>();
+            outputQueue.template DeQue<uint8_t>();
         AscendC::DataCopy(outputGm[blockOffset], outputLocal, tileLength);
         outputQueue.FreeTensor(outputLocal);
     }
 
 private:
     // 三条 TQue 分别连接 MTE2->Vector 和 Vector->MTE3；TBuf 是只在
-    // Vector 计算阶段使用的临时区，不参与 EnQue/DeQue 生命周期。
+    // Vector 计算阶段使用的临时区，不参与 EnQue/DeQue 生命周期。队列
+    // 深度是类模板参数，因此 TQue 是依赖类型；显式成员模板调用必须写
+    // queue.template AllocTensor/DeQue，才能通过 CANN Clang 的两阶段解析。
     AscendC::TPipe pipe;
     AscendC::TQue<AscendC::TPosition::VECIN, SelfQueueDepth> selfQueue;
     AscendC::TQue<AscendC::TPosition::VECIN, OtherQueueDepth> otherQueue;
