@@ -13,81 +13,31 @@ import itertools
 import math
 import random
 import unittest
-from dataclasses import dataclass
-from typing import Optional
 
+from operators.greater.pattern_model import (
+    CONTIGUOUS,
+    INNER_RUN_KEY as INNER_RUN_TILING_KEY,
+    MAX_INPUT_TILE_BYTES,
+    MIN_BATCH_ROWS as INNER_RUN_DOUBLE_BUFFER_MIN_ROWS,
+    OTHER_SCALAR_ROW_BATCH_KEY,
+    REUSED_OTHER_DOUBLE_BUFFER_KEY,
+    REUSED_SELF_DOUBLE_BUFFER_KEY,
+    SCALAR,
+    SELF_SCALAR_ROW_BATCH_KEY,
+    UB_LIMIT_BYTES as INNER_RUN_DOUBLE_BUFFER_UB_LIMIT,
+    VECTOR_BYTES,
+    RunMetadata,
+    broadcast_metadata,
+    build_pattern_report,
+    core_row_range,
+    derive_inner_run,
+    double_buffer_ub_bytes as inner_run_double_buffer_ub_bytes,
+)
 
-SCALAR = 0
-CONTIGUOUS = 1
-VECTOR_BYTES = 256
-MAX_INPUT_TILE_BYTES = 16 * 1024
-INNER_RUN_TILING_KEY = 9
-INNER_RUN_REUSED_SELF_DOUBLE_BUFFER_TILING_KEY = 10
-INNER_RUN_REUSED_OTHER_DOUBLE_BUFFER_TILING_KEY = 11
-INNER_RUN_DOUBLE_BUFFER_MIN_ROWS = 4
-INNER_RUN_DOUBLE_BUFFER_UB_LIMIT = 128 * 1024
-
-
-@dataclass(frozen=True)
-class RunMetadata:
-    output_shape: tuple[int, ...]
-    self_stride: tuple[int, ...]
-    other_stride: tuple[int, ...]
-    run_length: int
-    run_count: int
-    self_mode: int
-    other_mode: int
-    period_rows: int
-    period_count: int
-    self_step: int
-    other_step: int
-
-
-def contiguous_strides(shape: tuple[int, ...]) -> tuple[int, ...]:
-    result = [0] * len(shape)
-    stride = 1
-    for index in range(len(shape) - 1, -1, -1):
-        result[index] = stride
-        stride *= shape[index]
-    return tuple(result)
-
-
-def broadcast_metadata(
-    self_shape: tuple[int, ...], other_shape: tuple[int, ...]
-) -> tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]:
-    rank = max(len(self_shape), len(other_shape))
-    self_aligned = (1,) * (rank - len(self_shape)) + self_shape
-    other_aligned = (1,) * (rank - len(other_shape)) + other_shape
-    self_raw_stride = (0,) * (
-        rank - len(self_shape)
-    ) + contiguous_strides(self_shape)
-    other_raw_stride = (0,) * (
-        rank - len(other_shape)
-    ) + contiguous_strides(other_shape)
-
-    output = []
-    self_stride = []
-    other_stride = []
-    for self_dim, other_dim, self_step, other_step in zip(
-        self_aligned,
-        other_aligned,
-        self_raw_stride,
-        other_raw_stride,
-    ):
-        if self_dim != other_dim and self_dim != 1 and other_dim != 1:
-            raise ValueError("incompatible broadcast")
-        # Broadcasting chooses the non-1 dimension, not the numeric maximum.
-        # This matters for empty tensors: 0 and 1 broadcast to 0, not 1.
-        if self_dim == other_dim:
-            output_dim = self_dim
-        elif self_dim == 1:
-            output_dim = other_dim
-        else:
-            output_dim = self_dim
-        output.append(output_dim)
-        self_stride.append(self_step if self_dim == output_dim else 0)
-        other_stride.append(other_step if other_dim == output_dim else 0)
-    return tuple(output), tuple(self_stride), tuple(other_stride)
+INNER_RUN_REUSED_OTHER_DOUBLE_BUFFER_TILING_KEY = (
+    REUSED_OTHER_DOUBLE_BUFFER_KEY
+)
+INNER_RUN_REUSED_SELF_DOUBLE_BUFFER_TILING_KEY = REUSED_SELF_DOUBLE_BUFFER_KEY
 
 
 def is_flat_one_to_one(
@@ -98,66 +48,6 @@ def is_flat_one_to_one(
     total = math.prod(output)
     return self_shape == other_shape or (
         math.prod(self_shape) == total and math.prod(other_shape) == total
-    )
-
-
-def derive_inner_run(
-    self_shape: tuple[int, ...], other_shape: tuple[int, ...]
-) -> Optional[RunMetadata]:
-    output, self_stride, other_stride = broadcast_metadata(self_shape, other_shape)
-    suffix = 1
-    self_scalar = self_contiguous = True
-    other_scalar = other_contiguous = True
-    best: Optional[tuple[int, int, int, int]] = None
-
-    for index in range(len(output) - 1, -1, -1):
-        output_dim = output[index]
-        if output_dim > 1:
-            self_scalar &= self_stride[index] == 0
-            self_contiguous &= self_stride[index] == suffix
-            other_scalar &= other_stride[index] == 0
-            other_contiguous &= other_stride[index] == suffix
-        if not (self_scalar or self_contiguous):
-            break
-        if not (other_scalar or other_contiguous):
-            break
-        suffix *= output_dim
-        best = (
-            suffix,
-            CONTIGUOUS if self_contiguous else SCALAR,
-            CONTIGUOUS if other_contiguous else SCALAR,
-            index,
-        )
-
-    if best is None or best[0] <= 1:
-        return None
-    total = math.prod(output)
-    suffix_begin = best[3]
-    outer_axis = next(
-        (
-            index
-            for index in range(suffix_begin - 1, -1, -1)
-            if output[index] > 1
-        ),
-        None,
-    )
-    period_rows = output[outer_axis] if outer_axis is not None else 1
-    self_step = self_stride[outer_axis] if outer_axis is not None else 0
-    other_step = other_stride[outer_axis] if outer_axis is not None else 0
-    run_count = total // best[0]
-    assert run_count % period_rows == 0
-    return RunMetadata(
-        output,
-        self_stride,
-        other_stride,
-        best[0],
-        run_count,
-        best[1],
-        best[2],
-        period_rows,
-        run_count // period_rows,
-        self_step,
-        other_step,
     )
 
 
@@ -191,18 +81,6 @@ def precleanup_inner_run_block_count(
     return max(
         min(row_tile_count, size_limited_cores, available_cores), 1
     )
-
-
-def core_row_range(
-    row_count: int,
-    block_count: int,
-    block_index: int,
-) -> tuple[int, int]:
-    """Mirror Device GetCoreRowRange quotient/remainder partitioning."""
-    rows_per_block, extra = divmod(row_count, block_count)
-    row_begin = block_index * rows_per_block + min(block_index, extra)
-    rows = rows_per_block + int(block_index < extra)
-    return row_begin, row_begin + rows
 
 
 def period_chunks(
@@ -363,22 +241,6 @@ def compare_scalar_ub_bytes(
     mask = math.ceil(math.ceil(tile_length / 8) / 32) * 32
     ones_and_select = 2 * tile_length * 2
     return input_queue + output_queue + mask + ones_and_select
-
-
-def inner_run_double_buffer_ub_bytes(
-    tile_length: int, type_size: int
-) -> int:
-    """Model one reused input, one double input, and double VECOUT."""
-    input_bytes = tile_length * type_size
-    output_bytes = math.ceil(tile_length / 32) * 32
-    mask_bytes = math.ceil(math.ceil(tile_length / 8) / 32) * 32
-    select_bytes = tile_length * 2
-    return (
-        3 * input_bytes
-        + 2 * output_bytes
-        + mask_bytes
-        + 2 * select_bytes
-    )
 
 
 def choose_inner_run_tiling_key(
@@ -567,6 +429,101 @@ class InnerRunModelTest(unittest.TestCase):
         self.assert_run((1, 3000), (2024, 1), 3000, (CONTIGUOUS, SCALAR))
         self.assert_run((2, 1, 4), (1, 3, 1), 4, (CONTIGUOUS, SCALAR))
         self.assert_run((5,), (2, 3, 1), 5, (CONTIGUOUS, SCALAR))
+
+    def test_scalar_row_batch_pattern_reporter(self) -> None:
+        baseline = build_pattern_report(
+            (2024, 30, 1),
+            (1, 30, 100),
+            "float16",
+            double_buffer_enabled=True,
+        )
+        self.assertEqual(baseline["tiling_key"], INNER_RUN_TILING_KEY)
+        self.assertEqual(
+            baseline["axis_stride_pattern"],
+            ["G/B", "G/C", "B/C"],
+        )
+        self.assertEqual(baseline["inner_run"]["run_length"], 100)
+        self.assertEqual(baseline["inner_run"]["period_rows"], 30)
+        self.assertEqual(baseline["inner_run"]["period_count"], 2024)
+        self.assertEqual(
+            baseline["inner_run"]["self_row_step_kind"],
+            "scalar-strip",
+        )
+        self.assertEqual(
+            baseline["inner_run"]["other_row_step_kind"],
+            "row-contiguous",
+        )
+        self.assertEqual(
+            baseline["estimated_row_queue_lifetimes_per_core_max"],
+            1518,
+        )
+        self.assertIn(
+            "run-mode-not-contiguous-contiguous",
+            baseline["double_buffer_rejections"],
+        )
+
+        enabled = build_pattern_report(
+            (2024, 30, 1),
+            (1, 30, 100),
+            "float16",
+            double_buffer_enabled=True,
+            scalar_row_batch_enabled=True,
+        )
+        self.assertEqual(enabled["tiling_key"], SELF_SCALAR_ROW_BATCH_KEY)
+        self.assertEqual(enabled["batch_rows"], 8)
+        self.assertEqual(enabled["scalar_row_batch_rejections"], [])
+        self.assertEqual(
+            enabled["estimated_row_queue_lifetimes_per_core_max"],
+            203,
+        )
+        self.assertLess(enabled["scalar_row_batch_ub_bytes"], 128 * 1024)
+
+        reverse = build_pattern_report(
+            (1, 30, 100),
+            (2024, 30, 1),
+            "float16",
+            double_buffer_enabled=True,
+            scalar_row_batch_enabled=True,
+        )
+        self.assertEqual(reverse["tiling_key"], OTHER_SCALAR_ROW_BATCH_KEY)
+
+    def test_scalar_row_batch_adapts_to_ub_and_keeps_fallbacks(self) -> None:
+        fp16_long_run = build_pattern_report(
+            (256, 8, 1),
+            (1, 8, 3000),
+            "float16",
+            scalar_row_batch_enabled=True,
+        )
+        self.assertEqual(
+            fp16_long_run["tiling_key"], SELF_SCALAR_ROW_BATCH_KEY
+        )
+        self.assertEqual(fp16_long_run["batch_rows"], 8)
+
+        fp32_large_run = build_pattern_report(
+            (2024, 30, 1),
+            (1, 30, 3000),
+            "float32",
+            scalar_row_batch_enabled=True,
+        )
+        self.assertEqual(
+            fp32_large_run["tiling_key"], SELF_SCALAR_ROW_BATCH_KEY
+        )
+        self.assertEqual(fp32_large_run["batch_rows"], 4)
+        self.assertLess(
+            fp32_large_run["scalar_row_batch_ub_bytes"], 128 * 1024
+        )
+
+        multi_segment = build_pattern_report(
+            (32, 8, 1),
+            (1, 8, 9001),
+            "float16",
+            scalar_row_batch_enabled=True,
+        )
+        self.assertEqual(multi_segment["tiling_key"], INNER_RUN_TILING_KEY)
+        self.assertIn(
+            "multiple-segments",
+            multi_segment["scalar_row_batch_rejections"],
+        )
 
     def test_empty_broadcast_uses_the_non_one_dimension(self) -> None:
         output, self_stride, other_stride = broadcast_metadata(
