@@ -14,7 +14,8 @@ struct GreaterTilingData {
 
     // INNER_RUN Host/Device 契约（长度和 stride 均以元素为单位）：
     //
-    // Host producer / field               Device 的唯一语义消费点
+    // Host producer / field               Device 的主要调度消费点
+    // （字段也可能参与 Init、UB 分配或 fast-path 循环边界）
     // BuildInnerRunMetadata:
     //   innerRunLength              ->    period/segment 输出寻址
     //   innerRunRowCount            ->    GetCoreRowRange
@@ -22,7 +23,7 @@ struct GreaterTilingData {
     //   self/otherPeriodRowStep     ->    segment 内逐行输入基址递增
     // TilingFunc:
     //   innerRunSegmentCount        ->    ProcessInnerRunPeriodChunk
-    //   innerRunOutputBatchRowCount ->    CanUseBatchedMte3FastPath
+    //   innerRunOutputBatchRowCount ->    Init / MTE3 batch fast path
     //
     // 不变量：
     // 1. totalLength = innerRunLength * innerRunRowCount；

@@ -71,7 +71,14 @@ def broadcast_metadata(
     ):
         if self_dim != other_dim and self_dim != 1 and other_dim != 1:
             raise ValueError("incompatible broadcast")
-        output_dim = max(self_dim, other_dim)
+        # Broadcasting chooses the non-1 dimension, not the numeric maximum.
+        # This matters for empty tensors: 0 and 1 broadcast to 0, not 1.
+        if self_dim == other_dim:
+            output_dim = self_dim
+        elif self_dim == 1:
+            output_dim = other_dim
+        else:
+            output_dim = self_dim
         output.append(output_dim)
         self_stride.append(self_step if self_dim == output_dim else 0)
         other_stride.append(other_step if other_dim == output_dim else 0)
@@ -401,6 +408,24 @@ class InnerRunModelTest(unittest.TestCase):
         self.assert_run((1, 3000), (2024, 1), 3000, (CONTIGUOUS, SCALAR))
         self.assert_run((2, 1, 4), (1, 3, 1), 4, (CONTIGUOUS, SCALAR))
         self.assert_run((5,), (2, 3, 1), 5, (CONTIGUOUS, SCALAR))
+
+    def test_empty_broadcast_uses_the_non_one_dimension(self) -> None:
+        output, self_stride, other_stride = broadcast_metadata(
+            (0, 3), (1, 3)
+        )
+        self.assertEqual(output, (0, 3))
+        self.assertEqual(self_stride, (3, 1))
+        self.assertEqual(other_stride, (0, 1))
+
+        reverse_output, reverse_self_stride, reverse_other_stride = (
+            broadcast_metadata((1, 3), (0, 3))
+        )
+        self.assertEqual(reverse_output, (0, 3))
+        self.assertEqual(reverse_self_stride, (0, 1))
+        self.assertEqual(reverse_other_stride, (3, 1))
+
+        with self.assertRaises(ValueError):
+            broadcast_metadata((0, 3), (2, 3))
 
     def test_shape_alias_without_expansion_stays_flat_multicore(self) -> None:
         self.assertTrue(is_flat_one_to_one((1, 16385), (16385,)))

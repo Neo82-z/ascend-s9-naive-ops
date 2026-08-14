@@ -162,8 +162,12 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
 
 - 所有 `DataCopyPad` 的 GM `blockLen` 使用真实 `validLength*sizeof(T)`；输出
   只写 `validLength` 字节，对齐补位只存在于 UB；
-- GENERAL 对 UB 补位显式写 0；快速搬入路径只让 Vector 读到已搬入区向上
-  对齐的 32B 范围，CANN 的 DataCopyPad 填充其余 data block；
+- GENERAL 对整个 UB 补位显式写 0。快速搬入路径的 GM `blockLen` 仍是
+  `validLength*sizeof(T)`，因此不会越过逻辑 tensor；但 `computeLength` 按
+  256B Vector 粒度对齐，可能超过 DataCopyPad 覆盖的最后一个 32B block。
+  例如 FP16 长度 3000 会计算到 3072 个元素，额外 lane 的输入值未在当前
+  源码中显式定义；其结果不会被 `CopyOut` 写回 GM，暂不构成可见输出错误，
+  但这是待单独处理和验证的 UB 尾部卫生风险；
 - `blockLength` 和普通 blockDim 二次计算避免最后一个空核；key 9 独立按行；
 - rank/shape 乘法使用 uint64 溢出检查。极端 tensor 的可分配性由框架负责。
 
