@@ -295,6 +295,9 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
 - `scripts/run-greater-feature-ab.sh`：double-buffer/scalar-row-batch 共用的独立
   build/install/correctness/profile 控制器；两个具名脚本只保留薄包装，避免
   两套 A/B 逻辑逐渐分叉；
+- `scripts/package-greater-feature-analysis.sh`：自动收集正反序 controller、
+  profile CSV/PipeUtilization/日志与轻量 build evidence，并排除 compiler
+  temp、安装树和 RUN 二进制等大文件；
 - `scripts/evaluate-greater-experiments.py`：balance/core/MTE3/feature 接受条件；
 - `scripts/trace-greater-experiment.sh`：关键候选的 simulator instruction trace。
 - `scripts/run-greater-double-buffer-trace.sh`：从已完成的反序 controller 复用
