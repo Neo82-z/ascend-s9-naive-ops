@@ -149,80 +149,178 @@ def derive_inner_run(
     )
 
 
+def choose_inner_run_block_count(
+    metadata: RunMetadata,
+    tile_length: int,
+    available_cores: int,
+) -> int:
+    """Mirror ConfigureInnerRunMultiCoreTiling without legacy row tiles."""
+    size_limited_cores = max(
+        math.prod(metadata.output_shape) // tile_length, 1
+    )
+    return max(
+        min(metadata.run_count, size_limited_cores, available_cores), 1
+    )
+
+
+def precleanup_inner_run_block_count(
+    metadata: RunMetadata,
+    tile_length: int,
+    available_cores: int,
+) -> int:
+    """Freeze the removed row-tile/work-unit round trip."""
+    size_limited_cores = max(
+        math.prod(metadata.output_shape) // tile_length, 1
+    )
+    target_parallelism = min(available_cores, size_limited_cores)
+    row_tile_count = max(
+        min(metadata.run_count, target_parallelism), 1
+    )
+    return max(
+        min(row_tile_count, size_limited_cores, available_cores), 1
+    )
+
+
+def core_row_range(
+    row_count: int,
+    block_count: int,
+    block_index: int,
+) -> tuple[int, int]:
+    """Mirror Device GetCoreRowRange quotient/remainder partitioning."""
+    rows_per_block, extra = divmod(row_count, block_count)
+    row_begin = block_index * rows_per_block + min(block_index, extra)
+    rows = rows_per_block + int(block_index < extra)
+    return row_begin, row_begin + rows
+
+
+def period_chunks(
+    row_begin: int,
+    row_end: int,
+    period_row_count: int,
+) -> list[tuple[int, int]]:
+    """Mirror Device GetPeriodChunkRowCount and its enclosing loop."""
+    chunks: list[tuple[int, int]] = []
+    while row_begin < row_end:
+        row_in_period = row_begin % period_row_count
+        chunk_row_count = min(
+            row_end - row_begin,
+            period_row_count - row_in_period,
+        )
+        chunks.append((row_begin, chunk_row_count))
+        row_begin += chunk_row_count
+    return chunks
+
+
+ScheduleEntry = tuple[int, int, int, int, int, int]
+
+
+def schedule_mapping(
+    metadata: RunMetadata,
+    tile_length: int,
+    block_count: int,
+) -> list[ScheduleEntry]:
+    """Return block/chunk/segment/output mapping from the refactored model."""
+    block_count = min(block_count, metadata.run_count)
+    segment_count = math.ceil(metadata.run_length / tile_length)
+    mapping: list[ScheduleEntry] = []
+    for block_index in range(block_count):
+        row_begin, row_end = core_row_range(
+            metadata.run_count, block_count, block_index
+        )
+        for chunk_row_begin, chunk_row_count in period_chunks(
+            row_begin, row_end, metadata.period_rows
+        ):
+            for segment_index in range(segment_count):
+                segment_offset = segment_index * tile_length
+                valid_length = min(
+                    tile_length, metadata.run_length - segment_offset
+                )
+                for row in range(chunk_row_count):
+                    output_begin = (
+                        (chunk_row_begin + row) * metadata.run_length
+                        + segment_offset
+                    )
+                    mapping.append(
+                        (
+                            block_index,
+                            chunk_row_begin,
+                            chunk_row_count,
+                            segment_index,
+                            output_begin,
+                            output_begin + valid_length,
+                        )
+                    )
+    return mapping
+
+
+def precleanup_schedule_mapping(
+    metadata: RunMetadata,
+    tile_length: int,
+    block_count: int,
+) -> list[ScheduleEntry]:
+    """Freeze the pre-refactor kernel formula as an equivalence oracle."""
+    block_count = min(block_count, metadata.run_count)
+    segment_count = math.ceil(metadata.run_length / tile_length)
+    rows_per_block, extra = divmod(metadata.run_count, block_count)
+    mapping: list[ScheduleEntry] = []
+    for block_index in range(block_count):
+        run_index = (
+            block_index * rows_per_block + min(block_index, extra)
+        )
+        run_end = run_index + rows_per_block + int(block_index < extra)
+        while run_index < run_end:
+            row_in_period = run_index % metadata.period_rows
+            chunk_row_count = min(
+                run_end - run_index,
+                metadata.period_rows - row_in_period,
+            )
+            for segment_index in range(segment_count):
+                segment_offset = segment_index * tile_length
+                valid_length = min(
+                    tile_length, metadata.run_length - segment_offset
+                )
+                for row in range(chunk_row_count):
+                    output_begin = (
+                        (run_index + row) * metadata.run_length
+                        + segment_offset
+                    )
+                    mapping.append(
+                        (
+                            block_index,
+                            run_index,
+                            chunk_row_count,
+                            segment_index,
+                            output_begin,
+                            output_begin + valid_length,
+                        )
+                    )
+            run_index += chunk_row_count
+    return mapping
+
+
 def scheduled_ranges(
     metadata: RunMetadata,
     tile_length: int,
-    rows_per_tile: int,
     block_count: int,
-    row_tile_count: Optional[int] = None,
 ) -> list[tuple[int, int]]:
-    del rows_per_tile
-    segments = math.ceil(metadata.run_length / tile_length)
-    block_count = min(
-        block_count,
-        row_tile_count or metadata.run_count,
-        metadata.run_count,
-    )
-    ranges: list[tuple[int, int]] = []
-    for block_index in range(block_count):
-        rows_per_block, extra = divmod(metadata.run_count, block_count)
-        run_begin = block_index * rows_per_block + min(block_index, extra)
-        row_count = rows_per_block + int(block_index < extra)
-        for row in range(row_count):
-            for segment in range(segments):
-                segment_offset = segment * tile_length
-                length = min(
-                    tile_length, metadata.run_length - segment_offset
-                )
-                offset = (
-                    (run_begin + row) * metadata.run_length
-                    + segment_offset
-                )
-                ranges.append((offset, offset + length))
-    return ranges
+    return [
+        (entry[-2], entry[-1])
+        for entry in schedule_mapping(metadata, tile_length, block_count)
+    ]
 
 
 def block_workloads(
     metadata: RunMetadata,
-    tile_length: int,
-    row_tile_count: int,
     block_count: int,
 ) -> list[int]:
-    del tile_length
-    block_count = min(block_count, row_tile_count, metadata.run_count)
-    workloads = []
+    block_count = min(block_count, metadata.run_count)
+    workloads: list[int] = []
     for block_index in range(block_count):
-        rows_per_block, extra = divmod(metadata.run_count, block_count)
-        rows = rows_per_block + int(block_index < extra)
-        workloads.append(rows * metadata.run_length)
+        row_begin, row_end = core_row_range(
+            metadata.run_count, block_count, block_index
+        )
+        workloads.append((row_end - row_begin) * metadata.run_length)
     return workloads
-
-
-def choose_rows_per_tile(
-    metadata: RunMetadata,
-    tile_length: int,
-    available_cores: int,
-) -> int:
-    size_limited_cores = max(
-        math.prod(metadata.output_shape) // tile_length, 1
-    )
-    target_parallelism = min(available_cores, size_limited_cores)
-    desired_row_tiles = max(
-        min(metadata.run_count, target_parallelism), 1
-    )
-    return math.ceil(metadata.run_count / desired_row_tiles)
-
-
-def choose_row_tile_count(
-    metadata: RunMetadata,
-    tile_length: int,
-    available_cores: int,
-) -> int:
-    size_limited_cores = max(
-        math.prod(metadata.output_shape) // tile_length, 1
-    )
-    target_parallelism = min(available_cores, size_limited_cores)
-    return max(min(metadata.run_count, target_parallelism), 1)
 
 
 def choose_inner_run_tile_length(
@@ -341,7 +439,7 @@ class InnerRunModelTest(unittest.TestCase):
     def test_pipeline_probe_scheduler_geometry(self) -> None:
         # Aligned N=3072 makes rows map cleanly to 40 AIVs.  This gives the
         # profile suite true 1/2/about-51-row-per-core slope controls.
-        for rows, expected_rows_per_tile in ((40, 1), (80, 2), (2024, 51)):
+        for rows, expected_max_core_rows in ((40, 1), (80, 2), (2024, 51)):
             metadata = derive_inner_run((rows, 1), (1, 3072))
             self.assertIsNotNone(metadata)
             assert metadata is not None
@@ -349,10 +447,23 @@ class InnerRunModelTest(unittest.TestCase):
                 rows * 3072, 3072, type_size=2
             )
             self.assertEqual(tile_length, 3072)
-            self.assertEqual(
-                choose_rows_per_tile(metadata, tile_length, 40),
-                expected_rows_per_tile,
+            block_count = choose_inner_run_block_count(
+                metadata, tile_length, 40
             )
+            self.assertEqual(
+                block_count,
+                precleanup_inner_run_block_count(
+                    metadata, tile_length, 40
+                ),
+            )
+            core_rows = [
+                end - begin
+                for begin, end in (
+                    core_row_range(metadata.run_count, block_count, block)
+                    for block in range(block_count)
+                )
+            ]
+            self.assertEqual(max(core_rows), expected_max_core_rows)
 
         # 8192 and 8193 have nearly equal element counts but cross from one
         # segment to two.  Row tiling must stay identical: each core receives
@@ -364,19 +475,13 @@ class InnerRunModelTest(unittest.TestCase):
         one_tile = choose_inner_run_tile_length(760 * 8192, 8192, 2)
         two_tile = choose_inner_run_tile_length(760 * 8193, 8193, 2)
         self.assertEqual((one_tile, two_tile), (8192, 8192))
-        self.assertEqual(choose_rows_per_tile(one_segment, one_tile, 40), 19)
-        self.assertEqual(choose_rows_per_tile(two_segments, two_tile, 40), 19)
         self.assertEqual(
-            choose_row_tile_count(two_segments, two_tile, 40), 40
+            choose_inner_run_block_count(one_segment, one_tile, 40), 40
         )
-        self.assertEqual(math.ceil(760 / 19), 40)
-        self.assertEqual(math.ceil(760 / 19), 40)
-        workloads = block_workloads(
-            two_segments,
-            two_tile,
-            row_tile_count=40,
-            block_count=40,
+        self.assertEqual(
+            choose_inner_run_block_count(two_segments, two_tile, 40), 40
         )
+        workloads = block_workloads(two_segments, block_count=40)
         self.assertEqual(len(set(workloads)), 1)
 
         # 608 / 40 is not integral. Quotient/remainder row groups keep all 40
@@ -384,12 +489,7 @@ class InnerRunModelTest(unittest.TestCase):
         two_large_segments = derive_inner_run((608, 1), (1, 10000))
         assert two_large_segments is not None
         large_tile = choose_inner_run_tile_length(608 * 10000, 10000, 2)
-        large_workloads = block_workloads(
-            two_large_segments,
-            large_tile,
-            row_tile_count=40,
-            block_count=40,
-        )
+        large_workloads = block_workloads(two_large_segments, block_count=40)
         self.assertEqual(len(large_workloads), 40)
         self.assertLessEqual(
             max(large_workloads) - min(large_workloads),
@@ -411,10 +511,10 @@ class InnerRunModelTest(unittest.TestCase):
         )
         self.assertEqual(metadata.period_count, 3)
         self.assertEqual(math.ceil(metadata.run_length / tile_length), 2)
-        row_tiles = choose_row_tile_count(metadata, tile_length, 40)
-        workloads = block_workloads(
-            metadata, tile_length, row_tiles, block_count=40
+        block_count = choose_inner_run_block_count(
+            metadata, tile_length, 40
         )
+        workloads = block_workloads(metadata, block_count)
         self.assertEqual(len(workloads), 40)
         self.assertLessEqual(
             max(workloads) - min(workloads), metadata.run_length
@@ -424,9 +524,7 @@ class InnerRunModelTest(unittest.TestCase):
         for begin, end in scheduled_ranges(
             metadata,
             tile_length=tile_length,
-            rows_per_tile=choose_rows_per_tile(metadata, tile_length, 40),
-            block_count=40,
-            row_tile_count=row_tiles,
+            block_count=block_count,
         ):
             for index in range(begin, end):
                 covered[index] += 1
@@ -464,7 +562,6 @@ class InnerRunModelTest(unittest.TestCase):
         ranges = scheduled_ranges(
             metadata,
             tile_length=4096,
-            rows_per_tile=1,
             block_count=40,
         )
         covered = [0] * math.prod(metadata.output_shape)
@@ -484,17 +581,13 @@ class InnerRunModelTest(unittest.TestCase):
             metadata = derive_inner_run(self_shape, other_shape)
             self.assertIsNotNone(metadata)
             assert metadata is not None
-            rows_per_tile = choose_rows_per_tile(
+            block_count = choose_inner_run_block_count(
                 metadata, tile_length=4096, available_cores=40
             )
             ranges = scheduled_ranges(
                 metadata,
                 tile_length=4096,
-                rows_per_tile=rows_per_tile,
-                block_count=40,
-                row_tile_count=choose_row_tile_count(
-                    metadata, tile_length=4096, available_cores=40
-                ),
+                block_count=block_count,
             )
             covered = [0] * math.prod(metadata.output_shape)
             for begin, end in ranges:
@@ -504,23 +597,22 @@ class InnerRunModelTest(unittest.TestCase):
 
         metadata = derive_inner_run((2024, 1), (1, 3000))
         assert metadata is not None
-        self.assertEqual(
-            choose_rows_per_tile(
-                metadata, tile_length=4096, available_cores=40
-            ),
-            51,
-        )
         old_units = metadata.run_count * math.ceil(
             metadata.run_length / 4096
         )
-        rows_per_tile = choose_rows_per_tile(
+        block_count = choose_inner_run_block_count(
             metadata, tile_length=4096, available_cores=40
         )
-        new_units = choose_row_tile_count(
-            metadata, tile_length=4096, available_cores=40
-        )
+        core_rows = [
+            end - begin
+            for begin, end in (
+                core_row_range(metadata.run_count, block_count, block)
+                for block in range(block_count)
+            )
+        ]
+        self.assertEqual(max(core_rows), 51)
         self.assertEqual(old_units, 2024)
-        self.assertEqual(new_units, 40)
+        self.assertEqual(block_count, 40)
 
     def test_rank8_and_seeded_random_scheduler_is_exact(self) -> None:
         cases = [
@@ -550,16 +642,14 @@ class InnerRunModelTest(unittest.TestCase):
                 continue
             total = math.prod(metadata.output_shape)
             tile_length = min(8, metadata.run_length)
-            row_tiles = choose_row_tile_count(metadata, tile_length, 8)
+            block_count = choose_inner_run_block_count(
+                metadata, tile_length, 8
+            )
             covered = [0] * total
             for begin, end in scheduled_ranges(
                 metadata,
                 tile_length=tile_length,
-                rows_per_tile=choose_rows_per_tile(
-                    metadata, tile_length, 8
-                ),
-                block_count=8,
-                row_tile_count=row_tiles,
+                block_count=block_count,
             ):
                 for index in range(begin, end):
                     covered[index] += 1
@@ -653,9 +743,10 @@ class InnerRunModelTest(unittest.TestCase):
                     )
 
     def test_core_ranges_split_at_period_boundaries(self) -> None:
-        # Model ProcessInnerRunBroadcast exactly when a quotient/remainder
-        # core range starts midway through a period and later crosses one or
-        # more period boundaries.
+        # Model the three scheduling layers exactly when a core range starts
+        # midway through a period and later crosses one or more boundaries.
+        # The frozen pre-cleanup formula must produce the same block/chunk/
+        # segment/output mapping as the refactored helpers.
         shapes = (
             ((3, 1, 9001), (1, 100, 1)),
             ((5,), (2, 3, 1)),
@@ -666,19 +757,21 @@ class InnerRunModelTest(unittest.TestCase):
             self.assertIsNotNone(metadata)
             assert metadata is not None
             block_count = min(40, metadata.run_count)
-            rows_per_block, extra = divmod(metadata.run_count, block_count)
+            tile_length = min(4096, metadata.run_length)
+            self.assertEqual(
+                schedule_mapping(metadata, tile_length, block_count),
+                precleanup_schedule_mapping(
+                    metadata, tile_length, block_count
+                ),
+            )
             for block in range(block_count):
-                run_index = (
-                    block * rows_per_block + min(block, extra)
+                row_begin, row_end = core_row_range(
+                    metadata.run_count, block_count, block
                 )
-                run_end = run_index + rows_per_block + int(block < extra)
-                while run_index < run_end:
-                    row_in_period = run_index % metadata.period_rows
-                    row_count = min(
-                        run_end - run_index,
-                        metadata.period_rows - row_in_period,
-                    )
-                    output_offset = run_index * metadata.run_length
+                for chunk_begin, chunk_row_count in period_chunks(
+                    row_begin, row_end, metadata.period_rows
+                ):
+                    output_offset = chunk_begin * metadata.run_length
                     self_base = broadcast_offset(
                         output_offset,
                         metadata.output_shape,
@@ -689,8 +782,8 @@ class InnerRunModelTest(unittest.TestCase):
                         metadata.output_shape,
                         metadata.other_stride,
                     )
-                    for row in range(row_count):
-                        current = (run_index + row) * metadata.run_length
+                    for row in range(chunk_row_count):
+                        current = (chunk_begin + row) * metadata.run_length
                         self.assertEqual(
                             self_base + row * metadata.self_step,
                             broadcast_offset(
@@ -707,7 +800,6 @@ class InnerRunModelTest(unittest.TestCase):
                                 metadata.other_stride,
                             ),
                         )
-                    run_index += row_count
 
     def test_period_model_exhaustive_small_shapes(self) -> None:
         shapes: list[tuple[int, ...]] = [()]
@@ -775,18 +867,20 @@ class InnerRunModelTest(unittest.TestCase):
                                     metadata.other_stride,
                                 ),
                             )
-                rows_per_tile = choose_rows_per_tile(
+                block_count = choose_inner_run_block_count(
                     metadata, tile_length=8, available_cores=8
+                )
+                self.assertEqual(
+                    block_count,
+                    precleanup_inner_run_block_count(
+                        metadata, tile_length=8, available_cores=8
+                    ),
                 )
                 covered = [0] * total
                 for begin, end in scheduled_ranges(
                     metadata,
                     tile_length=8,
-                    rows_per_tile=rows_per_tile,
-                    block_count=8,
-                    row_tile_count=choose_row_tile_count(
-                        metadata, tile_length=8, available_cores=8
-                    ),
+                    block_count=block_count,
                 ):
                     for index in range(begin, end):
                         covered[index] += 1

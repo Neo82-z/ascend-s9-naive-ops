@@ -158,9 +158,9 @@ uint32_t ConfigureInnerRunMultiCoreTiling(
     gert::TilingContext *context,
     GreaterTilingData &tiling)
 {
-    // 一个 work unit 是一个 AIV 的连续 logical-row 区间，其中包含这些
-    // 行的所有 inner segments。Device 在 period 边界再切 chunk，既不把
-    // full/tail 分核，也让各核的总行数最多相差一行。
+    // blockDim 只表示 row partition 数。Device 用 quotient/remainder
+    // 直接均分 innerRunRowCount，不再通过旧的 row tile/work unit 字段
+    // 间接传递相同信息。
     const uint32_t availableAiv = GetAvailableInnerRunAiv(context);
     // 延续普通路径“每核至少约一个完整 UB tile”的门槛，避免几十个元素
     // 的小广播因为 run 数较多就启动多个 AIV。大 shape 再同时受完整
@@ -170,11 +170,11 @@ uint32_t ConfigureInnerRunMultiCoreTiling(
     const uint64_t usefulCoreCount = std::max<uint64_t>(
         std::min<uint64_t>(
             std::min<uint64_t>(
-                tiling.innerRunWorkUnitCount, sizeLimitedCoreCount),
+                tiling.innerRunRowCount, sizeLimitedCoreCount),
             availableAiv),
         FALLBACK_BLOCK_DIM);
 
-    // INNER_RUN 的 Device 调度直接以 work unit 为单位，普通 blockLength
+    // INNER_RUN 的 Device 调度直接以 logical row 为单位，普通 blockLength
     // 不参与寻址；保留 0 可以避免误把扁平区间调度用于该路径。
     tiling.blockLength = 0;
     return static_cast<uint32_t>(usefulCoreCount);
@@ -461,7 +461,7 @@ bool BuildInnerRunMetadata(GreaterTilingData &tiling)
     }
 
     tiling.innerRunLength = bestLength;
-    tiling.innerRunCount = tiling.totalLength / bestLength;
+    tiling.innerRunRowCount = tiling.totalLength / bestLength;
     tiling.selfInnerRunMode = bestSelfMode;
     tiling.otherInnerRunMode = bestOtherMode;
 
@@ -474,43 +474,19 @@ bool BuildInnerRunMetadata(GreaterTilingData &tiling)
         --outerAxis;
     }
     if (outerAxis < 0) {
-        tiling.innerRunPeriodRows = 1;
-        tiling.selfInnerRunStep = 0;
-        tiling.otherInnerRunStep = 0;
+        tiling.innerRunPeriodRowCount = 1;
+        tiling.selfPeriodRowStep = 0;
+        tiling.otherPeriodRowStep = 0;
     } else {
         const uint32_t outerIndex = static_cast<uint32_t>(outerAxis);
-        tiling.innerRunPeriodRows = tiling.outputShape[outerIndex];
-        tiling.selfInnerRunStep = tiling.selfStride[outerIndex];
-        tiling.otherInnerRunStep = tiling.otherStride[outerIndex];
+        tiling.innerRunPeriodRowCount = tiling.outputShape[outerIndex];
+        tiling.selfPeriodRowStep = tiling.selfStride[outerIndex];
+        tiling.otherPeriodRowStep = tiling.otherStride[outerIndex];
     }
-    if (tiling.innerRunPeriodRows == 0 ||
-        tiling.innerRunCount % tiling.innerRunPeriodRows != 0) {
+    if (tiling.innerRunPeriodRowCount == 0 ||
+        tiling.innerRunRowCount % tiling.innerRunPeriodRowCount != 0) {
         return false;
     }
-    tiling.innerRunPeriodCount =
-        tiling.innerRunCount / tiling.innerRunPeriodRows;
-    return true;
-}
-
-bool ConfigureInnerRun2DTile(
-    gert::TilingContext *context,
-    GreaterTilingData &tiling)
-{
-    // 直接把所有 logical rows 均分为不超过可用 AIV 数的连续区间。
-    // Device 遇到 period 边界时才重新计算 ND 基址；区间内部的每个
-    // period chunk 仍然可以用 step 递增，并复用 stride=0 的输入。
-    const uint64_t availableAiv = GetAvailableInnerRunAiv(context);
-    const uint64_t sizeLimitedCoreCount = std::max<uint64_t>(
-        tiling.totalLength / tiling.tileLength, 1);
-    const uint64_t targetParallelism =
-        std::min<uint64_t>(availableAiv, sizeLimitedCoreCount);
-
-    const uint64_t desiredRowTiles = std::max<uint64_t>(
-        std::min<uint64_t>(tiling.innerRunCount, targetParallelism), 1);
-    tiling.innerRunRowsPerTile =
-        CeilDiv(tiling.innerRunCount, desiredRowTiles);
-    tiling.innerRunRowTileCount = desiredRowTiles;
-    tiling.innerRunWorkUnitCount = desiredRowTiles;
     return true;
 }
 
@@ -618,20 +594,16 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     // 新增 fast path metadata 必须显式归零，避免普通路径把未使用字段打包
     // 成不确定值；BuildInnerRunMetadata 只会覆盖 INNER_RUN 所需字段。
     tiling->innerRunLength = 0;
-    tiling->innerRunCount = 0;
-    tiling->innerRunWorkUnitCount = 0;
-    tiling->innerRunPeriodRows = 0;
-    tiling->innerRunPeriodCount = 0;
-    tiling->innerRunRowsPerTile = 0;
-    tiling->innerRunRowTileCount = 0;
-    tiling->selfInnerRunStep = 0;
-    tiling->otherInnerRunStep = 0;
-    tiling->innerRunSegments = 0;
+    tiling->innerRunRowCount = 0;
+    tiling->innerRunPeriodRowCount = 0;
+    tiling->selfPeriodRowStep = 0;
+    tiling->otherPeriodRowStep = 0;
+    tiling->innerRunSegmentCount = 0;
     tiling->selfInnerRunMode = INNER_RUN_CONTIGUOUS;
     tiling->otherInnerRunMode = INNER_RUN_CONTIGUOUS;
     // 先保持单行输出；只有能够复用连续输入、且整个 inner run 只有一个
     // segment 的 FP16/FP32 路径，后面才会打开二维 MTE3 批量搬出。
-    tiling->innerRunOutputBatchRows = 1;
+    tiling->innerRunOutputBatchRowCount = 1;
     if (!BuildBroadcastMetadata(selfShape, otherShape, *tiling)) {
         return ge::GRAPH_FAILED;
     }
@@ -687,23 +659,20 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         if (segmentCount > std::numeric_limits<uint32_t>::max()) {
             return ge::GRAPH_FAILED;
         }
-        tiling->innerRunSegments = static_cast<uint32_t>(segmentCount);
-        if (!ConfigureInnerRun2DTile(context, *tiling)) {
-            return ge::GRAPH_FAILED;
-        }
+        tiling->innerRunSegmentCount = static_cast<uint32_t>(segmentCount);
         const bool compareScalarType =
             selfType == ge::DT_FLOAT16 || selfType == ge::DT_FLOAT;
         const bool reuseOtherAcrossRows =
             tiling->selfInnerRunMode == INNER_RUN_SCALAR &&
             tiling->otherInnerRunMode == INNER_RUN_CONTIGUOUS &&
-            tiling->otherInnerRunStep == 0;
+            tiling->otherPeriodRowStep == 0;
         const bool reuseSelfAcrossRows =
             tiling->selfInnerRunMode == INNER_RUN_CONTIGUOUS &&
             tiling->otherInnerRunMode == INNER_RUN_SCALAR &&
-            tiling->selfInnerRunStep == 0;
-        if (compareScalarType && tiling->innerRunSegments == 1 &&
+            tiling->selfPeriodRowStep == 0;
+        if (compareScalarType && tiling->innerRunSegmentCount == 1 &&
             (reuseOtherAcrossRows || reuseSelfAcrossRows)) {
-            tiling->innerRunOutputBatchRows =
+            tiling->innerRunOutputBatchRowCount =
                 INNER_RUN_OUTPUT_BATCH_ROWS;
         }
     }

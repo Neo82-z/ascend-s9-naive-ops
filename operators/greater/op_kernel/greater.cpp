@@ -91,7 +91,7 @@ public:
         uint32_t tileLength,
         uint32_t selfInnerRunMode,
         uint32_t otherInnerRunMode,
-        uint32_t innerRunOutputBatchRows)
+        uint32_t innerRunOutputBatchRowCount)
     {
         // Policy 决定三类计算路径：原类型直接 Compare、先 Cast 后 Compare，
         // 或 int32 的精确 Vector 比较。Host 仍然使用同一个 kernel 入口。
@@ -102,10 +102,11 @@ public:
         this->otherLength = otherLength;
         this->totalLength = totalLength;
         this->tileLength = tileLength;
-        this->innerRunOutputBatchRows = 1;
+        this->innerRunOutputBatchRowCount = 1;
         if constexpr (Policy::USE_COMPARE_SCALAR) {
             if (TILING_KEY_IS(9)) {
-                this->innerRunOutputBatchRows = innerRunOutputBatchRows;
+                this->innerRunOutputBatchRowCount =
+                    innerRunOutputBatchRowCount;
             }
         }
 
@@ -158,7 +159,7 @@ public:
         pipe.InitBuffer(
             outputQueue,
             BUFFER_NUM,
-            outputBytes * this->innerRunOutputBatchRows);
+            outputBytes * this->innerRunOutputBatchRowCount);
 
         if constexpr (!Policy::USE_EXACT_SCALAR) {
             // Vector Compare 的结果是 packed bit mask：8 个逻辑结果占 1B。
@@ -236,21 +237,21 @@ public:
         const uint64_t *selfStride,
         const uint64_t *otherStride,
         uint64_t innerRunLength,
-        uint64_t innerRunCount,
-        uint64_t innerRunPeriodRows,
-        uint64_t selfInnerRunStep,
-        uint64_t otherInnerRunStep,
-        uint32_t innerRunSegments,
+        uint64_t innerRunRowCount,
+        uint64_t innerRunPeriodRowCount,
+        uint64_t selfPeriodRowStep,
+        uint64_t otherPeriodRowStep,
+        uint32_t innerRunSegmentCount,
         uint32_t selfInnerRunMode,
         uint32_t otherInnerRunMode)
     {
         InitBroadcastMetadata(rank, outputShape, selfStride, otherStride);
         this->innerRunLength = innerRunLength;
-        this->innerRunCount = innerRunCount;
-        this->innerRunPeriodRows = innerRunPeriodRows;
-        this->selfInnerRunStep = selfInnerRunStep;
-        this->otherInnerRunStep = otherInnerRunStep;
-        this->innerRunSegments = innerRunSegments;
+        this->innerRunRowCount = innerRunRowCount;
+        this->innerRunPeriodRowCount = innerRunPeriodRowCount;
+        this->selfPeriodRowStep = selfPeriodRowStep;
+        this->otherPeriodRowStep = otherPeriodRowStep;
+        this->innerRunSegmentCount = innerRunSegmentCount;
         this->selfInnerRunMode = selfInnerRunMode;
         this->otherInnerRunMode = otherInnerRunMode;
     }
@@ -402,51 +403,79 @@ public:
         }
     }
 
-    __aicore__ inline void ProcessInnerRunBroadcast()
+    __aicore__ inline void GetCoreRowRange(
+        uint64_t &coreRowBegin,
+        uint64_t &coreRowEnd)
     {
-        // 按全部 logical rows 均分，每个 AIV 的行数最多相差一行。核内
-        // 不能让一个 chunk 跨 period，因为更高维坐标进位后 step 不再
-        // 描述下一行；因此在 period 边界切开并重新计算两侧 ND 基址。
-        // 每个 chunk 在核内跑完全部 segment，full/tail 永远不会跨核。
+        // 第一层：只负责 quotient/remainder 核间均分。一个核拿到连续
+        // logical row range，且任意两核的行数最多相差一行。
         const uint64_t blockIndex =
             static_cast<uint64_t>(AscendC::GetBlockIdx());
         const uint64_t blockCount =
             static_cast<uint64_t>(AscendC::GetBlockNum());
-        const uint64_t rowsPerBlock = innerRunCount / blockCount;
-        const uint64_t extraRows = innerRunCount % blockCount;
-        uint64_t runIndex =
+        const uint64_t rowsPerBlock = innerRunRowCount / blockCount;
+        const uint64_t extraRows = innerRunRowCount % blockCount;
+        coreRowBegin =
             blockIndex * rowsPerBlock +
             (blockIndex < extraRows ? blockIndex : extraRows);
         const uint64_t coreRows =
             rowsPerBlock + static_cast<uint64_t>(blockIndex < extraRows);
-        const uint64_t runEnd = runIndex + coreRows;
+        coreRowEnd = coreRowBegin + coreRows;
+    }
 
-        while (runIndex < runEnd) {
-            const uint64_t rowInPeriod =
-                runIndex % innerRunPeriodRows;
-            const uint64_t rowsUntilPeriodEnd =
-                innerRunPeriodRows - rowInPeriod;
-            const uint64_t remainingCoreRows = runEnd - runIndex;
-            const uint64_t rowCount = remainingCoreRows < rowsUntilPeriodEnd
-                ? remainingCoreRows
-                : rowsUntilPeriodEnd;
-            const uint64_t tileOutputOffset = runIndex * innerRunLength;
-            const uint64_t groupSelfBase =
-                GetBroadcastOffset(tileOutputOffset, selfStride);
-            const uint64_t groupOtherBase =
-                GetBroadcastOffset(tileOutputOffset, otherStride);
+    __aicore__ inline uint64_t GetPeriodChunkRowCount(
+        uint64_t rowBegin,
+        uint64_t rowEnd)
+    {
+        // 第二层：chunk 不能跨 period。跨界后高维坐标发生进位，必须为
+        // 新 chunk 重新计算两侧 ND 基址。
+        const uint64_t rowInPeriod =
+            rowBegin % innerRunPeriodRowCount;
+        const uint64_t rowsUntilPeriodEnd =
+            innerRunPeriodRowCount - rowInPeriod;
+        const uint64_t remainingCoreRows = rowEnd - rowBegin;
+        return remainingCoreRows < rowsUntilPeriodEnd
+            ? remainingCoreRows
+            : rowsUntilPeriodEnd;
+    }
 
-            for (uint32_t segmentIndex = 0;
-                 segmentIndex < innerRunSegments;
-                 ++segmentIndex) {
-                ProcessInnerRunSegment(
-                    groupSelfBase,
-                    groupOtherBase,
-                    tileOutputOffset,
-                    rowCount,
-                    segmentIndex);
-            }
-            runIndex += rowCount;
+    __aicore__ inline void ProcessInnerRunBroadcast()
+    {
+        uint64_t coreRowBegin = 0;
+        uint64_t coreRowEnd = 0;
+        GetCoreRowRange(coreRowBegin, coreRowEnd);
+
+        while (coreRowBegin < coreRowEnd) {
+            const uint64_t periodChunkRowCount =
+                GetPeriodChunkRowCount(coreRowBegin, coreRowEnd);
+            ProcessInnerRunPeriodChunk(
+                coreRowBegin, periodChunkRowCount);
+            coreRowBegin += periodChunkRowCount;
+        }
+    }
+
+    __aicore__ inline void ProcessInnerRunPeriodChunk(
+        uint64_t periodChunkRowBegin,
+        uint64_t periodChunkRowCount)
+    {
+        // chunk 左上角只做一次 ND 寻址；segment 内后续行通过
+        // self/otherPeriodRowStep 递增，step=0 时允许复用输入 UB。
+        const uint64_t periodChunkOutputOffset =
+            periodChunkRowBegin * innerRunLength;
+        const uint64_t periodChunkSelfBase =
+            GetBroadcastOffset(periodChunkOutputOffset, selfStride);
+        const uint64_t periodChunkOtherBase =
+            GetBroadcastOffset(periodChunkOutputOffset, otherStride);
+
+        for (uint32_t segmentIndex = 0;
+             segmentIndex < innerRunSegmentCount;
+             ++segmentIndex) {
+            ProcessInnerRunSegment(
+                periodChunkSelfBase,
+                periodChunkOtherBase,
+                periodChunkOutputOffset,
+                periodChunkRowCount,
+                segmentIndex);
         }
     }
 
@@ -475,7 +504,7 @@ public:
             // TQue 表达 MTE2 -> Vector 依赖；CompareScalar 直接消费标量。
             if (selfInnerRunMode == INNER_RUN_SCALAR &&
                 otherInnerRunMode == INNER_RUN_CONTIGUOUS) {
-                ProcessSelfScalarInnerRunUnit(
+                ProcessSelfScalarInnerRunSegment(
                     selfRunBase,
                     otherRunBase,
                     segmentOutputOffset,
@@ -486,7 +515,7 @@ public:
             }
             if (selfInnerRunMode == INNER_RUN_CONTIGUOUS &&
                 otherInnerRunMode == INNER_RUN_SCALAR) {
-                ProcessOtherScalarInnerRunUnit(
+                ProcessOtherScalarInnerRunSegment(
                     selfRunBase,
                     otherRunBase,
                     segmentOutputOffset,
@@ -497,74 +526,142 @@ public:
             }
         }
 
-        if (selfInnerRunStep == 0 && rowCount > 1) {
-            AscendC::LocalTensor<T> selfProduced =
-                AllocSelfInnerRunInput(
-                    selfRunBase,
-                    segmentOffset,
-                    validLength,
-                    selfInnerRunMode);
-            selfQueue.EnQue(selfProduced);
-            AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
-            uint64_t rowOtherBase = otherRunBase;
-            uint64_t rowOutputOffset = segmentOutputOffset;
-            for (uint64_t row = 0; row < rowCount; ++row) {
-                AscendC::LocalTensor<T> otherProduced =
-                    AllocOtherInnerRunInput(
-                        rowOtherBase,
-                        segmentOffset,
-                        validLength,
-                        otherInnerRunMode);
-                otherQueue.EnQue(otherProduced);
-                AscendC::LocalTensor<T> otherLocal =
-                    otherQueue.DeQue<T>();
-                ComputeInnerRunRow(
-                    selfLocal,
-                    otherLocal,
-                    rowOutputOffset,
-                    validLength);
-                otherQueue.FreeTensor(otherLocal);
-                rowOtherBase += otherInnerRunStep;
-                rowOutputOffset += innerRunLength;
-            }
-            selfQueue.FreeTensor(selfLocal);
+        ProcessMaterializedInnerRunSegment(
+            selfRunBase,
+            otherRunBase,
+            segmentOutputOffset,
+            rowCount,
+            segmentOffset,
+            validLength);
+    }
+
+    __aicore__ inline void ProcessMaterializedInnerRunSegment(
+        uint64_t selfRunBase,
+        uint64_t otherRunBase,
+        uint64_t segmentOutputOffset,
+        uint64_t rowCount,
+        uint64_t segmentOffset,
+        uint32_t validLength)
+    {
+        // 第三层：只选择 segment 的输入复用策略，不再参与核分工或
+        // period 切分。两侧都不复用时退回稳定的逐行队列路径。
+        if (selfPeriodRowStep == 0 && rowCount > 1) {
+            ProcessReusedSelfInnerRunSegment(
+                selfRunBase,
+                otherRunBase,
+                segmentOutputOffset,
+                rowCount,
+                segmentOffset,
+                validLength);
             return;
         }
+        if (otherPeriodRowStep == 0 && rowCount > 1) {
+            ProcessReusedOtherInnerRunSegment(
+                selfRunBase,
+                otherRunBase,
+                segmentOutputOffset,
+                rowCount,
+                segmentOffset,
+                validLength);
+            return;
+        }
+        ProcessPerRowInnerRunSegment(
+            selfRunBase,
+            otherRunBase,
+            segmentOutputOffset,
+            rowCount,
+            segmentOffset,
+            validLength);
+    }
 
-        if (otherInnerRunStep == 0 && rowCount > 1) {
+    __aicore__ inline void ProcessReusedSelfInnerRunSegment(
+        uint64_t selfRunBase,
+        uint64_t otherRunBase,
+        uint64_t segmentOutputOffset,
+        uint64_t rowCount,
+        uint64_t segmentOffset,
+        uint32_t validLength)
+    {
+        AscendC::LocalTensor<T> selfProduced =
+            AllocSelfInnerRunInput(
+                selfRunBase,
+                segmentOffset,
+                validLength,
+                selfInnerRunMode);
+        selfQueue.EnQue(selfProduced);
+        AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
+        uint64_t rowOtherBase = otherRunBase;
+        uint64_t rowOutputOffset = segmentOutputOffset;
+        for (uint64_t row = 0; row < rowCount; ++row) {
             AscendC::LocalTensor<T> otherProduced =
                 AllocOtherInnerRunInput(
-                    otherRunBase,
+                    rowOtherBase,
                     segmentOffset,
                     validLength,
                     otherInnerRunMode);
             otherQueue.EnQue(otherProduced);
-            AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
-            uint64_t rowSelfBase = selfRunBase;
-            uint64_t rowOutputOffset = segmentOutputOffset;
-            for (uint64_t row = 0; row < rowCount; ++row) {
-                AscendC::LocalTensor<T> selfProduced =
-                    AllocSelfInnerRunInput(
-                        rowSelfBase,
-                        segmentOffset,
-                        validLength,
-                        selfInnerRunMode);
-                selfQueue.EnQue(selfProduced);
-                AscendC::LocalTensor<T> selfLocal =
-                    selfQueue.DeQue<T>();
-                ComputeInnerRunRow(
-                    selfLocal,
-                    otherLocal,
-                    rowOutputOffset,
-                    validLength);
-                selfQueue.FreeTensor(selfLocal);
-                rowSelfBase += selfInnerRunStep;
-                rowOutputOffset += innerRunLength;
-            }
+            AscendC::LocalTensor<T> otherLocal =
+                otherQueue.DeQue<T>();
+            ComputeInnerRunRow(
+                selfLocal,
+                otherLocal,
+                rowOutputOffset,
+                validLength);
             otherQueue.FreeTensor(otherLocal);
-            return;
+            rowOtherBase += otherPeriodRowStep;
+            rowOutputOffset += innerRunLength;
         }
+        selfQueue.FreeTensor(selfLocal);
+    }
 
+    __aicore__ inline void ProcessReusedOtherInnerRunSegment(
+        uint64_t selfRunBase,
+        uint64_t otherRunBase,
+        uint64_t segmentOutputOffset,
+        uint64_t rowCount,
+        uint64_t segmentOffset,
+        uint32_t validLength)
+    {
+        AscendC::LocalTensor<T> otherProduced =
+            AllocOtherInnerRunInput(
+                otherRunBase,
+                segmentOffset,
+                validLength,
+                otherInnerRunMode);
+        otherQueue.EnQue(otherProduced);
+        AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
+        uint64_t rowSelfBase = selfRunBase;
+        uint64_t rowOutputOffset = segmentOutputOffset;
+        for (uint64_t row = 0; row < rowCount; ++row) {
+            AscendC::LocalTensor<T> selfProduced =
+                AllocSelfInnerRunInput(
+                    rowSelfBase,
+                    segmentOffset,
+                    validLength,
+                    selfInnerRunMode);
+            selfQueue.EnQue(selfProduced);
+            AscendC::LocalTensor<T> selfLocal =
+                selfQueue.DeQue<T>();
+            ComputeInnerRunRow(
+                selfLocal,
+                otherLocal,
+                rowOutputOffset,
+                validLength);
+            selfQueue.FreeTensor(selfLocal);
+            rowSelfBase += selfPeriodRowStep;
+            rowOutputOffset += innerRunLength;
+        }
+        otherQueue.FreeTensor(otherLocal);
+    }
+
+    __aicore__ inline void ProcessPerRowInnerRunSegment(
+        uint64_t selfRunBase,
+        uint64_t otherRunBase,
+        uint64_t segmentOutputOffset,
+        uint64_t rowCount,
+        uint64_t segmentOffset,
+        uint32_t validLength)
+    {
         uint64_t rowOutputOffset = segmentOutputOffset;
         for (uint64_t row = 0; row < rowCount; ++row) {
             AscendC::LocalTensor<T> selfProduced =
@@ -590,8 +687,8 @@ public:
                 validLength);
             selfQueue.FreeTensor(selfLocal);
             otherQueue.FreeTensor(otherLocal);
-            selfRunBase += selfInnerRunStep;
-            otherRunBase += otherInnerRunStep;
+            selfRunBase += selfPeriodRowStep;
+            otherRunBase += otherPeriodRowStep;
             rowOutputOffset += innerRunLength;
         }
     }
@@ -1010,7 +1107,7 @@ private:
         return local;
     }
 
-    __aicore__ inline void ProcessSelfScalarInnerRunUnit(
+    __aicore__ inline void ProcessSelfScalarInnerRunSegment(
         uint64_t selfRunBase,
         uint64_t otherRunBase,
         uint64_t outputOffset,
@@ -1023,7 +1120,7 @@ private:
 
         // other 在外层行轴也广播时，一个连续 LocalTensor 可供整个 row
         // tile 复用；否则每行只更新 other 地址并重新搬入连续输入。
-        if (otherInnerRunStep == 0 && rowCount > 1) {
+        if (otherPeriodRowStep == 0 && rowCount > 1) {
             AscendC::LocalTensor<T> otherProduced =
                 AllocOtherInnerRunInput(
                     otherRunBase,
@@ -1032,14 +1129,15 @@ private:
                     INNER_RUN_CONTIGUOUS);
             otherQueue.EnQue(otherProduced);
             AscendC::LocalTensor<T> otherLocal = otherQueue.DeQue<T>();
-            if (innerRunOutputBatchRows > 1 &&
-                innerRunSegments == 1 && validLength == innerRunLength) {
-                ProcessReusedInputScalarRows<true>(
+            // 实验性二维 MTE3 是显式 fast path；任何条件不满足都立即
+            // 落回下面逐行 CopyOut 的稳定路径。
+            if (CanUseBatchedMte3FastPath(validLength)) {
+                ProcessBatchedMte3ScalarRows<true>(
                     otherLocal,
                     selfRunBase,
                     outputOffset,
                     rowCount,
-                    selfInnerRunStep,
+                    selfPeriodRowStep,
                     computeLength);
                 otherQueue.FreeTensor(otherLocal);
                 return;
@@ -1051,7 +1149,7 @@ private:
                     selfScalar,
                     computeLength);
                 CopyOut(outputOffset, validLength);
-                selfRunBase += selfInnerRunStep;
+                selfRunBase += selfPeriodRowStep;
                 outputOffset += innerRunLength;
             }
             otherQueue.FreeTensor(otherLocal);
@@ -1074,13 +1172,13 @@ private:
                 computeLength);
             CopyOut(outputOffset, validLength);
             otherQueue.FreeTensor(otherLocal);
-            selfRunBase += selfInnerRunStep;
-            otherRunBase += otherInnerRunStep;
+            selfRunBase += selfPeriodRowStep;
+            otherRunBase += otherPeriodRowStep;
             outputOffset += innerRunLength;
         }
     }
 
-    __aicore__ inline void ProcessOtherScalarInnerRunUnit(
+    __aicore__ inline void ProcessOtherScalarInnerRunSegment(
         uint64_t selfRunBase,
         uint64_t otherRunBase,
         uint64_t outputOffset,
@@ -1091,7 +1189,7 @@ private:
         const uint32_t computeLength = AlignUp(
             validLength, ComputeAlignmentElements<T>());
 
-        if (selfInnerRunStep == 0 && rowCount > 1) {
+        if (selfPeriodRowStep == 0 && rowCount > 1) {
             AscendC::LocalTensor<T> selfProduced =
                 AllocSelfInnerRunInput(
                     selfRunBase,
@@ -1100,14 +1198,13 @@ private:
                     INNER_RUN_CONTIGUOUS);
             selfQueue.EnQue(selfProduced);
             AscendC::LocalTensor<T> selfLocal = selfQueue.DeQue<T>();
-            if (innerRunOutputBatchRows > 1 &&
-                innerRunSegments == 1 && validLength == innerRunLength) {
-                ProcessReusedInputScalarRows<false>(
+            if (CanUseBatchedMte3FastPath(validLength)) {
+                ProcessBatchedMte3ScalarRows<false>(
                     selfLocal,
                     otherRunBase,
                     outputOffset,
                     rowCount,
-                    otherInnerRunStep,
+                    otherPeriodRowStep,
                     computeLength);
                 selfQueue.FreeTensor(selfLocal);
                 return;
@@ -1119,7 +1216,7 @@ private:
                     otherScalar,
                     computeLength);
                 CopyOut(outputOffset, validLength);
-                otherRunBase += otherInnerRunStep;
+                otherRunBase += otherPeriodRowStep;
                 outputOffset += innerRunLength;
             }
             selfQueue.FreeTensor(selfLocal);
@@ -1142,8 +1239,8 @@ private:
                 computeLength);
             CopyOut(outputOffset, validLength);
             selfQueue.FreeTensor(selfLocal);
-            selfRunBase += selfInnerRunStep;
-            otherRunBase += otherInnerRunStep;
+            selfRunBase += selfPeriodRowStep;
+            otherRunBase += otherPeriodRowStep;
             outputOffset += innerRunLength;
         }
     }
@@ -1278,8 +1375,18 @@ private:
         MaterializeMask(maskLocal, outputLocal, computeLength);
     }
 
+    __aicore__ inline bool CanUseBatchedMte3FastPath(
+        uint32_t validLength)
+    {
+        // Host 只会为 FP16/FP32、单 segment、可跨行复用连续输入的
+        // scalar-contiguous pattern 设置 batchRowCount > 1。Device 再次
+        // 检查 segment/长度边界；失败时调用方继续执行逐行 MTE3。
+        return innerRunOutputBatchRowCount > 1 &&
+            innerRunSegmentCount == 1 && validLength == innerRunLength;
+    }
+
     template <bool ScalarIsSelf>
-    __aicore__ inline void ProcessReusedInputScalarRows(
+    __aicore__ inline void ProcessBatchedMte3ScalarRows(
         AscendC::LocalTensor<T> contiguousLocal,
         uint64_t scalarOffset,
         uint64_t outputOffset,
@@ -1295,9 +1402,9 @@ private:
         while (completedRows < rowCount) {
             const uint64_t remainingRows = rowCount - completedRows;
             const uint32_t batchRows = static_cast<uint32_t>(
-                remainingRows < innerRunOutputBatchRows
+                remainingRows < innerRunOutputBatchRowCount
                     ? remainingRows
-                    : innerRunOutputBatchRows);
+                    : innerRunOutputBatchRowCount);
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputQueue.AllocTensor<uint8_t>();
             for (uint32_t row = 0; row < batchRows; ++row) {
@@ -1537,16 +1644,16 @@ private:
     uint64_t blockOffset = 0;
     uint64_t coreLength = 0;
     uint64_t innerRunLength = 0;
-    uint64_t innerRunCount = 0;
-    uint64_t innerRunPeriodRows = 0;
-    uint64_t selfInnerRunStep = 0;
-    uint64_t otherInnerRunStep = 0;
+    uint64_t innerRunRowCount = 0;
+    uint64_t innerRunPeriodRowCount = 0;
+    uint64_t selfPeriodRowStep = 0;
+    uint64_t otherPeriodRowStep = 0;
     uint32_t tileLength = 0;
     uint32_t rank = 0;
-    uint32_t innerRunSegments = 0;
+    uint32_t innerRunSegmentCount = 0;
     uint32_t selfInnerRunMode = INNER_RUN_CONTIGUOUS;
     uint32_t otherInnerRunMode = INNER_RUN_CONTIGUOUS;
-    uint32_t innerRunOutputBatchRows = 1;
+    uint32_t innerRunOutputBatchRowCount = 1;
     uint64_t outputShape[GREATER_MAX_DIMS] = {};
     uint64_t selfStride[GREATER_MAX_DIMS] = {};
     uint64_t otherStride[GREATER_MAX_DIMS] = {};
@@ -1583,7 +1690,7 @@ extern "C" __global__ __aicore__ void greater(
         tilingData.tileLength,
         tilingData.selfInnerRunMode,
         tilingData.otherInnerRunMode,
-        tilingData.innerRunOutputBatchRows);
+        tilingData.innerRunOutputBatchRowCount);
     if (TILING_KEY_IS(1)) {
         // key 1: 同 shape、单 tile、输入输出均满足对齐。
         op.ProcessAlignedOneTile();
@@ -1623,11 +1730,11 @@ extern "C" __global__ __aicore__ void greater(
             tilingData.selfStride,
             tilingData.otherStride,
             tilingData.innerRunLength,
-            tilingData.innerRunCount,
-            tilingData.innerRunPeriodRows,
-            tilingData.selfInnerRunStep,
-            tilingData.otherInnerRunStep,
-            tilingData.innerRunSegments,
+            tilingData.innerRunRowCount,
+            tilingData.innerRunPeriodRowCount,
+            tilingData.selfPeriodRowStep,
+            tilingData.otherPeriodRowStep,
+            tilingData.innerRunSegmentCount,
             tilingData.selfInnerRunMode,
             tilingData.otherInnerRunMode);
         op.ProcessInnerRunBroadcast();

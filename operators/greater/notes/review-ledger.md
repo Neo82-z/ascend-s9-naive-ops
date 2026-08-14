@@ -40,14 +40,14 @@ case 全正确，总耗时 `1214.14 us`。
 
 契约：从输出尾维向前找最大 suffix，使每个输入在 suffix 内要么连续
 （stride 等于当前 suffix 长度），要么是标量（stride 为 0）。输出
-`innerRunLength/count`、紧邻非 1 外轴形成的 `periodRows/count`，以及两输入
-沿该行轴的 step。
+`innerRunLength/innerRunRowCount`、紧邻非 1 外轴形成的
+`innerRunPeriodRowCount`，以及两输入沿该行轴的 period step。
 
 不变量：
 
 - `innerRunLength > 1` 且整除 `totalLength`；
-- `innerRunCount = totalLength / innerRunLength`；
-- `periodRows > 0` 且整除 `innerRunCount`；
+- `innerRunRowCount = totalLength / innerRunLength`；
+- `innerRunPeriodRowCount > 0` 且整除 `innerRunRowCount`；
 - suffix 内地址等于 `runBase + innerOffset`（连续）或 `runBase`（标量）；
 - period 内第 `r` 行地址等于 `periodBase + r * step`，跨 period 必须重新做
   ND offset。
@@ -59,24 +59,16 @@ seed 随机广播检查覆盖；`periodCount>1 x segments>1` 有独立回归。
 stride 分析，但不复制外部硬件 API。无扩张的一一映射在进入此函数前归为
 连续路径。
 
-### Host / `ConfigureInnerRun2DTile`
-
-契约：决定 logical row 分区数，不做 segment 分区。目标并行度为
-`min(availableAiv, max(totalLength/tileLength, 1))`，再受 `innerRunCount`
-约束；`innerRunWorkUnitCount` 现在表示最终 row partition 数。
-
-旧实现问题：work unit 带 segment 维，segment 大小不相等时，full-only 与
-tail-only 核并存；只在部分 `periodCount=1` shape 上碰巧把两段放到同核。
-
-决定：row partition 数为
-`min(innerRunCount, targetParallelism)`；Device 通过 quotient/remainder
-均分实际行数。保留旧 tiling 字段是为了缩小 ABI 改动面，Device 不再消费
-`rowsPerTile/rowTileCount/workUnitCount` 做寻址。
-
 ### Host / `ConfigureInnerRunMultiCoreTiling`
 
-契约：只返回有效 row partition 数以内的 blockDim，并遵守实验 core cap。
-`blockLength=0` 明确表示 key 9 不使用普通扁平 block 寻址。
+契约：直接计算 logical row partition 数，不做 segment 分区。`blockDim` 为
+`min(innerRunRowCount, availableAiv, max(totalLength/tileLength, 1))`，并遵守
+实验 core cap；`blockLength=0` 明确表示 key 9 不使用普通扁平 block 寻址。
+
+旧实现问题：曾把 `rowsPerTile/rowTileCount/workUnitCount` 作为 Host 内部中间
+字段，最后仍只得到相同的 `blockDim`。这些字段没有 Device 消费点，且容易
+令人误以为 segment 会参与核间调度，现已删除。Device 直接用
+quotient/remainder 均分 `innerRunRowCount`。
 
 决定：默认 cap `0` 等于硬件可用 AIV；只用 `14/27/40` 的同源码变体做
 A/B。大 shape 两探针 Task Duration 中位数之和最快者为基准，3% 内选择较少
@@ -106,15 +98,19 @@ A/B。大 shape 两探针 Task Duration 中位数之和最快者为基准，3% �
 64KiB、packed mask 1KiB、ones/select 32KiB，共 115712B。未计入编译器隐藏
 开销，因此 CANN 编译报告是硬门槛。
 
-### Device / `ProcessInnerRunBroadcast`
+### Device / INNER_RUN 三层调度
 
-契约：以 `innerRunCount` 对 block 数做 quotient/remainder 分割；每个 block
-得到连续且不重叠的 `[runBegin, runEnd)`。核内在 period 边界切 chunk，每个
-chunk 只做一次两侧 ND offset，随后处理全部 segment。
+- `GetCoreRowRange`：以 `innerRunRowCount` 对 block 数做 quotient/remainder
+  分割，每个 block 得到连续且不重叠的 `[rowBegin, rowEnd)`；
+- `GetPeriodChunkRowCount` / `ProcessInnerRunPeriodChunk`：在 period 边界切
+  chunk，每个 chunk 只做一次两侧 ND offset，并在核内处理全部 segment；
+- `ProcessInnerRunSegment`：只选择 CompareScalar、输入复用或逐行队列策略，
+  不再参与核分工与 period 切分。
 
-证明边界：blockDim 由 Host 限制为 `<= innerRunCount`，故不会产生空 block；
+证明边界：blockDim 由 Host 限制为 `<= innerRunRowCount`，故不会产生空核；
 所有 block 行数最多差 1；segment 循环完整覆盖 `[0, innerRunLength)`；各行
-输出区间天然互斥。
+输出区间天然互斥。15 个 Host 模型测试中包含整理前后
+block/chunk/segment 映射的逐项比较，用于固定当前重构不改变调度映射。
 
 ### Device / 两种 scalar-inner-run 分支
 
@@ -126,11 +122,12 @@ TQue 表达 MTE2 -> Vector 依赖。外层 step 为 0 时连续输入可跨多�
 `--cce-auto-sync` 生成的同步；必须从 save-temp/instruction trace 检查，不能
 仅凭源码推断已流水化。
 
-### Device / `ProcessReusedInputScalarRows` 与 `CopyOutRows`
+### Device / `ProcessBatchedMte3ScalarRows` 与 `CopyOutRows`
 
-契约：每批最多 8 行，结果写入同一 VECOUT tensor 的 `tileLength` 字节 row
-slot，EnQue 后一次二维 MTE3 写到紧密连续 GM。尾批用真实 `batchRows`；仅在
-`segments==1 && validLength==innerRunLength` 时进入。
+契约：`CanUseBatchedMte3FastPath` 只在 batch row count 大于 1、单 segment、
+且 `validLength==innerRunLength` 时放行。每批最多 8 行，结果写入同一 VECOUT
+tensor 的 `tileLength` 字节 row slot，EnQue 后一次二维 MTE3 写到紧密连续
+GM；任一条件不满足都立即回到单行 `CopyOut` 稳定路径。
 
 已核对：3000B 非对齐行由 MTE3 从 UB 读取 3008B，再跳 2 个 32B block 到
 下一 3072B slot；GM 侧 `dstStride=0`，自动丢弃每行 padding。待真机验证的

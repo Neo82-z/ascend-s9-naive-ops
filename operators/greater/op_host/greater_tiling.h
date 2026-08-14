@@ -11,26 +11,36 @@ struct GreaterTilingData {
     uint64_t selfLength;
     uint64_t otherLength;
     uint64_t blockLength;
-    // INNER_RUN 路径先把输出划分为等长的连续尾部 run，再把 run 外
-    // 紧邻的一维视为周期行。Host 按全部 logical rows 均分到 AIV，
-    // Device 在 period 边界处切 chunk，并在每个 chunk 内处理所有 inner
-    // segments。因此 full/tail 不会跨核；chunk 左上角只做一次 ND 寻址，
-    // 后续行用 step 累加，step=0 的输入可在 UB 中跨行复用。
+
+    // INNER_RUN Host/Device 契约（长度和 stride 均以元素为单位）：
+    //
+    // Host producer / field               Device 的唯一语义消费点
+    // BuildInnerRunMetadata:
+    //   innerRunLength              ->    period/segment 输出寻址
+    //   innerRunRowCount            ->    GetCoreRowRange
+    //   innerRunPeriodRowCount      ->    GetPeriodChunkRowCount
+    //   self/otherPeriodRowStep     ->    segment 内逐行输入基址递增
+    // TilingFunc:
+    //   innerRunSegmentCount        ->    ProcessInnerRunPeriodChunk
+    //   innerRunOutputBatchRowCount ->    CanUseBatchedMte3FastPath
+    //
+    // 不变量：
+    // 1. totalLength = innerRunLength * innerRunRowCount；
+    // 2. innerRunPeriodRowCount > 0，且整除 innerRunRowCount；
+    // 3. 一个 core row range 的所有 period chunk 和 segment 均由同一核完成；
+    // 4. period chunk 不跨 period 边界；其左上角只做一次 ND 寻址；
+    // 5. step=0 表示该输入可在 chunk 的多行之间复用。
     uint64_t innerRunLength;
-    uint64_t innerRunCount;
-    uint64_t innerRunWorkUnitCount;
-    uint64_t innerRunPeriodRows;
-    uint64_t innerRunPeriodCount;
-    uint64_t innerRunRowsPerTile;
-    uint64_t innerRunRowTileCount;
-    uint64_t selfInnerRunStep;
-    uint64_t otherInnerRunStep;
+    uint64_t innerRunRowCount;
+    uint64_t innerRunPeriodRowCount;
+    uint64_t selfPeriodRowStep;
+    uint64_t otherPeriodRowStep;
     uint32_t tileLength;
     uint32_t rank;
-    uint32_t innerRunSegments;
+    uint32_t innerRunSegmentCount;
     uint32_t selfInnerRunMode;
     uint32_t otherInnerRunMode;
-    uint32_t innerRunOutputBatchRows;
+    uint32_t innerRunOutputBatchRowCount;
     uint64_t outputShape[GREATER_MAX_DIMS];
     uint64_t selfStride[GREATER_MAX_DIMS];
     uint64_t otherStride[GREATER_MAX_DIMS];
