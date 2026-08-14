@@ -20,7 +20,8 @@ y = x1 > x2
 - FP16 / FP32 / BF16 / INT32 / INT8，输出均为 bool。
 - PyTorch 风格的右对齐广播，最多 8 维。
 - 按实际工作量启用多 AI Core；INNER_RUN 以完整 logical row 分核。
-- 队列深度为 1；二维 MTE3 行批次仍是待真机 A/B 的实验参数。
+- 队列深度为 1；FP16/FP32 的单 segment scalar-contiguous INNER_RUN
+  默认以 8 行二维 MTE3 批量搬出，其他形态保留单行 fallback。
 - `TPipe` / `TQue` 管理 MTE2 → Vector → MTE3 依赖。
 - 逻辑尾块只访问有效 GM 字节，Vector 计算长度在 UB 内对齐到 256B。
 - 空 Tensor 在 kernel 分配 UB 或访问 GM 之前直接返回。

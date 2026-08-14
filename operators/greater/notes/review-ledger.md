@@ -26,10 +26,14 @@ case 全正确，总耗时 `1214.14 us`。
   因此 3000B 行、3072B UB pitch 使用 `srcStride=(3072-3008)/32=2`。
 - MTE3 8 行静态 UB 上界是 `115712B`，小于 128KiB；这不是编译通过证明，
   仍须以 CANN 8.5.0 的各 dtype 编译产物和 UB 报告为准。
-- 本机是 macOS，没有 910B/CANN 设备证据。默认构建配置仍为
-  `core0-mte3r1`；每次构建的实验 ID 会再附加 UTC 时间和进程号，
-  避免重用 build/install 目录。core cap 与 MTE3 batch 都是等待
-  A/B 的构建参数。
+- CANN 8.5.0 / 910B 的 `core0-mte3r1/r4/r8` 使用同一提交和相同
+  Host/Kernel 源码，各通过五 dtype `--large` matrix（`340/340`）。三个
+  FP16 probe 均为 key 9、实际 40 AIV；r8 相对 r1 的两个 3000 方向 Task
+  分别下降 `36.40%/38.26%`，MTE3 mean 分别下降 `70.80%/73.15%`，3072
+  control Task 下降 `26.16%`。因此正式默认选择 `core0-mte3r8`。
+- 三个实验的 dirty patch 均为空且 source SHA256 一致；dirty 标志只来自
+  历史 OPP、日志和结果等未跟踪文件。正式提交仍必须从 clean worktree
+  重新构建、验证和打包。
 - build 会生成唯一 `experiment.env`，后续 profile、trace、correctness 与
   官方五 case 应先加载它；即使遗漏，脚本也会给 `default/manual` 添加
   UTC 与进程号，避免重复实验目录，但这种证据不应用于正式 A/B 归因。
@@ -130,8 +134,9 @@ tensor 的 `tileLength` 字节 row slot，EnQue 后一次二维 MTE3 写到紧�
 GM；任一条件不满足都立即回到单行 `CopyOut` 稳定路径。
 
 已核对：3000B 非对齐行由 MTE3 从 UB 读取 3008B，再跳 2 个 32B block 到
-下一 3072B slot；GM 侧 `dstStride=0`，自动丢弃每行 padding。待真机验证的
-重点是 batch 4/8 的 correctness、UB 报告、MTE3 时间与 control 回退。
+下一 3072B slot；GM 侧 `dstStride=0`，自动丢弃每行 padding。batch 4/8
+已完成 correctness 和性能 A/B，r8 通过接受条件；编译器详细 UB 分配报告
+仍作为最终归档证据保留。
 
 ## 第二轮：完整 Greater 审查
 
@@ -173,17 +178,11 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
 
 ### 当前仍开放的真机门禁
 
-1. CANN 8.5.0 package build 必须实例化五种 dtype；特别确认 8 行 batch 不
-   超 UB，保存 compiler temp、UB report 和反汇编。
-2. 每个候选先跑完整 matrix 加 `--large`；`(3,1,9001)` 反例和
+1. 从选择 r8 为默认值后的 clean commit 重新生成 CANN 8.5.0 package，保存
+   compiler temp、UB report、RUN/安装文件 SHA256 和实际加载路径。
+2. clean r8 package 再跑完整 matrix 加 `--large`；`(3,1,9001)` 反例和
    `(1,16385)` shape alias 必须通过。
-3. `core0-mte3r1-*` 与 `core40-mte3r1-*` 的 Host metadata、blockDim 和性能应
-   等价；不等价先查工具链/安装污染。
-4. balance 的 8193、10000 core spread 目标 `<=20%`；这是 profile 指标，
-   host 模型的一行差上界不能替代它。
-5. MTE3 batch 必须让两个 3000 方向的 Task 与 MTE3 中位数都下降，3072
-   control 回退 `<=5%`；否则保留 r1。
-6. 最终候选五个官方 case 都正确，总耗时以低于 `1214.14 us` 为目标。
+3. 最终候选五个官方 case 都正确，总耗时以低于 `1214.14 us` 为目标。
 
 ## 工具链与证据链
 

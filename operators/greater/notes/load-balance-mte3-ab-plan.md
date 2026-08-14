@@ -1,5 +1,17 @@
 # Greater INNER_RUN 负载与 MTE3 A/B 计划
 
+## 执行结果（2026-08-14）
+
+在同一提交、相同 Host/Kernel 源码和实际 40 AIV 下，`mte3r1/r4/r8`
+均通过五 dtype `--large` correctness matrix（各 `340/340`）。两个 3000
+方向的 Task Duration 合计相对 r1：r4 下降 `28.62%`，r8 下降
+`37.32%`；r8 的 3072 control 同样下降 `26.16%`。三组 dirty patch 为空，
+dirty 状态只来自历史 OPP、日志和结果等未跟踪文件。
+
+决定：正式默认使用 `core0-mte3r8`。`core0` 表示不人为限核，本轮三个大
+shape probe 的实际 `BlockDim` 和 profiled core count 均为 40。r1/r4 继续
+作为可复现实验配置，不作为正式默认。
+
 ## 已知证据
 
 上一轮 `pipeline` profiling 暴露了两个互相独立的问题：
@@ -21,7 +33,7 @@
    `40 row tiles x 2 segments`，每核连续领取同一 row tile 的 full+tail。
 3. 增加 INNER_RUN 专用 core cap：`0/14/27/40`，不影响其他 tiling key。
 4. 增加实验性 MTE3 batch rows：`1/4/8`。仅 FP16/FP32、单 segment、
-   scalar-contiguous 且连续输入能跨行复用时启用；默认 `1` 保持原行为。
+   scalar-contiguous 且连续输入能跨行复用时启用；实验阶段以 `1` 为基线。
 
 ## 实验顺序
 

@@ -23,7 +23,7 @@ set(
 )
 set(
   ASCEND_S9_GREATER_MTE3_BATCH_ROWS
-  "1"
+  "8"
   CACHE STRING
   "Rows combined into one Greater INNER_RUN MTE3 copy (1, 4, or 8)"
 )
