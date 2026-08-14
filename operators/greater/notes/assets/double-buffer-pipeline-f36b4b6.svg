@@ -1,0 +1,196 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" role="img"
+     aria-labelledby="title desc">
+  <title id="title">Greater path-local double-buffer pipeline comparison</title>
+  <desc id="desc">For both operand reuse directions, db1 reduces task duration by about 19.5 percent. MTE2, vector, and MTE3 cumulative work changes little while AIV elapsed time falls by about 72 microseconds, demonstrating increased pipeline overlap.</desc>
+  <style>
+    svg {
+      --bg: #ffffff;
+      --fg: #172033;
+      --muted: #5f6b7a;
+      --grid: #d8dee8;
+      --aiv: #64748b;
+      --mte2: #3b82f6;
+      --vec: #f59e0b;
+      --mte3: #10b981;
+      --scalar: #e11d48;
+      --gain: #7c3aed;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+        "Noto Sans CJK SC", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --bg: #10141c;
+        --fg: #f3f6fb;
+        --muted: #aab4c3;
+        --grid: #334155;
+        --aiv: #94a3b8;
+        --mte2: #60a5fa;
+        --vec: #fbbf24;
+        --mte3: #34d399;
+        --scalar: #fb7185;
+        --gain: #c4b5fd;
+      }
+    }
+    .background { fill: var(--bg); }
+    .title { fill: var(--fg); font-size: 25px; font-weight: 500; }
+    .subtitle, .axis, .label, .note {
+      fill: var(--muted);
+      font-size: 15px;
+      font-weight: 400;
+    }
+    .facet { fill: var(--fg); font-size: 18px; font-weight: 500; }
+    .value { fill: var(--fg); font-size: 15px; font-weight: 500; }
+    .gain { fill: var(--gain); font-size: 17px; font-weight: 500; }
+    .grid, .divider { stroke: var(--grid); stroke-width: 1; }
+    .aiv-a { fill: var(--aiv); opacity: 0.48; }
+    .aiv-b { fill: var(--aiv); opacity: 0.88; }
+    .stage-a { opacity: 0.48; }
+    .stage-b { opacity: 0.84; }
+    .mte2 { fill: var(--mte2); }
+    .vec { fill: var(--vec); }
+    .mte3 { fill: var(--mte3); }
+    .scalar { stroke: var(--scalar); stroke-width: 3; }
+    .bar-label {
+      fill: var(--fg);
+      stroke: var(--bg);
+      stroke-width: 4px;
+      paint-order: stroke;
+      stroke-linejoin: round;
+      font-size: 14px;
+      font-weight: 500;
+    }
+    .legend-label { fill: var(--muted); font-size: 14px; }
+  </style>
+
+  <rect class="background" width="1200" height="720" />
+  <text class="title" x="20" y="36">Greater path-local double buffer · pipeline overlap</text>
+  <text class="subtitle" x="20" y="62">CANN 8.5.0 · Ascend 910B · FP16 · 40 AIV · median of 5 profiles · commit f36b4b6</text>
+
+  <g aria-label="Legend">
+    <rect class="aiv-b" x="20" y="82" width="24" height="12" rx="2" />
+    <text class="legend-label" x="51" y="93">AIV elapsed</text>
+    <rect class="mte2" x="165" y="82" width="24" height="12" rx="2" />
+    <text class="legend-label" x="196" y="93">MTE2</text>
+    <rect class="vec" x="270" y="82" width="24" height="12" rx="2" />
+    <text class="legend-label" x="301" y="93">VEC</text>
+    <rect class="mte3" x="365" y="82" width="24" height="12" rx="2" />
+    <text class="legend-label" x="396" y="93">MTE3</text>
+    <line class="scalar" x1="476" y1="79" x2="476" y2="97" />
+    <text class="legend-label" x="486" y="93">Scalar active marker</text>
+  </g>
+
+  <!-- Shared scale: x = 235 + time_us * 1.4 -->
+  <g aria-label="Shared microsecond axis">
+    <text class="axis" x="235" y="126">0</text>
+    <text class="axis" x="375" y="126" text-anchor="middle">100</text>
+    <text class="axis" x="515" y="126" text-anchor="middle">200</text>
+    <text class="axis" x="655" y="126" text-anchor="middle">300</text>
+    <text class="axis" x="795" y="126" text-anchor="middle">400</text>
+    <text class="axis" x="935" y="126" text-anchor="middle">500</text>
+    <text class="axis" x="1075" y="126" text-anchor="middle">600 µs</text>
+    <line class="grid" x1="235" y1="135" x2="235" y2="600" />
+    <line class="grid" x1="375" y1="135" x2="375" y2="600" />
+    <line class="grid" x1="515" y1="135" x2="515" y2="600" />
+    <line class="grid" x1="655" y1="135" x2="655" y2="600" />
+    <line class="grid" x1="795" y1="135" x2="795" y2="600" />
+    <line class="grid" x1="935" y1="135" x2="935" y2="600" />
+    <line class="grid" x1="1075" y1="135" x2="1075" y2="600" />
+  </g>
+
+  <g aria-label="Other input reused, key 9 versus key 11">
+    <text class="facet" x="20" y="160">other reused · key 9 → key 11</text>
+    <text class="gain" x="1175" y="160" text-anchor="end">Task 425.0 → 342.1 µs · −19.50%</text>
+
+    <text class="label" x="20" y="201">A · db0</text>
+    <text class="label" x="125" y="194">AIV elapsed</text>
+    <rect class="aiv-a" x="235" y="178" width="576.4" height="23" rx="3" />
+    <line class="scalar" x1="691.4" y1="174" x2="691.4" y2="205" />
+    <text class="note" x="683" y="172" text-anchor="end">Scalar 326.0</text>
+    <text class="value" x="820" y="195">411.7</text>
+
+    <text class="label" x="125" y="230">Σ stages</text>
+    <g class="stage-a">
+      <rect class="mte2" x="235" y="212" width="407.2" height="23" rx="3" />
+      <rect class="vec" x="642.2" y="212" width="110.8" height="23" />
+      <rect class="mte3" x="753" y="212" width="323" height="23" rx="3" />
+    </g>
+    <text class="bar-label" x="438.6" y="229" text-anchor="middle">MTE2 290.8</text>
+    <text class="bar-label" x="697.6" y="229" text-anchor="middle">VEC 79.2</text>
+    <text class="bar-label" x="914.5" y="229" text-anchor="middle">MTE3 230.7</text>
+    <text class="value" x="1085" y="229">600.7</text>
+
+    <text class="label" x="20" y="274">B · db1</text>
+    <text class="label" x="125" y="267">AIV elapsed</text>
+    <rect class="aiv-b" x="235" y="251" width="475" height="23" rx="3" />
+    <line class="scalar" x1="706.5" y1="247" x2="706.5" y2="278" />
+    <text class="note" x="698" y="245" text-anchor="end">Scalar 336.8</text>
+    <text class="value" x="719" y="268">339.3</text>
+
+    <text class="label" x="125" y="303">Σ stages</text>
+    <g class="stage-b">
+      <rect class="mte2" x="235" y="285" width="390.9" height="23" rx="3" />
+      <rect class="vec" x="625.9" y="285" width="111.5" height="23" />
+      <rect class="mte3" x="737.4" y="285" width="321" height="23" rx="3" />
+    </g>
+    <text class="bar-label" x="430.5" y="302" text-anchor="middle">MTE2 279.2</text>
+    <text class="bar-label" x="681.7" y="302" text-anchor="middle">VEC 79.6</text>
+    <text class="bar-label" x="897.9" y="302" text-anchor="middle">MTE3 229.3</text>
+    <text class="value" x="1067" y="302">588.1</text>
+
+    <text class="gain" x="235" y="342">AIV −72.4 µs</text>
+    <text class="note" x="430" y="342">overlap 1.46× → 1.73×</text>
+    <text class="note" x="740" y="342">core spread 4.96% → 1.26%</text>
+  </g>
+
+  <line class="divider" x1="20" y1="368" x2="1175" y2="368" />
+
+  <g aria-label="Self input reused, key 9 versus key 10">
+    <text class="facet" x="20" y="404">self reused · key 9 → key 10</text>
+    <text class="gain" x="1175" y="404" text-anchor="end">Task 424.0 → 341.3 µs · −19.51%</text>
+
+    <text class="label" x="20" y="445">A · db0</text>
+    <text class="label" x="125" y="438">AIV elapsed</text>
+    <rect class="aiv-a" x="235" y="422" width="575.8" height="23" rx="3" />
+    <line class="scalar" x1="691.9" y1="418" x2="691.9" y2="449" />
+    <text class="note" x="683" y="416" text-anchor="end">Scalar 326.4</text>
+    <text class="value" x="819" y="439">411.3</text>
+
+    <text class="label" x="125" y="474">Σ stages</text>
+    <g class="stage-a">
+      <rect class="mte2" x="235" y="456" width="406.7" height="23" rx="3" />
+      <rect class="vec" x="641.7" y="456" width="110.8" height="23" />
+      <rect class="mte3" x="752.5" y="456" width="322.7" height="23" rx="3" />
+    </g>
+    <text class="bar-label" x="438.4" y="473" text-anchor="middle">MTE2 290.5</text>
+    <text class="bar-label" x="697.1" y="473" text-anchor="middle">VEC 79.2</text>
+    <text class="bar-label" x="913.9" y="473" text-anchor="middle">MTE3 230.5</text>
+    <text class="value" x="1084" y="473">600.3</text>
+
+    <text class="label" x="20" y="518">B · db1</text>
+    <text class="label" x="125" y="511">AIV elapsed</text>
+    <rect class="aiv-b" x="235" y="495" width="474" height="23" rx="3" />
+    <line class="scalar" x1="704.8" y1="491" x2="704.8" y2="522" />
+    <text class="note" x="696" y="489" text-anchor="end">Scalar 335.6</text>
+    <text class="value" x="718" y="512">338.6</text>
+
+    <text class="label" x="125" y="547">Σ stages</text>
+    <g class="stage-b">
+      <rect class="mte2" x="235" y="529" width="390.7" height="23" rx="3" />
+      <rect class="vec" x="625.7" y="529" width="111.5" height="23" />
+      <rect class="mte3" x="737.2" y="529" width="320.5" height="23" rx="3" />
+    </g>
+    <text class="bar-label" x="430.4" y="546" text-anchor="middle">MTE2 279.1</text>
+    <text class="bar-label" x="681.5" y="546" text-anchor="middle">VEC 79.6</text>
+    <text class="bar-label" x="897.5" y="546" text-anchor="middle">MTE3 229.0</text>
+    <text class="value" x="1066" y="546">587.7</text>
+
+    <text class="gain" x="235" y="586">AIV −72.7 µs</text>
+    <text class="note" x="430" y="586">overlap 1.46× → 1.74×</text>
+    <text class="note" x="740" y="586">core spread 4.81% → 1.39%</text>
+  </g>
+
+  <line class="divider" x1="20" y1="614" x2="1175" y2="614" />
+  <text class="note" x="20" y="643">Σ stages is cumulative lane-active time, not a serialized timeline. Its small change versus the 72 µs AIV reduction identifies overlap as the main gain.</text>
+  <text class="note" x="20" y="670">Scalar active nearly reaches db1 AIV elapsed; instruction trace must distinguish useful scalar work from queue waits before another optimization.</text>
+  <text class="note" x="20" y="697">Source: controller 20260814T105558Z-p18427; all displayed values are field medians from five independent profiles.</text>
+</svg>

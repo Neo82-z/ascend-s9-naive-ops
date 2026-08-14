@@ -9,6 +9,9 @@ profile 与 trace 保存在 Git 忽略的
 “已经提速”或“已经通过”。当前可引用的已验证性能基线仍是 v7：五个官方
 case 全正确，总耗时 `1214.14 us`。
 
+本轮路径局部 double-buffer 的五次数据、归一化计算和流水图单独归档在
+[`double-buffer-ab-f36b4b6.md`](double-buffer-ab-f36b4b6.md)。
+
 ## 当前结论
 
 - 已修复第一轮阻断问题：key 9 不再把 `(row tile, segment)` 当成可独立
@@ -37,11 +40,12 @@ case 全正确，总耗时 `1214.14 us`。
 - build 会生成唯一 `experiment.env`，后续 profile、trace、correctness 与
   官方五 case 应先加载它；即使遗漏，脚本也会给 `default/manual` 添加
   UTC 与进程号，避免重复实验目录，但这种证据不应用于正式 A/B 归因。
-- 已增加默认关闭的路径局部 double-buffer A/B：key 10 表示 self 常驻单
-  slot、other/output 双 slot，key 11 表示其对称布局。Host 只为 FP16/FP32、
-  单 segment、两侧 run 内连续、恰好一侧跨行复用、period 与每核行数至少
-  4 且静态 UB 不超过 128KiB 的形态选择它；其他形态继续使用 key 9。
-  这只是待真机验证的候选，尚无提速结论。
+- 路径局部 double buffer 已在 CANN 8.5.0 / 910B 完成 `db0 -> db1` 五次
+  A/B。key 10 表示 self 常驻单 slot、other/output 双 slot，key 11 表示其
+  对称布局；Host 门禁之外仍回退 key 9。两个 middle-axis 方向的 Task 中位数
+  分别从 `425.029/424.048 us` 降到 `342.147/341.327 us`，均约下降
+  `19.50%`；三个未改路径的 key 9 control 均未回退。按预设门槛保留 db1，
+  但正式默认和提交包须等官方五 case 验证后再切换。
 
 ## 第一轮：逐函数契约与审查
 
@@ -123,6 +127,32 @@ A/B。大 shape 两探针 Task Duration 中位数之和最快者为基准，3% �
 输出区间天然互斥。15 个 Host 模型测试中包含整理前后
 block/chunk/segment 映射的逐项比较，用于固定当前重构不改变调度映射。
 
+### Device / 路径局部 double buffer
+
+真机证据来自提交 `f36b4b6` 的 `core0-mte3r8-db0/db1` 独立 build/install；
+两组实际加载各自隔离目录下的 `libcust_opapi.so`，频率均为 1650MHz，两个
+RUN 内部 SHA256 分别为 `f06aea23...e4bf` 与 `534bd9f1...9e83`。两套五
+dtype `--large` correctness 均通过 `350/350`；db0 两个候选都是 key 9，
+db1 对称地命中 key 11/key 10，三个 scalar control 在两组都保持 key 9。
+
+五次 Task 数据稳定：reuse-other 的 db0/db1 CV 为 `0.094%/0.095%`，
+reuse-self 为 `0.276%/0.199%`。两个方向原始改善分别为
+`19.500%/19.508%`；即使用三个 control 中对 db1 最有利的 `-3.527%`
+漂移做最保守归一化，仍改善 `16.557%/16.565%`。40 个核心的逐核中位
+AIV time 全部下降，单核降幅范围约 `16.48%..18.56%`；记录的 core spread
+从 `4.96%/4.81%` 降为 `1.26%/1.39%`。
+
+流水解释与设计目标一致：MTE2+VEC+MTE3 stage sum 只下降约 `2.1%`，但
+`stage sum / AIV mean` 从约 `1.459` 升到 `1.734/1.737`，说明主要收益来自
+重叠而非减少工作；MTE2 mean 下降约 `4%`、MTE3 mean 下降不足 `1%`、
+Vector 基本不变。db1 的 Scalar mean 已接近 AIV mean，后续若继续优化应先
+检查 key 10/11 指令 trace 中的 Scalar 指令和 queue wait，不能仅凭
+PipeUtilization 把 Scalar ratio 当成可直接消除的计算量。
+
+证据限制：profile summary 把 worktree 标为 dirty，当前分析包没有携带两组
+build evidence 中的 `dirty.patch`、CMakeCache 和 compiler temp，因此这轮
+足以做 A/B 保留决定，但不能代替最终 clean submission 的三方一致性证明。
+
 ### Device / 两种 scalar-inner-run 分支
 
 契约：FP16/FP32 使用 `CompareScalar`，标量侧不建输入队列；连续侧仍通过
@@ -187,11 +217,17 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
 
 ### 当前仍开放的真机门禁
 
-1. 从选择 r8 为默认值后的 clean commit 重新生成 CANN 8.5.0 package，保存
+1. 先用已验证的 db1 隔离安装运行五个官方 case；记录每 case 与总耗时，
+   确认没有因 host 分类或 UB 压力产生榜单回退。
+2. 为排除固定 `db0 -> db1` 顺序带来的系统漂移，可用已有两个安装做一次
+   `db1 -> db0` 的短反序确认；这是置信度增强，不推翻本轮已经通过的保留
+   门槛。
+3. 正式选择 db1 后，从 clean commit 重新生成 CANN 8.5.0 package，并在
+   打包脚本中显式断言 double-buffer 为 ON；保存 dirty.patch、CMakeCache、
    compiler temp、UB report、RUN/安装文件 SHA256 和实际加载路径。
-2. clean r8 package 再跑完整 matrix 加 `--large`；`(3,1,9001)` 反例和
-   `(1,16385)` shape alias 必须通过。
-3. 最终候选五个官方 case 都正确，总耗时以低于 `1214.14 us` 为目标。
+4. clean package 再跑完整 matrix 加 `--large`；`(3,1,9001)` 反例和
+   `(1,16385)` shape alias 必须通过。最终五个官方 case 都正确，总耗时以
+   低于 `1214.14 us` 为目标。
 
 ## 工具链与证据链
 
@@ -230,9 +266,11 @@ comparison；没有暴露 source 时只标记证据缺口，不能据此宣称�
   固定为 14 或 27。
 - 3000 FP16 的 MTE3 占比约 52%，3072 control 约 40%；二维搬出是合理假设，
   但 ratio 下降本身不代表 Task 下降。
-- double buffer 不做全局 `BUFFER_NUM=2`。当前实现以构建开关做 key 9 对
-  key 10/11 的单变量 A/B；middle-axis 两方向必须同时下降，scalar r8 三个
-  control 最大回退不超过 3%，再进入官方 suite。
+- double buffer 不做全局 `BUFFER_NUM=2`。key 9 对 key 10/11 的单变量 A/B
+  已满足“middle-axis 两方向同时下降、scalar r8 三个 control 最大回退不
+  超过 3%”的门槛；决定保留路径局部实现并进入官方 suite。固定 A 后 B 的
+  顺序使 control 中位数出现 `-3.53%/-0.47%/-0.54%` 漂移，故同时记录最
+  保守归一化改善约 `16.56%`，不把全部原始降幅直接归因于代码。
 
 ## 公开一手灵感
 
