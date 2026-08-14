@@ -1,6 +1,6 @@
 # Greater 两阶段结对审查台账
 
-最后更新：2026-08-14；本轮审查起点为 `c2c4150`，本文件随实验
+最后更新：2026-08-15；本轮审查起点为 `c2c4150`，本文件随实验
 提交一起保存，不在文档中嵌入会因 amend 改变的“当前提交哈希”。
 
 本文件只记录可复盘的契约、证据、决定和未决风险。原始构建、正确性、
@@ -13,6 +13,8 @@ case 全正确，总耗时 `1214.14 us`。
 [`double-buffer-ab-f36b4b6.md`](double-buffer-ab-f36b4b6.md)。
 反序复验、四份固定 instruction trace 和 Case2 key 分流契约记录在
 [`double-buffer-reverse-trace-plan.md`](double-buffer-reverse-trace-plan.md)。
+scalar-row batching 的正序五次数据、证据身份、流水字段图和拒绝决定归档在
+[`scalar-row-batch-forward-3b52ccb.md`](scalar-row-batch-forward-3b52ccb.md)。
 
 ## 当前结论
 
@@ -66,7 +68,12 @@ case 全正确，总耗时 `1214.14 us`。
   MTE2 和二维 MTE3。`[2024,30,1]` vs `[1,30,100]` 的 Host 模型把每核
   估算 row queue lifecycle 从 `1518` 降到 `203`（计入 period 边界），
   静态 UB 为 `3648B`；
-  这不是提速或正确性证据，必须先通过 CANN 编译、完整 matrix 和正反序 A/B。
+  CANN 8.5.0 / 910B 正序 A/B 的两组完整 matrix 均为 `360/360`；四个候选
+  Scalar mean 全部下降约 `45%..60%`，说明批行机制确实减少了队列生命周期。
+  但 short-run key 12 Task 下降 `11.91%` 的同时，镜像 key 13 Task 回退
+  `13.09%`，其 MTE2 mean 上升 `14.26%` 且 stage overlap 变差；两个 long-run
+  Task 仅持平。因此自动规则拒绝组合候选，正式配置继续 `db1-rb0`。当前证据
+  只有 `OFF -> ON`，key 12 的收益仍须反序确认，不能提前进入提交包。
 
 ## 第一轮：逐函数契约与审查
 
@@ -184,7 +191,7 @@ TQue 表达 MTE2 -> Vector 依赖。外层 step 为 0 时连续输入可跨多�
 `--cce-auto-sync` 生成的同步；必须从 save-temp/instruction trace 检查，不能
 仅凭源码推断已流水化。
 
-### Device / key 12/13 scalar-row batching（待真机验证）
+### Device / key 12/13 scalar-row batching（正序已拒绝，待反序诊断）
 
 契约：只接受 FP16/FP32、单 segment、period 至少 4 行、每核至少 4 行，且
 effective row step 精确为 `scalar=1`、`contiguous=innerRunLength` 的模式。
@@ -196,11 +203,14 @@ Device 在 period 边界内工作，因此 scalar strip 和矩阵行在 GM 中�
 mask/select 临时区，最后由已有 `CopyOutRows` 一次搬出多行。key 12/13 使用
 同一个布尔模板实现对称方向，未复制两套调度循环。
 
-开放风险：CANN 对二维 MTE2 `dstStride` 的编译合法性、自动同步、尾批和 UB
-实际分配必须由目标编译器确认；短行 `run=100`、长行 `run=3000` 的两个方向
-共四个候选，其 Task 与 Scalar mean 必须全部下降，候选 core spread 不超过
-20%，三个未改 control 最大回退不超过 3%。未满足时自动选择 feature OFF，
-正式 submission 脚本也显式固定为 OFF。
+真机结果：二维 MTE2 能在 CANN 8.5.0 编译，尾批与五 dtype matrix 全部通过；
+候选 core spread 最大 `11.30%`。正序 key 12/13 的 Scalar mean 分别显著下降，
+但 key 13 short 的 MTE2 mean 上升 `14.26%`、overlap 从 `1.360` 降到
+`1.233`，使 Task 回退 `13.09%`；首个 key 9 control 也以 `1.000 us` 绝对差
+超过 3% 相对门槛。自动规则正确选择 feature OFF。代码上的首个待证假设是
+key 12 先提交 scalar-strip MTE2，而 key 13 先提交二维连续 MTE2，且对应的
+EnQue/DeQue 顺序相反；必须先做反序与同核 trace，不能仅凭 PipeUtilization
+直接改代码。
 
 ### Device / `ProcessBatchedMte3ScalarRows` 与 `CopyOutRows`
 

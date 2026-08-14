@@ -1,0 +1,204 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" role="img"
+     aria-labelledby="title desc">
+  <title id="title">Greater scalar-row batching forward A/B</title>
+  <desc id="desc">The self-scalar key 12 short-row path improves task time by 11.91 percent, while the mirrored other-scalar key 13 path regresses by 13.09 percent. Both reduce scalar activity, but key 13 increases MTE2 activity and reduces pipeline overlap.</desc>
+  <style>
+    svg {
+      --bg: #ffffff;
+      --fg: #172033;
+      --muted: #5f6b7a;
+      --grid: #d8dee8;
+      --task-a: #94a3b8;
+      --task-b: #475569;
+      --mte2: #3b82f6;
+      --vec: #f59e0b;
+      --mte3: #10b981;
+      --scalar: #e11d48;
+      --gain: #15803d;
+      --loss: #dc2626;
+      --card: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+        "Noto Sans CJK SC", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --bg: #10141c;
+        --fg: #f3f6fb;
+        --muted: #aab4c3;
+        --grid: #334155;
+        --task-a: #64748b;
+        --task-b: #cbd5e1;
+        --mte2: #60a5fa;
+        --vec: #fbbf24;
+        --mte3: #34d399;
+        --scalar: #fb7185;
+        --gain: #4ade80;
+        --loss: #f87171;
+        --card: #172033;
+      }
+    }
+    .background { fill: var(--bg); }
+    .title { fill: var(--fg); font-size: 25px; font-weight: 600; }
+    .subtitle, .axis, .label, .note, .legend-label {
+      fill: var(--muted);
+      font-size: 14px;
+      font-weight: 400;
+    }
+    .facet { fill: var(--fg); font-size: 18px; font-weight: 600; }
+    .value { fill: var(--fg); font-size: 14px; font-weight: 500; }
+    .gain { fill: var(--gain); font-size: 17px; font-weight: 600; }
+    .loss { fill: var(--loss); font-size: 17px; font-weight: 600; }
+    .grid, .divider { stroke: var(--grid); stroke-width: 1; }
+    .task-a { fill: var(--task-a); opacity: 0.62; }
+    .task-b { fill: var(--task-b); opacity: 0.92; }
+    .stage-a { opacity: 0.58; }
+    .stage-b { opacity: 0.90; }
+    .mte2 { fill: var(--mte2); }
+    .vec { fill: var(--vec); }
+    .mte3 { fill: var(--mte3); }
+    .scalar { stroke: var(--scalar); stroke-width: 3; }
+    .bar-label {
+      fill: var(--fg);
+      stroke: var(--bg);
+      stroke-width: 4px;
+      paint-order: stroke;
+      stroke-linejoin: round;
+      font-size: 13px;
+      font-weight: 500;
+    }
+    .card { fill: var(--card); stroke: var(--grid); stroke-width: 1; }
+  </style>
+
+  <rect class="background" width="1200" height="760" />
+  <text class="title" x="20" y="36">Greater scalar-row batching · forward A/B</text>
+  <text class="subtitle" x="20" y="62">CANN 8.5.0 · Ascend 910B · FP16 · 40 AIV · median of 5 profiles · OFF → ON · commit 3b52ccb</text>
+
+  <g aria-label="Legend">
+    <rect class="task-b" x="20" y="82" width="24" height="12" rx="2" />
+    <text class="legend-label" x="51" y="93">Task duration</text>
+    <rect class="mte2" x="171" y="82" width="24" height="12" rx="2" />
+    <text class="legend-label" x="202" y="93">MTE2 active</text>
+    <rect class="vec" x="311" y="82" width="24" height="12" rx="2" />
+    <text class="legend-label" x="342" y="93">VEC active</text>
+    <rect class="mte3" x="440" y="82" width="24" height="12" rx="2" />
+    <text class="legend-label" x="471" y="93">MTE3 active</text>
+    <line class="scalar" x1="585" y1="79" x2="585" y2="97" />
+    <text class="legend-label" x="595" y="93">Scalar marker</text>
+  </g>
+
+  <!-- Shared scale: x = 250 + time_us * 1.05 -->
+  <g aria-label="Shared microsecond axis">
+    <text class="axis" x="250" y="126">0</text>
+    <text class="axis" x="460" y="126" text-anchor="middle">200</text>
+    <text class="axis" x="670" y="126" text-anchor="middle">400</text>
+    <text class="axis" x="880" y="126" text-anchor="middle">600</text>
+    <text class="axis" x="1090" y="126" text-anchor="middle">800 µs</text>
+    <line class="grid" x1="250" y1="135" x2="250" y2="626" />
+    <line class="grid" x1="460" y1="135" x2="460" y2="626" />
+    <line class="grid" x1="670" y1="135" x2="670" y2="626" />
+    <line class="grid" x1="880" y1="135" x2="880" y2="626" />
+    <line class="grid" x1="1090" y1="135" x2="1090" y2="626" />
+  </g>
+
+  <g aria-label="Self scalar short row, key 9 versus key 12">
+    <text class="facet" x="20" y="160">self scalar · short run 100 · key 9 → key 12</text>
+    <text class="gain" x="1175" y="160" text-anchor="end">Task 627.5 → 552.8 µs · −11.91%</text>
+
+    <text class="label" x="20" y="202">A · rb0/key9</text>
+    <text class="label" x="140" y="195">Task</text>
+    <rect class="task-a" x="250" y="178" width="658.9" height="23" rx="3" />
+    <line class="scalar" x1="573.1" y1="174" x2="573.1" y2="205" />
+    <text class="note" x="565" y="172" text-anchor="end">Scalar 307.7</text>
+    <text class="value" x="917" y="195">627.5</text>
+    <text class="label" x="140" y="231">Σ stages</text>
+    <g class="stage-a">
+      <rect class="mte2" x="250" y="213" width="514.1" height="23" rx="3" />
+      <rect class="vec" x="764.1" y="213" width="83.1" height="23" />
+      <rect class="mte3" x="847.2" y="213" width="251.9" height="23" rx="3" />
+    </g>
+    <text class="bar-label" x="507" y="230" text-anchor="middle">MTE2 489.6</text>
+    <text class="bar-label" x="805.7" y="230" text-anchor="middle">79.2</text>
+    <text class="bar-label" x="973.2" y="230" text-anchor="middle">MTE3 239.9</text>
+    <text class="value" x="1107" y="230">809.9</text>
+
+    <text class="label" x="20" y="281">B · rb1/key12</text>
+    <text class="label" x="140" y="274">Task</text>
+    <rect class="task-b" x="250" y="257" width="580.4" height="23" rx="3" />
+    <line class="scalar" x1="378.2" y1="253" x2="378.2" y2="284" />
+    <text class="note" x="370" y="251" text-anchor="end">Scalar 122.1</text>
+    <text class="value" x="839" y="274">552.8</text>
+    <text class="label" x="140" y="310">Σ stages</text>
+    <g class="stage-b">
+      <rect class="mte2" x="250" y="292" width="404.9" height="23" rx="3" />
+      <rect class="vec" x="654.9" y="292" width="83.1" height="23" />
+      <rect class="mte3" x="738" y="292" width="226.5" height="23" rx="3" />
+    </g>
+    <text class="bar-label" x="452.5" y="309" text-anchor="middle">MTE2 385.6</text>
+    <text class="bar-label" x="696.5" y="309" text-anchor="middle">79.2</text>
+    <text class="bar-label" x="851.3" y="309" text-anchor="middle">MTE3 215.7</text>
+    <text class="value" x="973" y="309">681.2</text>
+
+    <text class="gain" x="250" y="348">Scalar −60.32%</text>
+    <text class="note" x="455" y="348">MTE2 −21.25%</text>
+    <text class="note" x="645" y="348">AIV mean 608.6 → 536.4 µs</text>
+  </g>
+
+  <line class="divider" x1="20" y1="374" x2="1175" y2="374" />
+
+  <g aria-label="Other scalar short row, key 9 versus key 13">
+    <text class="facet" x="20" y="406">other scalar · short run 100 · key 9 → key 13</text>
+    <text class="loss" x="1175" y="406" text-anchor="end">Task 573.3 → 648.4 µs · +13.09%</text>
+
+    <text class="label" x="20" y="448">A · rb0/key9</text>
+    <text class="label" x="140" y="441">Task</text>
+    <rect class="task-a" x="250" y="424" width="601.96" height="23" rx="3" />
+    <line class="scalar" x1="572.5" y1="420" x2="572.5" y2="451" />
+    <text class="note" x="564" y="418" text-anchor="end">Scalar 307.2</text>
+    <text class="value" x="860" y="441">573.3</text>
+    <text class="label" x="140" y="477">Σ stages</text>
+    <g class="stage-a">
+      <rect class="mte2" x="250" y="459" width="459.9" height="23" rx="3" />
+      <rect class="vec" x="709.9" y="459" width="83.1" height="23" />
+      <rect class="mte3" x="793" y="459" width="253.4" height="23" rx="3" />
+    </g>
+    <text class="bar-label" x="480" y="476" text-anchor="middle">MTE2 438.0</text>
+    <text class="bar-label" x="751.5" y="476" text-anchor="middle">79.2</text>
+    <text class="bar-label" x="919.7" y="476" text-anchor="middle">MTE3 241.4</text>
+    <text class="value" x="1055" y="476">758.5</text>
+
+    <text class="label" x="20" y="527">B · rb1/key13</text>
+    <text class="label" x="140" y="520">Task</text>
+    <rect class="task-b" x="250" y="503" width="680.8" height="23" rx="3" />
+    <line class="scalar" x1="381.1" y1="499" x2="381.1" y2="530" />
+    <text class="note" x="373" y="497" text-anchor="end">Scalar 124.9</text>
+    <text class="value" x="939" y="520">648.4</text>
+    <text class="label" x="140" y="556">Σ stages</text>
+    <g class="stage-b">
+      <rect class="mte2" x="250" y="538" width="525.5" height="23" rx="3" />
+      <rect class="vec" x="775.5" y="538" width="83.1" height="23" />
+      <rect class="mte3" x="858.6" y="538" width="210.8" height="23" rx="3" />
+    </g>
+    <text class="bar-label" x="512.8" y="555" text-anchor="middle">MTE2 500.4</text>
+    <text class="bar-label" x="817" y="555" text-anchor="middle">79.2</text>
+    <text class="bar-label" x="964" y="555" text-anchor="middle">MTE3 200.8</text>
+    <text class="value" x="1078" y="555">776.8</text>
+
+    <text class="loss" x="250" y="594">MTE2 +14.26%</text>
+    <text class="note" x="455" y="594">overlap 1.360× → 1.233×</text>
+    <text class="note" x="735" y="594">AIV mean 557.7 → 629.9 µs</text>
+  </g>
+
+  <line class="divider" x1="20" y1="626" x2="1175" y2="626" />
+
+  <rect class="card" x="20" y="646" width="565" height="72" rx="8" />
+  <text class="facet" x="38" y="672">Long run 3000</text>
+  <text class="note" x="38" y="696">Task: key12 −0.76% · key13 0.00%</text>
+  <text class="note" x="320" y="696">Scalar ≈ −46% · MTE3 ≈ −28%</text>
+
+  <rect class="card" x="603" y="646" width="572" height="72" rx="8" />
+  <text class="facet" x="621" y="672">Decision</text>
+  <text class="loss" x="621" y="696">Reject combined key12/13 candidate</text>
+  <text class="note" x="621" y="714">Keep db1 + rb0; reverse order pending</text>
+
+  <text class="note" x="20" y="744">Σ stages is cumulative lane-active time, not a serialized timeline. Source: scalar-row-batch controller 20260814T163839Z-p6601.</text>
+</svg>
