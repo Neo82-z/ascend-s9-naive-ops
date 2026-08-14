@@ -92,10 +92,8 @@ git -C "${repo_root}" status --short --untracked-files=all \
   > "${correctness_root}/git-status.txt"
 git -C "${repo_root}" diff --binary HEAD \
   > "${correctness_root}/dirty.patch"
-env | LC_ALL=C sort | awk -F= '
-  $1 ~ /^ASCEND_/ ||
-  $1 == "PATH" || $1 == "LD_LIBRARY_PATH" || $1 == "PYTHONPATH"
-' > "${correctness_root}/environment.txt"
+"${repo_root}/scripts/capture-safe-environment.sh" \
+  > "${correctness_root}/environment.txt"
 {
   echo "experiment=${experiment_label}"
   echo "commit=$(git -C "${repo_root}" rev-parse --verify HEAD 2>/dev/null || echo uncommitted)"

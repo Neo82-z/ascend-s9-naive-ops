@@ -13,9 +13,21 @@ case_dir="$PWD/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater
   --commit HEAD
 ```
 
+`--official-cases` 默认为 `auto`，从 `test_op.py` 发现本地实际公开的
+case。公开 starter 通常只有 case1，因此不会假装本地能够执行平台隐藏的
+case2～case5。若手头有包含更多 case 的合法 runner，可以显式指定：
+
+```bash
+./scripts/package-greater-submission.sh \
+  --case-dir "$case_dir" \
+  --commit HEAD \
+  --official-cases 1,2,3,4,5
+```
+
 脚本从指定 commit 创建临时 clean worktree，不受当前 checkout 中历史 OPP、
-日志或未跟踪结果污染。成功后自动删除临时 worktree，并把以下产物写回调用
-脚本的仓库：
+日志或未跟踪结果污染。官方 case 也会复制到隔离目录、排除历史 build/PROF
+产物并重新编译 pybind wrapper。成功后自动删除临时 worktree，并把以下产物
+写回调用脚本的仓库：
 
 ```text
 submissions/greater-<UTC>-<commit>.zip
@@ -23,8 +35,10 @@ submissions/greater.zip
 submissions/greater-<UTC>-<commit>/
 ```
 
-目录中保留 `MANIFEST.txt`、源码与 RUN、构建/正确性/官方 runner 证据及最终
-SHA-256。最终 ZIP 仍严格保持主办方要求的
+目录中保留 `MANIFEST.txt`、源码与 RUN、构建/正确性/官方 runner 证据、
+实际执行的官方 case 列表及最终 SHA-256。脚本还会从 RUN 提取内嵌
+`greater.cpp` 与提交源码逐字节比较，并拒绝保存包含凭据类环境变量名的证据。
+最终 ZIP 仍严格保持主办方要求的
 `greater_zip/{op_host,op_kernel,custom_*.run}`，不会混入 manifest。脚本失败
 时只退出自身并保留隔离 worktree 供排查，不会改变或清理原 checkout。
 

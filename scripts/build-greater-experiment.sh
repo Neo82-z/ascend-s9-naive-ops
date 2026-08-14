@@ -82,10 +82,8 @@ git -C "${repo_root}" diff --binary HEAD \
     operators/greater/op_host \
     operators/greater/op_kernel
 )
-env | LC_ALL=C sort | awk -F= '
-  $1 ~ /^ASCEND_/ ||
-  $1 == "PATH" || $1 == "LD_LIBRARY_PATH" || $1 == "PYTHONPATH"
-' > "${evidence_dir}/environment.txt"
+"${repo_root}/scripts/capture-safe-environment.sh" \
+  > "${evidence_dir}/environment.txt"
 if command -v npu-smi >/dev/null 2>&1; then
   npu-smi info > "${evidence_dir}/npu-smi-info.txt" 2>&1 || true
   npu-smi info -l > "${evidence_dir}/npu-smi-list.txt" 2>&1 || true

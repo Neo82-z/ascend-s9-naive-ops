@@ -10,6 +10,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 case_dir=""
 commit_ref="HEAD"
 destination_root="${repo_root}/submissions"
+official_cases="auto"
 keep_worktree=0
 
 usage() {
@@ -20,6 +21,9 @@ Options:
   --commit REF       exact commit to package (default: HEAD)
   --destination DIR  final archive/evidence directory
                      (default: <repo>/submissions)
+  --official-cases SPEC
+                     official runner cases: auto or comma-separated numbers
+                     (default: auto-detect cases in test_op.py)
   --keep-worktree    preserve the isolated worktree after success
   -h, --help         show this help
 EOF
@@ -39,6 +43,10 @@ while [[ $# -gt 0 ]]; do
       destination_root="${2:-}"
       shift 2
       ;;
+    --official-cases)
+      official_cases="${2:-}"
+      shift 2
+      ;;
     --keep-worktree)
       keep_worktree=1
       shift
@@ -55,12 +63,29 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "${case_dir}" || ! -f "${case_dir}/setup.py" || \
-      ! -f "${case_dir}/run.sh" ]]; then
+      ! -f "${case_dir}/run.sh" || ! -f "${case_dir}/test_op.py" ]]; then
   echo "Greater official case directory is invalid: ${case_dir:-missing}" >&2
   exit 2
 fi
+if [[ "${official_cases}" != "auto" && \
+      ! "${official_cases}" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]]; then
+  echo "official case list is invalid: ${official_cases:-missing}" >&2
+  exit 2
+fi
+if [[ "${official_cases}" != "auto" ]]; then
+  IFS=',' read -r -a requested_case_numbers <<< "${official_cases}"
+  seen_requested_cases=','
+  for case_number in "${requested_case_numbers[@]}"; do
+    if [[ "${seen_requested_cases}" == *",${case_number},"* ]]; then
+      echo "official case list contains a duplicate: ${case_number}" >&2
+      exit 2
+    fi
+    seen_requested_cases+="${case_number},"
+  done
+fi
 
-for required_command in git cmake python3 sha256sum unzip diff cmp realpath; do
+for required_command in \
+  git cmake python3 sha256sum unzip diff cmp realpath tar zip awk sed grep tee; do
   if ! command -v "${required_command}" >/dev/null 2>&1; then
     echo "required command was not found: ${required_command}" >&2
     exit 1
@@ -110,6 +135,7 @@ echo "source_repo=${repo_root}"
 echo "commit=${resolved_commit}"
 echo "case_dir=${case_dir}"
 echo "destination=${destination_root}"
+echo "official_cases=${official_cases}"
 echo "isolated_worktree=${clean_repo}"
 
 git -C "${repo_root}" worktree add --detach "${clean_repo}" "${resolved_commit}"
@@ -164,10 +190,116 @@ test -s "${build_evidence}/source-files.sha256"
 test -s "${build_evidence}/compiler-temps.tar.gz"
 test -s "${ASCEND_S9_EXPERIMENT_RUN_FILE}"
 
+# Inspect the source embedded in the self-extracting RUN. A clean build
+# directory makes stale reuse unlikely; this explicit comparison turns that
+# assumption into a checked package invariant.
+run_list="${controller_root}/run-list.txt"
+run_kernel_raw="${controller_root}/greater-from-run.raw"
+run_kernel="${controller_root}/greater-from-run.cpp"
+run_source_audit="${controller_root}/run-source-audit.txt"
+embedded_kernel='./packages/vendors/customize/op_impl/ai_core/tbe/customize_impl/dynamic/greater.cpp'
+
+bash "${ASCEND_S9_EXPERIMENT_RUN_FILE}" --list > "${run_list}"
+bash "${ASCEND_S9_EXPERIMENT_RUN_FILE}" --tar xOf "${embedded_kernel}" \
+  > "${run_kernel_raw}"
+awk '
+  started || /^#include "kernel_operator.h"/ {started = 1; print}
+  END {if (!started) exit 1}
+' \
+  "${run_kernel_raw}" > "${run_kernel}"
+
+cmp "${clean_repo}/operators/greater/op_kernel/greater.cpp" "${run_kernel}"
+grep -q 'innerRunOutputBatchRowCount' "${run_kernel}"
+grep -q 'CanUseBatchedMte3FastPath' "${run_kernel}"
+if grep -Eq \
+  'innerRunWorkUnitCount|innerRunRowsPerTile|innerRunRowTileCount' \
+  "${run_kernel}"; then
+  echo "RUN contains the retired INNER_RUN work-unit implementation" >&2
+  exit 1
+fi
+
+read -r embedded_source_count kernel_json_count kernel_object_count <<< "$(
+  awk '
+    /customize_impl\/dynamic\/greater.cpp$/ {source++}
+    /kernel\/ascend910b\/greater\/Greater_.*\.json$/ {json++}
+    /kernel\/ascend910b\/greater\/Greater_.*\.o$/ {object++}
+    END {printf "%d %d %d\n", source, json, object}
+  ' "${run_list}"
+)"
+if [[ "${embedded_source_count}" -ne 1 || \
+      "${kernel_json_count}" -ne 5 || \
+      "${kernel_object_count}" -ne 5 ]]; then
+  echo "RUN contains an unexpected Greater kernel set" >&2
+  exit 1
+fi
+
+installed_source_audit="${build_evidence}/installed-source-audit.txt"
+test -s "${installed_source_audit}"
+if ! grep -Eq \
+  '^MATCH .*/customize_impl/dynamic/greater\.cpp .*/operators/greater/op_kernel/greater\.cpp$' \
+  "${installed_source_audit}"; then
+  echo "installed OPP Greater kernel does not match the commit" >&2
+  exit 1
+fi
+{
+  echo "embedded_kernel=${embedded_kernel}"
+  echo "embedded_source_count=${embedded_source_count}"
+  echo "kernel_json_count=${kernel_json_count}"
+  echo "kernel_object_count=${kernel_object_count}"
+  echo "repository_kernel_sha256=$(sha256sum "${clean_repo}/operators/greater/op_kernel/greater.cpp" | awk '{print $1}')"
+  echo "embedded_kernel_sha256=$(sha256sum "${run_kernel}" | awk '{print $1}')"
+  echo "comparison=match"
+  echo "mte3_fast_path=present"
+  echo "retired_work_unit_markers=absent"
+} > "${run_source_audit}"
+
+# The organizer case directory is mutable: setup.py creates a wrapper and
+# run.sh emits build/PROF output. Copy only source inputs into this worktree and
+# rebuild the wrapper so stale or concurrent case artifacts cannot win lookup.
+runtime_case_dir="${clean_repo}/build/submission-case-${run_id}/Greater"
+mkdir -p "${runtime_case_dir}"
+(
+  cd "${case_dir}"
+  tar \
+    --exclude='./build' \
+    --exclude='./dist' \
+    --exclude='./PROF_*' \
+    --exclude='./msprof_*' \
+    --exclude='./__pycache__' \
+    --exclude='./*.egg-info' \
+    --exclude='./*.whl' \
+    --exclude='./custom_ops_lib*.so' \
+    -cf - .
+) | (
+  cd "${runtime_case_dir}"
+  tar -xf -
+)
+
+case_setup_log="${controller_root}/case-extension-build.log"
+(
+  cd "${runtime_case_dir}"
+  python3 setup.py build_ext --inplace
+) 2>&1 | tee "${case_setup_log}"
+case_extension="$(find "${runtime_case_dir}" -maxdepth 5 -type f \
+  -name 'custom_ops_lib*.so' -print -quit)"
+if [[ -z "${case_extension}" || ! -s "${case_extension}" ]]; then
+  echo "fresh Greater case extension was not generated" >&2
+  exit 1
+fi
+case_extension_hash="$(sha256sum "${case_extension}" | awk '{print $1}')"
+echo "${case_extension_hash}  ${case_extension}" \
+  > "${controller_root}/case-extension.sha256"
+{
+  echo "source_case_dir=${case_dir}"
+  echo "runtime_case_dir=${runtime_case_dir}"
+  echo "case_extension=${case_extension}"
+  echo "case_extension_sha256=${case_extension_hash}"
+} > "${controller_root}/case-identity.txt"
+
 correctness_log="${controller_root}/correctness.log"
 (
   cd "${clean_repo}"
-  ./scripts/test-greater-matrix.sh --case-dir "${case_dir}" --large
+  ./scripts/test-greater-matrix.sh --case-dir "${runtime_case_dir}" --large
 ) 2>&1 | tee "${correctness_log}"
 correctness_summary="$(
   sed -n \
@@ -187,7 +319,9 @@ test -d "${correctness_evidence}"
 official_log="${controller_root}/official-suite.log"
 (
   cd "${clean_repo}"
-  ./scripts/run-greater-official-suite.sh --case-dir "${case_dir}"
+  ./scripts/run-greater-official-suite.sh \
+    --case-dir "${runtime_case_dir}" \
+    --cases "${official_cases}"
 ) 2>&1 | tee "${official_log}"
 official_evidence="$(
   sed -n 's/^Official suite evidence: //p' "${official_log}" | tail -1
@@ -195,8 +329,12 @@ official_evidence="$(
 official_total_us="$(
   sed -n 's/^total_us=//p' "${official_log}" | tail -1
 )"
+official_cases_resolved="$(
+  sed -n 's/^official_cases=//p' "${official_log}" | tail -1
+)"
 test -d "${official_evidence}"
 test -n "${official_total_us}"
+test -n "${official_cases_resolved}"
 
 if [[ -n "$(
   git -C "${clean_repo}" status --porcelain --untracked-files=all
@@ -280,8 +418,24 @@ mkdir -p "${destination_evidence}"
 cp -R "${build_evidence}" "${destination_evidence}/build"
 cp -R "${correctness_evidence}" "${destination_evidence}/correctness"
 cp -R "${official_evidence}" "${destination_evidence}/official"
-cp "${build_log}" "${correctness_log}" "${official_log}" "${stage_log}" \
+cp \
+  "${build_log}" \
+  "${correctness_log}" \
+  "${official_log}" \
+  "${stage_log}" \
+  "${case_setup_log}" \
+  "${controller_root}/case-extension.sha256" \
+  "${controller_root}/case-identity.txt" \
+  "${run_list}" \
+  "${run_source_audit}" \
   "${destination_evidence}/"
+
+if grep -ER --include='environment.txt' \
+  '(^|_)(AK|SK|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|PRIVATE_KEY|ACCESS_KEY|SECRET_KEY)=' \
+  "${destination_evidence}"; then
+  echo "sensitive environment variable name leaked into evidence" >&2
+  exit 1
+fi
 
 cp "${clean_archive}" "${versioned_archive}"
 latest_tmp="${destination_root}/.greater.zip.${run_id}.tmp"
@@ -298,6 +452,8 @@ commit=${resolved_commit}
 configuration=core0-mte3r8
 correctness=${correctness_summary}
 official_total_us=${official_total_us}
+official_cases=${official_cases_resolved}
+case_extension_sha256=${case_extension_hash}
 run_file=${run_name}
 run_sha256=${actual_run_hash}
 archive_file=$(basename "${versioned_archive}")
@@ -322,6 +478,7 @@ echo "CLEAN GREATER SUBMISSION READY"
 echo "commit=${resolved_commit}"
 echo "configuration=core0-mte3r8"
 echo "correctness=${correctness_summary}"
+echo "official_cases=${official_cases_resolved}"
 echo "official_total_us=${official_total_us}"
 echo "versioned_archive=${versioned_archive}"
 echo "latest_archive=${latest_archive}"
