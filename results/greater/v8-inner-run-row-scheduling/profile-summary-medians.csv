@@ -1,0 +1,5 @@
+label,task_us,block_dim,core_spread,scalar_mean_us,mte2_mean_us,vector_mean_us,mte3_mean_us,repeats,accuracy
+fp16-two-sided-8192-one-segment,15.020,40,0.130,4.640,4.071,3.784,3.314,5,pass
+fp16-two-sided-8193-two-segments,21.000,40,0.146,6.996,4.340,4.786,7.590,5,pass
+fp16-two-sided-10000-two-segments,20.400,40,0.127,6.048,4.122,4.261,7.672,5,pass
+fp16-multi-period-two-segments,13.780,40,0.194,4.052,4.085,2.024,3.989,5,pass
