@@ -56,6 +56,17 @@ case 全正确，总耗时 `1214.14 us`。
   穷举，加 rank 5..8 固定 seed 随机检查，均必须得到
   `innerRunLength > 1`。因此若高耗时官方 Case2 报告 key 4，应先审计
   metadata/分类拒绝原因，而不是把它当作普通广播直接优化 GENERAL loop。
+- 新增纯 Host `stride-pattern reporter`，输出右对齐 output/effective stride、
+  合并轴、tiling key、run/period/segment、对齐填充、核行数和 fast-path
+  拒绝原因。它把“是否覆盖更多 Case2”从 shape 枚举改成有限 stride 模式
+  检查；C++ tiler 仍是真机 build 的唯一事实来源。
+- 已实现默认关闭的 key 12/13 候选：一侧是逐行连续 scalar strip（row step
+  `1`），另一侧是逐行连续矩阵（row step `innerRunLength`）时，每批 4/8 行
+  只建立一次输入/输出队列生命周期，用一维 scalar-strip MTE2、二维矩阵
+  MTE2 和二维 MTE3。`[2024,30,1]` vs `[1,30,100]` 的 Host 模型把每核
+  估算 row queue lifecycle 从 `1518` 降到 `203`（计入 period 边界），
+  静态 UB 为 `3648B`；
+  这不是提速或正确性证据，必须先通过 CANN 编译、完整 matrix 和正反序 A/B。
 
 ## 第一轮：逐函数契约与审查
 
@@ -99,7 +110,7 @@ A/B。大 shape 两探针 Task Duration 中位数之和最快者为基准，3% �
 
 ### Host / `TilingFunc`
 
-契约：校验同 dtype 和支持类型，生成广播元数据，分类 12 个 tiling key，
+契约：校验同 dtype 和支持类型，生成广播元数据，分类 14 个 tiling key，
 计算 16KiB 输入上限和 256B Vector 对齐 tile，设置 blockDim/workspace。
 
 审查结果：
@@ -173,6 +184,24 @@ TQue 表达 MTE2 -> Vector 依赖。外层 step 为 0 时连续输入可跨多�
 `--cce-auto-sync` 生成的同步；必须从 save-temp/instruction trace 检查，不能
 仅凭源码推断已流水化。
 
+### Device / key 12/13 scalar-row batching（待真机验证）
+
+契约：只接受 FP16/FP32、单 segment、period 至少 4 行、每核至少 4 行，且
+effective row step 精确为 `scalar=1`、`contiguous=innerRunLength` 的模式。
+Host 按 128KiB 源码模型在 8/4/1 行中选择；任一门禁失败仍使用 key 9。
+
+Device 在 period 边界内工作，因此 scalar strip 和矩阵行在 GM 中均为连续
+区间。每批先将 4/8 个 scalar 一次搬入 packed UB strip，再以二维
+`DataCopyPad` 把矩阵行搬到 `tileLength*sizeof(T)` pitch；Vector 逐行复用
+mask/select 临时区，最后由已有 `CopyOutRows` 一次搬出多行。key 12/13 使用
+同一个布尔模板实现对称方向，未复制两套调度循环。
+
+开放风险：CANN 对二维 MTE2 `dstStride` 的编译合法性、自动同步、尾批和 UB
+实际分配必须由目标编译器确认；短行 `run=100`、长行 `run=3000` 的两个方向
+共四个候选，其 Task 与 Scalar mean 必须全部下降，候选 core spread 不超过
+20%，三个未改 control 最大回退不超过 3%。未满足时自动选择 feature OFF，
+正式 submission 脚本也显式固定为 OFF。
+
 ### Device / `ProcessBatchedMte3ScalarRows` 与 `CopyOutRows`
 
 契约：`CanUseBatchedMte3FastPath` 只在 batch row count 大于 1、单 segment、
@@ -200,6 +229,8 @@ GM；任一条件不满足都立即回到单行 `CopyOut` 稳定路径。
 | 9 | 最大 scalar/contiguous inner suffix | row 分核、period chunk、全 segment |
 | 10 | INNER_RUN self 跨行复用 | self 单 slot，other/output 双缓冲实验 |
 | 11 | INNER_RUN other 跨行复用 | other 单 slot，self/output 双缓冲实验 |
+| 12 | self scalar strip × other 连续行 | 4/8 行 MTE2/Vector/MTE3 批处理实验 |
+| 13 | self 连续行 × other scalar strip | key 12 对称实验 |
 
 公共接口仍为 `Greater(self, other) -> bool`；支持 FP16、FP32、BF16、INT32、
 INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上限 8。
@@ -240,6 +271,10 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
    temp、RUN/安装文件 SHA256 和实际加载路径，等待官方 Case2--5 返回。
 5. 最终五个官方 case 都正确且总耗时低于 `1214.14 us` 才完成冲榜门禁；
    Case2 的实际 `Greater_<key>` 决定 trace 和下一条优化路径。
+6. scalar-row-batch 先按 `OFF -> ON` 独立 build/install、完整 `--large` 与
+   五次 profile，再按 `ON -> OFF` 反序。只有两轮均命中 `9 -> 12/13`，四个
+   候选 Task/Scalar mean 同降且 control 门槛通过，才进入 instruction trace
+   或 submission；否则保留 reporter 和 key 9 fallback，关闭新 feature。
 
 ## 工具链与证据链
 
@@ -255,7 +290,12 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
 - `scripts/test-greater-matrix.sh`：完整 correctness 及实际加载 op-api 路径；
 - `scripts/profile-greater-case2.sh`：5 次 raw profile、中位数 summary、实际
   op-api 与 kernel 名；
-- `scripts/evaluate-greater-experiments.py`：balance/core/MTE3 接受条件；
+- `scripts/report-greater-pattern.py`：无需 NPU 的 stride signature、合并轴、
+  tiling/run/period/核负载与 fast-path 拒绝原因报告；
+- `scripts/run-greater-feature-ab.sh`：double-buffer/scalar-row-batch 共用的独立
+  build/install/correctness/profile 控制器；两个具名脚本只保留薄包装，避免
+  两套 A/B 逻辑逐渐分叉；
+- `scripts/evaluate-greater-experiments.py`：balance/core/MTE3/feature 接受条件；
 - `scripts/trace-greater-experiment.sh`：关键候选的 simulator instruction trace。
 - `scripts/run-greater-double-buffer-trace.sh`：从已完成的反序 controller 复用
   两份隔离安装，采集四份 key 9/10/11 trace 并做同核比较；

@@ -9,7 +9,8 @@ experiment_label="${ASCEND_S9_EXPERIMENT_LABEL:-default-${timestamp}-p$$}"
 profile_repeats="${ASCEND_S9_PROFILE_REPEATS:-5}"
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--suite case2|inner-run|pipeline|balance|core|mte3|double-buffer]" >&2
+  echo "usage: $0 --case-dir PATH [--suite case2|inner-run|pipeline|balance|core|mte3|double-buffer|scalar-row-batch]" \
+    >&2
 }
 
 while [[ $# -gt 0 ]]; do
@@ -43,7 +44,7 @@ if [[ ! "${profile_repeats}" =~ ^[1-9][0-9]*$ || \
   exit 2
 fi
 case "${profile_suite}" in
-  case2|inner-run|pipeline|balance|core|mte3|double-buffer) ;;
+  case2|inner-run|pipeline|balance|core|mte3|double-buffer|scalar-row-batch) ;;
   *)
     usage
     exit 2
@@ -195,6 +196,18 @@ elif [[ "${profile_suite}" == "double-buffer" ]]; then
     "fp16-db-control-two-sided-3000|two-sided-2024x3000|float16"
     "fp16-db-control-reverse-3000|reverse-two-sided-2024x3000|float16"
     "fp16-db-control-3072|two-sided-2024x3072|float16"
+  )
+elif [[ "${profile_suite}" == "scalar-row-batch" ]]; then
+  # key 9 -> 12/13 at short and long run lengths.  Both inputs change each
+  # row; controls stay on the existing reused-scalar and key 10/11 paths.
+  specs=(
+    "fp16-scalar-row-batch-self|scalar-row-middle-2024x30x100|float16"
+    "fp16-scalar-row-batch-other|reverse-scalar-row-middle-2024x30x100|float16"
+    "fp16-scalar-row-batch-self-long|scalar-row-long-256x8x3000|float16"
+    "fp16-scalar-row-batch-other-long|reverse-scalar-row-long-256x8x3000|float16"
+    "fp16-rb-control-two-sided-3000|two-sided-2024x3000|float16"
+    "fp16-rb-control-reverse-3000|reverse-two-sided-2024x3000|float16"
+    "fp16-rb-control-db-reuse-other|middle-axis-2024x30x100|float16"
   )
 fi
 

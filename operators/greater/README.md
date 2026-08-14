@@ -26,11 +26,14 @@ y = x1 > x2
   一侧跨行复用且有稳定行循环的 FP16/FP32 materialized INNER_RUN 启用
   路径局部双缓冲；复用输入仍为单 slot，变化输入和输出各为双 slot。
   默认 OFF，未满足行数、dtype、segment 或 128KiB 静态 UB 门槛时回退 key 9。
+- 可通过 `ASCEND_S9_GREATER_SCALAR_ROW_BATCH=ON` 实验 key 12/13：仅当一侧
+  effective row step 为 1 的 scalar strip、另一侧为连续整行时，批量搬入
+  4/8 行并复用一次队列生命周期。默认 OFF，正式打包脚本显式保持 OFF。
 - `TPipe` / `TQue` 管理 MTE2 → Vector → MTE3 依赖。
 - 逻辑尾块只访问有效 GM 字节，Vector 计算长度在 UB 内对齐到 256B。
 - 空 Tensor 在 kernel 分配 UB 或访问 GM 之前直接返回。
 
-当前广播实现按 12 个 tiling key 分类；复杂广播始终保留通用 correctness
+当前广播实现按 14 个 tiling key 分类；复杂广播始终保留通用 correctness
 fallback。INNER_RUN 的逐函数契约、真机门禁与当前待验证实验见
 [`notes/review-ledger.md`](notes/review-ledger.md)。
 
@@ -47,8 +50,19 @@ fallback。INNER_RUN 的逐函数契约、真机门禁与当前待验证实验�
 
 最后一层有整数除法、取模和 scalar GM 访问，目标是覆盖未知 OJ case，并不是
 最终性能实现。不兼容的 shape、超过 8 维的输入以及未支持的 dtype 会由 host
-tiling 明确拒绝。key 10/11 双缓冲仍是待 CANN 8.5.0/910B A/B 的实验
-路径，不能从本地模型或静态 UB 预算推断提速。
+tiling 明确拒绝。key 12/13 scalar-row batching 仍是待 CANN 8.5.0/910B
+A/B 的实验路径，不能从本地模型或静态 UB 预算推断提速。
+
+在上机前可先报告一个 shape pair 的规范化 stride 模式和拒绝原因：
+
+```bash
+python3 scripts/report-greater-pattern.py \
+  --self-shape 2024,30,1 \
+  --other-shape 1,30,100 \
+  --dtype float16 \
+  --double-buffer \
+  --scalar-row-batch
+```
 
 源码约定：
 

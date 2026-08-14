@@ -159,7 +159,7 @@ build_log="${controller_root}/build.log"
   cd "${clean_repo}"
   ASCEND_S9_EXPERIMENT_LABEL="core0-mte3r8-db1-submission-${short_commit}" \
   ASCEND_S9_SAVE_KERNEL_TEMPS=ON \
-    ./scripts/build-greater-experiment.sh 0 8 ON
+    ./scripts/build-greater-experiment.sh 0 8 ON OFF
 ) 2>&1 | tee "${build_log}"
 
 experiment_env="$(
@@ -187,10 +187,15 @@ grep -Eq '^ASCEND_S9_GREATER_MTE3_BATCH_ROWS:[^=]+=8$' "${cache}"
 grep -Eq \
   '^ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER:[^=]+=ON$' \
   "${cache}"
+grep -Eq \
+  '^ASCEND_S9_GREATER_SCALAR_ROW_BATCH:[^=]+=OFF$' \
+  "${cache}"
 grep -Fx "commit=${resolved_commit}" "${build_evidence}/build-identity.txt"
 grep -Fx 'configuration=core0-mte3r8-db1' \
   "${build_evidence}/build-identity.txt"
 grep -Fx 'inner_run_double_buffer=ON' \
+  "${build_evidence}/build-identity.txt"
+grep -Fx 'scalar_row_batch=OFF' \
   "${build_evidence}/build-identity.txt"
 test -s "${build_evidence}/run.sha256"
 test -s "${build_evidence}/source-files.sha256"

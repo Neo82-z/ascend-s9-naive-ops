@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply the recorded Greater balance/core/MTE3/double-buffer rules."""
+"""Apply the recorded Greater experiment acceptance rules."""
 
 from __future__ import annotations
 
@@ -35,13 +35,31 @@ DOUBLE_BUFFER_CONTROLS = (
     "fp16-db-control-reverse-3000",
     "fp16-db-control-3072",
 )
+SCALAR_ROW_BATCH_CANDIDATE_KEYS = {
+    "fp16-scalar-row-batch-self": "12",
+    "fp16-scalar-row-batch-other": "13",
+    "fp16-scalar-row-batch-self-long": "12",
+    "fp16-scalar-row-batch-other-long": "13",
+}
+SCALAR_ROW_BATCH_CONTROL_KEYS = {
+    "fp16-rb-control-two-sided-3000": "9",
+    "fp16-rb-control-reverse-3000": "9",
+    "fp16-rb-control-db-reuse-other": "11",
+}
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "mode",
-        choices=("equivalence", "balance", "core", "mte3", "double-buffer"),
+        choices=(
+            "equivalence",
+            "balance",
+            "core",
+            "mte3",
+            "double-buffer",
+            "scalar-row-batch",
+        ),
     )
     parser.add_argument("summary_csv", nargs="+", type=Path)
     return parser.parse_args()
@@ -247,40 +265,64 @@ def evaluate_mte3(rows: list[dict[str, str]]) -> int:
     return 0
 
 
-def evaluate_double_buffer(rows: list[dict[str, str]]) -> int:
+def evaluate_feature(
+    rows: list[dict[str, str]],
+    *,
+    feature_name: str,
+    candidate_keys: dict[str, str],
+    control_keys: dict[str, str],
+    require_scalar_reduction: bool = False,
+    max_candidate_spread_allowed: float | None = None,
+) -> int:
     indexed = index_rows(rows)
     experiments = sorted({row["experiment"] for row in rows})
     if len(experiments) != 2:
         raise ValueError(
-            "double-buffer comparison requires exactly two experiments"
+            f"{feature_name} comparison requires exactly two experiments"
         )
 
     baseline_candidates = []
     enabled_candidates = []
     for experiment in experiments:
-        candidate_keys = {
+        observed_candidates = {
             probe: indexed[(experiment, probe)].get("tiling_key", "")
-            for probe in DOUBLE_BUFFER_CANDIDATE_KEYS
+            for probe in candidate_keys
         }
-        control_keys = {
-            indexed[(experiment, probe)].get("tiling_key", "")
-            for probe in DOUBLE_BUFFER_CONTROLS
+        observed_controls = {
+            probe: indexed[(experiment, probe)].get("tiling_key", "")
+            for probe in control_keys
         }
-        if set(candidate_keys.values()) == {"9"} and control_keys == {"9"}:
+        if (
+            set(observed_candidates.values()) == {"9"}
+            and observed_controls == control_keys
+        ):
             baseline_candidates.append(experiment)
-        if candidate_keys == DOUBLE_BUFFER_CANDIDATE_KEYS and control_keys == {"9"}:
+        if (
+            observed_candidates == candidate_keys
+            and observed_controls == control_keys
+        ):
             enabled_candidates.append(experiment)
     if len(baseline_candidates) != 1 or len(enabled_candidates) != 1:
         raise ValueError(
-            "could not identify one key-9 baseline and one key-10/11 candidate"
+            "could not identify one key-9 baseline and one "
+            f"{feature_name} candidate"
         )
     baseline = baseline_candidates[0]
     candidate = enabled_candidates[0]
 
-    both_candidate_tasks_down = all(
+    all_candidate_tasks_down = all(
         number(indexed[(candidate, probe)], "task_duration_us")
         < number(indexed[(baseline, probe)], "task_duration_us")
-        for probe in DOUBLE_BUFFER_CANDIDATE_KEYS
+        for probe in candidate_keys
+    )
+    all_candidate_scalars_down = all(
+        number(indexed[(candidate, probe)], "aiv_scalar_time_mean_us")
+        < number(indexed[(baseline, probe)], "aiv_scalar_time_mean_us")
+        for probe in candidate_keys
+    )
+    max_candidate_spread = max(
+        number(indexed[(candidate, probe)], "aiv_core_spread_over_mean")
+        for probe in candidate_keys
     )
     control_regressions = {
         probe: (
@@ -288,20 +330,33 @@ def evaluate_double_buffer(rows: list[dict[str, str]]) -> int:
             / number(indexed[(baseline, probe)], "task_duration_us")
             - 1.0
         )
-        for probe in DOUBLE_BUFFER_CONTROLS
+        for probe in control_keys
     }
     max_control_regression = max(control_regressions.values())
-    retain = both_candidate_tasks_down and max_control_regression <= 0.03
+    retain = (
+        all_candidate_tasks_down
+        and (all_candidate_scalars_down or not require_scalar_reduction)
+        and (
+            max_candidate_spread_allowed is None
+            or max_candidate_spread <= max_candidate_spread_allowed
+        )
+        and max_control_regression <= 0.03
+    )
 
     print(
         "probe,baseline_key,candidate_key,baseline_task_us,"
-        "candidate_task_us,task_change,stage_overlap_change"
+        "candidate_task_us,task_change,scalar_change,stage_overlap_change"
     )
-    for probe in (*DOUBLE_BUFFER_CANDIDATE_KEYS, *DOUBLE_BUFFER_CONTROLS):
+    for probe in (*candidate_keys, *control_keys):
         baseline_row = indexed[(baseline, probe)]
         candidate_row = indexed[(candidate, probe)]
         baseline_task = number(baseline_row, "task_duration_us")
         candidate_task = number(candidate_row, "task_duration_us")
+        scalar_change = (
+            number(candidate_row, "aiv_scalar_time_mean_us")
+            / number(baseline_row, "aiv_scalar_time_mean_us")
+            - 1.0
+        )
         overlap_change = (
             number(candidate_row, "data_stage_sum_over_aiv_mean")
             - number(baseline_row, "data_stage_sum_over_aiv_mean")
@@ -310,16 +365,43 @@ def evaluate_double_buffer(rows: list[dict[str, str]]) -> int:
             f"{probe},{baseline_row.get('tiling_key', '')},"
             f"{candidate_row.get('tiling_key', '')},{baseline_task:.6f},"
             f"{candidate_task:.6f},{candidate_task / baseline_task - 1.0:.6f},"
-            f"{overlap_change:.6f}"
+            f"{scalar_change:.6f},{overlap_change:.6f}"
         )
-    print(f"both_candidate_tasks_down={str(both_candidate_tasks_down).lower()}")
-    print(f"max_control_regression={max_control_regression:.6f}")
-    print(f"retain_double_buffer={str(retain).lower()}")
     print(
-        "selected_double_buffer_experiment="
+        f"all_candidate_tasks_down={str(all_candidate_tasks_down).lower()}"
+    )
+    print(
+        f"all_candidate_scalars_down={str(all_candidate_scalars_down).lower()}"
+    )
+    print(f"max_candidate_core_spread={max_candidate_spread:.6f}")
+    print(f"max_control_regression={max_control_regression:.6f}")
+    normalized_name = feature_name.replace("-", "_")
+    print(f"retain_{normalized_name}={str(retain).lower()}")
+    print(
+        f"selected_{normalized_name}_experiment="
         f"{candidate if retain else baseline}"
     )
     return 0
+
+
+def evaluate_double_buffer(rows: list[dict[str, str]]) -> int:
+    return evaluate_feature(
+        rows,
+        feature_name="double-buffer",
+        candidate_keys=DOUBLE_BUFFER_CANDIDATE_KEYS,
+        control_keys={probe: "9" for probe in DOUBLE_BUFFER_CONTROLS},
+    )
+
+
+def evaluate_scalar_row_batch(rows: list[dict[str, str]]) -> int:
+    return evaluate_feature(
+        rows,
+        feature_name="scalar-row-batch",
+        candidate_keys=SCALAR_ROW_BATCH_CANDIDATE_KEYS,
+        control_keys=SCALAR_ROW_BATCH_CONTROL_KEYS,
+        require_scalar_reduction=True,
+        max_candidate_spread_allowed=0.20,
+    )
 
 
 def main() -> int:
@@ -333,7 +415,9 @@ def main() -> int:
         return evaluate_core(rows)
     if args.mode == "mte3":
         return evaluate_mte3(rows)
-    return evaluate_double_buffer(rows)
+    if args.mode == "double-buffer":
+        return evaluate_double_buffer(rows)
+    return evaluate_scalar_row_batch(rows)
 
 
 if __name__ == "__main__":
