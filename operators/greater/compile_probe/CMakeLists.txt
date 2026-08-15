@@ -30,13 +30,16 @@ if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
   )
 endif()
 
-ascendc_fatbin_library(greater_compile_probe greater_probe.asc)
-target_compile_options(
-  greater_compile_probe
-  PRIVATE
-    --npu-soc=${ASCENDC_NPU_SOC}
-    --cce-auto-sync
-    -O3
-    -std=c++17
-)
-
+set(greater_probe_variants fp16 fp32 bf16 int32 int8)
+foreach(probe_variant IN LISTS greater_probe_variants)
+  set(probe_target "greater_compile_probe_${probe_variant}")
+  ascendc_fatbin_library(${probe_target} "${probe_target}.asc")
+  ascendc_compile_options(
+    ${probe_target}
+    PRIVATE
+      --npu-soc=${ASCENDC_NPU_SOC}
+      --cce-auto-sync
+      -O3
+      -std=c++17
+  )
+endforeach()

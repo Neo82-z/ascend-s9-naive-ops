@@ -12,10 +12,15 @@ source /usr/local/Ascend/cann-8.5.0/set_env.sh
 ./scripts/build-kernel-probe.sh
 ```
 
-The output objects are written below:
+Each source compilation contains exactly one kernel entry. The five output
+objects are written below:
 
 ```text
-build/greater-probe-Ascend910B2C/out/fatbin/greater_compile_probe/
+build/greater-probe-Ascend910B2C/out/fatbin/greater_compile_probe_fp16/
+build/greater-probe-Ascend910B2C/out/fatbin/greater_compile_probe_fp32/
+build/greater-probe-Ascend910B2C/out/fatbin/greater_compile_probe_bf16/
+build/greater-probe-Ascend910B2C/out/fatbin/greater_compile_probe_int32/
+build/greater-probe-Ascend910B2C/out/fatbin/greater_compile_probe_int8/
 ```
 
 To test another concrete 910B stepping with fused compilation, override the

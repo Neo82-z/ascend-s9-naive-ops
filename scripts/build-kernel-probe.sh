@@ -51,11 +51,13 @@ cmake \
   -DASCENDC_NPU_SOC="${npu_soc}"
 cmake --build "${build_dir}" --verbose
 
-artifact="${build_dir}/out/fatbin/greater_compile_probe/greater_compile_probe.o"
-if [[ ! -f "${artifact}" ]]; then
-  echo "compiler returned success but probe artifact is missing: ${artifact}" >&2
-  exit 1
-fi
-
-echo "Greater compile probe succeeded: ${artifact}"
-
+probe_variants=(fp16 fp32 bf16 int32 int8)
+for probe_variant in "${probe_variants[@]}"; do
+  probe_target="greater_compile_probe_${probe_variant}"
+  artifact="${build_dir}/out/fatbin/${probe_target}/${probe_target}.o"
+  if [[ ! -f "${artifact}" ]]; then
+    echo "compiler returned success but probe artifact is missing: ${artifact}" >&2
+    exit 1
+  fi
+  echo "Greater ${probe_variant} compile probe succeeded: ${artifact}"
+done

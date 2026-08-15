@@ -2237,6 +2237,7 @@ __aicore__ inline void RunInnerRun(
 
 }  // namespace greater_kernel
 
+#if !defined(ASCEND_S9_GREATER_COMPILE_PROBE)
 extern "C" __global__ __aicore__ void greater(
     GM_ADDR self,
     GM_ADDR other,
@@ -2370,3 +2371,4 @@ extern "C" __global__ __aicore__ void greater(
         op.ProcessInnerRunBroadcast();
     }
 }
+#endif

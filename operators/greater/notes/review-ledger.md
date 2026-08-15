@@ -80,7 +80,9 @@ scalar-row batching 的正序快照保存在
   分别回退 `13.09%/3.36%`。两轮自动规则均拒绝组合候选，正式配置继续
   `db1-rb0`；当前 r8 路径不得进入提交包。
 - 最后一轮开跑前的 P1 审查已补齐四项门禁：compile probe 跟随 Device `Init`
-  的新增 pipeline-row 参数；评估器实际读取 control Task，并以 3% 的平衡
+  的新增 pipeline-row 参数；独立 probe 将正式 framework kernel 入口裁掉，
+  并按 CANN 的单源单 kernel 约束分别编译五个 dtype，避免缺失 kernel-info；
+  评估器实际读取 control Task，并以 3% 的平衡
   漂移和稳定 key 11 逐序漂移为硬门禁；六阶段 manifest 与 summary 逐项绑定
   commit、tracked worktree、顺序、重复数、build/profile experiment、静态
   probe 身份和原始 Pipe 路径；`--large` matrix 新增 FP16/FP32 key 12/13 的
