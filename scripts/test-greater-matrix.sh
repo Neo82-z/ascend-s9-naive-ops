@@ -5,9 +5,12 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 case_dir=""
 quick=0
 large=0
+case_filters=()
+dtype_filters=()
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--quick] [--large]" >&2
+  echo "usage: $0 --case-dir PATH [--quick] [--large]" \
+    "[--case NAME] [--dtype NAME]" >&2
 }
 
 while [[ $# -gt 0 ]]; do
@@ -23,6 +26,14 @@ while [[ $# -gt 0 ]]; do
     --large)
       large=1
       shift
+      ;;
+    --case)
+      case_filters+=("${2:-}")
+      shift 2
+      ;;
+    --dtype)
+      dtype_filters+=("${2:-}")
+      shift 2
       ;;
     *)
       usage
@@ -103,6 +114,8 @@ git -C "${repo_root}" diff --binary HEAD \
   echo "ASCEND_CUSTOM_OPP_PATH=${ASCEND_CUSTOM_OPP_PATH}"
   echo "quick=${quick}"
   echo "large=${large}"
+  echo "case_filters=${case_filters[*]:-}"
+  echo "dtype_filters=${dtype_filters[*]:-}"
 } > "${correctness_root}/correctness-identity.txt"
 if command -v sha256sum >/dev/null 2>&1; then
   sha256sum "${custom_opapi}" > "${correctness_root}/custom-opapi.sha256"
@@ -115,6 +128,12 @@ fi
 if [[ ${large} -eq 1 ]]; then
   args+=(--large)
 fi
+for case_filter in "${case_filters[@]}"; do
+  args+=(--case "${case_filter}")
+done
+for dtype_filter in "${dtype_filters[@]}"; do
+  args+=(--dtype "${dtype_filter}")
+done
 
 (
   cd "${case_dir}"

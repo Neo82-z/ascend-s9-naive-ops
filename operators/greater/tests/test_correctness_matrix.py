@@ -269,6 +269,20 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="append large-shape cases from the public specification",
     )
+    parser.add_argument(
+        "--case",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="run only the named case; may be repeated",
+    )
+    parser.add_argument(
+        "--dtype",
+        action="append",
+        default=[],
+        choices=("float16", "float32", "bfloat16", "int32", "int8"),
+        help="run only the named dtype; may be repeated",
+    )
     return parser.parse_args()
 
 
@@ -438,14 +452,31 @@ def main() -> int:
     args = parse_args()
     print(f"custom op-api loaded: {custom_opapi._name}")
     print(f"custom_ops_lib origin: {getattr(custom_ops_lib, '__file__', 'unknown')}")
-    cases = tuple(selected_cases(args.quick, args.large))
-    dtypes = (
-        torch.float16,
-        torch.float32,
-        torch.bfloat16,
-        torch.int32,
-        torch.int8,
-    )
+    selected = tuple(selected_cases(args.quick, args.large))
+    if args.case:
+        requested_cases = set(args.case)
+        available_cases = {case.name for case in selected}
+        missing_cases = sorted(requested_cases - available_cases)
+        if missing_cases:
+            raise ValueError(
+                "requested case is not enabled by --quick/--large: "
+                + ", ".join(missing_cases)
+            )
+        cases = tuple(case for case in selected if case.name in requested_cases)
+    else:
+        cases = selected
+
+    dtype_by_name = {
+        "float16": torch.float16,
+        "float32": torch.float32,
+        "bfloat16": torch.bfloat16,
+        "int32": torch.int32,
+        "int8": torch.int8,
+    }
+    if args.dtype:
+        dtypes = tuple(dtype_by_name[name] for name in args.dtype)
+    else:
+        dtypes = tuple(dtype_by_name.values())
     passed = 0
 
     case_dtype_pairs = tuple(
