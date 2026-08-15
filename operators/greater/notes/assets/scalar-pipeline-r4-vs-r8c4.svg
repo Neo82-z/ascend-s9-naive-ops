@@ -1,0 +1,210 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1240" role="img"
+     aria-labelledby="title desc">
+  <title id="title">Greater direct-scalar mono-r4 versus pipe-r8c4</title>
+  <desc id="desc">Raw five-repeat task-duration curves for key 12 and key 13 in forward and reverse order, followed by balanced pipeline metric changes. The two-slot r8c4 pipeline increases overlap but fails the task-duration gate.</desc>
+  <style>
+    svg {
+      --bg: #ffffff;
+      --panel: #f8fafc;
+      --fg: #172033;
+      --muted: #64748b;
+      --grid: #d8dee8;
+      --mono: #2563eb;
+      --pipe: #f97316;
+      --task: #e11d48;
+      --scalar: #8b5cf6;
+      --mte2: #0284c7;
+      --mte3: #059669;
+      --overlap: #ca8a04;
+      --bad-bg: #fff1f2;
+      --bad-fg: #be123c;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+        "Noto Sans CJK SC", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --bg: #10141c;
+        --panel: #171d28;
+        --fg: #f3f6fb;
+        --muted: #aab4c3;
+        --grid: #334155;
+        --mono: #60a5fa;
+        --pipe: #fb923c;
+        --task: #fb7185;
+        --scalar: #c4b5fd;
+        --mte2: #38bdf8;
+        --mte3: #34d399;
+        --overlap: #facc15;
+        --bad-bg: #3b1722;
+        --bad-fg: #fda4af;
+      }
+    }
+    .background { fill: var(--bg); }
+    .panel { fill: var(--panel); stroke: var(--grid); stroke-width: 1; }
+    .title { fill: var(--fg); font-size: 29px; font-weight: 650; }
+    .subtitle, .legend, .axis, .note { fill: var(--muted); font-size: 14px; }
+    .panel-title { fill: var(--fg); font-size: 18px; font-weight: 650; }
+    .panel-result { fill: var(--fg); font-size: 14px; font-weight: 600; }
+    .grid { stroke: var(--grid); stroke-width: 1; }
+    .divider { stroke: var(--grid); stroke-width: 1; stroke-dasharray: 5 5; }
+    .mono-line, .pipe-line {
+      fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round;
+    }
+    .mono-line { stroke: var(--mono); marker-start: url(#mono-dot); marker-mid: url(#mono-dot); marker-end: url(#mono-dot); }
+    .pipe-line { stroke: var(--pipe); marker-start: url(#pipe-dot); marker-mid: url(#pipe-dot); marker-end: url(#pipe-dot); }
+    .zero { stroke: var(--fg); stroke-width: 1.5; }
+    .metric { stroke-width: 4; stroke-linecap: round; }
+    .task { stroke: var(--task); fill: var(--task); }
+    .scalar { stroke: var(--scalar); fill: var(--scalar); }
+    .mte2 { stroke: var(--mte2); fill: var(--mte2); }
+    .mte3 { stroke: var(--mte3); fill: var(--mte3); }
+    .overlap { stroke: var(--overlap); fill: var(--overlap); }
+    .metric-name { fill: var(--muted); font-size: 12px; }
+    .metric-value { fill: var(--fg); font-size: 12px; font-weight: 600; }
+    .group-name { fill: var(--fg); font-size: 14px; font-weight: 650; }
+    .decision-box { fill: var(--bad-bg); stroke: var(--bad-fg); stroke-width: 1; }
+    .decision { fill: var(--bad-fg); font-size: 16px; font-weight: 650; }
+  </style>
+
+  <defs>
+    <marker id="mono-dot" markerWidth="7" markerHeight="7" refX="3.5" refY="3.5">
+      <circle cx="3.5" cy="3.5" r="2.6" fill="var(--mono)" />
+    </marker>
+    <marker id="pipe-dot" markerWidth="7" markerHeight="7" refX="3.5" refY="3.5">
+      <circle cx="3.5" cy="3.5" r="2.6" fill="var(--pipe)" />
+    </marker>
+  </defs>
+
+  <rect class="background" width="1440" height="1240" />
+  <text id="title" class="title" x="40" y="44">Greater scalar pipeline · r4 versus logical-r8 / physical-r4</text>
+  <text class="subtitle" x="40" y="72">Ascend 910B · FP16 · 40 AIV · 5 independent profiles per state · forward and reverse order</text>
+  <line class="mono-line" x1="42" y1="99" x2="78" y2="99" />
+  <text class="legend" x="88" y="104">direct-scalar mono-r4</text>
+  <line class="pipe-line" x1="275" y1="99" x2="311" y2="99" />
+  <text class="legend" x="321" y="104">two-slot pipe-r8c4</text>
+  <text class="note" x="1400" y="104" text-anchor="end">Curves show raw Task Duration; panel result uses geometric mean of the two order medians.</text>
+
+  <!-- key 12, run 100 -->
+  <g aria-label="Key 12 short run raw task curves">
+    <rect class="panel" x="55" y="130" width="640" height="315" rx="8" />
+    <text class="panel-title" x="75" y="161">key 12 · self scalar · run 100</text>
+    <text class="panel-result" x="675" y="161" text-anchor="end">Task +0.35%</text>
+    <text class="axis" x="92" y="225" text-anchor="end">730</text>
+    <text class="axis" x="92" y="315" text-anchor="end">645</text>
+    <text class="axis" x="92" y="405" text-anchor="end">560</text>
+    <line class="grid" x1="105" y1="220" x2="670" y2="220" />
+    <line class="grid" x1="105" y1="310" x2="670" y2="310" />
+    <line class="grid" x1="105" y1="400" x2="670" y2="400" />
+    <line class="divider" x1="350" y1="185" x2="350" y2="410" />
+    <text class="axis" x="214" y="429" text-anchor="middle">forward · mono then pipe</text>
+    <text class="axis" x="489" y="429" text-anchor="middle">reverse · pipe then mono</text>
+    <polyline class="mono-line" points="130,360.6 172,364.3 214,247.3 256,324.0 298,373.1" />
+    <polyline class="pipe-line" points="130,330.0 172,334.2 214,356.0 256,358.5 298,361.3" />
+    <polyline class="mono-line" points="405,364.7 447,324.3 489,350.3 531,344.3 573,368.7" />
+    <polyline class="pipe-line" points="405,328.8 447,350.5 489,341.5 531,380.2 573,356.2" />
+  </g>
+
+  <!-- key 13, run 100 -->
+  <g aria-label="Key 13 short run raw task curves">
+    <rect class="panel" x="745" y="130" width="640" height="315" rx="8" />
+    <text class="panel-title" x="765" y="161">key 13 · other scalar · run 100</text>
+    <text class="panel-result" x="1365" y="161" text-anchor="end">Task +4.19%</text>
+    <text class="axis" x="782" y="225" text-anchor="end">740</text>
+    <text class="axis" x="782" y="315" text-anchor="end">660</text>
+    <text class="axis" x="782" y="405" text-anchor="end">580</text>
+    <line class="grid" x1="795" y1="220" x2="1360" y2="220" />
+    <line class="grid" x1="795" y1="310" x2="1360" y2="310" />
+    <line class="grid" x1="795" y1="400" x2="1360" y2="400" />
+    <line class="divider" x1="1040" y1="185" x2="1040" y2="410" />
+    <text class="axis" x="904" y="429" text-anchor="middle">forward · mono then pipe</text>
+    <text class="axis" x="1179" y="429" text-anchor="middle">reverse · pipe then mono</text>
+    <polyline class="mono-line" points="820,263.7 862,364.2 904,363.1 946,293.5 988,333.9" />
+    <polyline class="pipe-line" points="820,374.6 862,248.0 904,345.4 946,329.3 988,338.3" />
+    <polyline class="mono-line" points="1095,365.1 1137,357.5 1179,347.1 1221,353.7 1263,278.5" />
+    <polyline class="pipe-line" points="1095,240.2 1137,341.0 1179,348.2 1221,264.1 1263,289.1" />
+  </g>
+
+  <!-- key 12, run 3000 -->
+  <g aria-label="Key 12 long run raw task curves">
+    <rect class="panel" x="55" y="480" width="640" height="315" rx="8" />
+    <text class="panel-title" x="75" y="511">key 12 · self scalar · run 3000</text>
+    <text class="panel-result" x="675" y="511" text-anchor="end">Task +1.16%</text>
+    <text class="axis" x="92" y="575" text-anchor="end">60</text>
+    <text class="axis" x="92" y="665" text-anchor="end">52</text>
+    <text class="axis" x="92" y="755" text-anchor="end">44</text>
+    <line class="grid" x1="105" y1="570" x2="670" y2="570" />
+    <line class="grid" x1="105" y1="660" x2="670" y2="660" />
+    <line class="grid" x1="105" y1="750" x2="670" y2="750" />
+    <line class="divider" x1="350" y1="535" x2="350" y2="760" />
+    <text class="axis" x="214" y="779" text-anchor="middle">forward</text>
+    <text class="axis" x="489" y="779" text-anchor="middle">reverse</text>
+    <polyline class="mono-line" points="130,652.3 172,691.7 214,696.4 256,650.1 298,717.8" />
+    <polyline class="pipe-line" points="130,691.3 172,672.6 214,672.4 256,675.5 298,668.3" />
+    <polyline class="mono-line" points="405,639.1 447,708.8 489,684.3 531,687.9 573,599.0" />
+    <polyline class="pipe-line" points="405,692.6 447,690.1 489,690.4 531,710.8 573,656.2" />
+  </g>
+
+  <!-- key 13, run 3000 -->
+  <g aria-label="Key 13 long run raw task curves">
+    <rect class="panel" x="745" y="480" width="640" height="315" rx="8" />
+    <text class="panel-title" x="765" y="511">key 13 · other scalar · run 3000</text>
+    <text class="panel-result" x="1365" y="511" text-anchor="end">Task −0.79%</text>
+    <text class="axis" x="782" y="575" text-anchor="end">52</text>
+    <text class="axis" x="782" y="665" text-anchor="end">47</text>
+    <text class="axis" x="782" y="755" text-anchor="end">42</text>
+    <line class="grid" x1="795" y1="570" x2="1360" y2="570" />
+    <line class="grid" x1="795" y1="660" x2="1360" y2="660" />
+    <line class="grid" x1="795" y1="750" x2="1360" y2="750" />
+    <line class="divider" x1="1040" y1="535" x2="1040" y2="760" />
+    <text class="axis" x="904" y="779" text-anchor="middle">forward</text>
+    <text class="axis" x="1179" y="779" text-anchor="middle">reverse</text>
+    <polyline class="mono-line" points="820,605.6 862,636.9 904,702.5 946,614.6 988,602.7" />
+    <polyline class="pipe-line" points="820,625.8 862,605.3 904,701.0 946,730.9 988,630.1" />
+    <polyline class="mono-line" points="1095,620.4 1137,623.6 1179,592.7 1221,627.2 1263,697.4" />
+    <polyline class="pipe-line" points="1095,629.4 1137,640.9 1179,617.9 1221,621.5 1263,622.2" />
+  </g>
+
+  <!-- Balanced stage deltas -->
+  <g aria-label="Balanced pipeline metric changes">
+    <text class="panel-title" x="55" y="835">pipe-r8c4 relative to mono-r4 · balanced change</text>
+    <text class="note" x="1385" y="835" text-anchor="end">Task &gt; 0 is slower; stage &gt; 0 uses more active time; overlap &gt; 0 means more overlap.</text>
+    <line class="grid" x1="390" y1="855" x2="1350" y2="855" />
+    <line class="zero" x1="540" y1="850" x2="540" y2="1170" />
+    <text class="axis" x="390" y="848" text-anchor="middle">−5%</text>
+    <text class="axis" x="540" y="848" text-anchor="middle">0</text>
+    <text class="axis" x="840" y="848" text-anchor="middle">+10%</text>
+    <text class="axis" x="1140" y="848" text-anchor="middle">+20%</text>
+    <text class="axis" x="1350" y="848" text-anchor="middle">+27%</text>
+
+    <text class="group-name" x="55" y="879">key12 · run100</text>
+    <text class="metric-name" x="215" y="879">Task</text><line class="metric task" x1="540" y1="875" x2="550.5" y2="875" /><circle class="task" cx="550.5" cy="875" r="4" /><text class="metric-value" x="559" y="879">+0.35%</text>
+    <text class="metric-name" x="215" y="892">Scalar</text><line class="metric scalar" x1="540" y1="888" x2="768.5" y2="888" /><circle class="scalar" cx="768.5" cy="888" r="4" /><text class="metric-value" x="777" y="892">+7.62%</text>
+    <text class="metric-name" x="215" y="905">MTE2</text><line class="metric mte2" x1="540" y1="901" x2="1230.2" y2="901" /><circle class="mte2" cx="1230.2" cy="901" r="4" /><text class="metric-value" x="1239" y="905">+23.01%</text>
+    <text class="metric-name" x="215" y="918">MTE3</text><line class="metric mte3" x1="540" y1="914" x2="644.4" y2="914" /><circle class="mte3" cx="644.4" cy="914" r="4" /><text class="metric-value" x="653" y="918">+3.48%</text>
+    <text class="metric-name" x="215" y="931">Overlap</text><line class="metric overlap" x1="540" y1="927" x2="956.5" y2="927" /><circle class="overlap" cx="956.5" cy="927" r="4" /><text class="metric-value" x="965" y="931">+13.88%</text>
+
+    <text class="group-name" x="55" y="958">key13 · run100</text>
+    <text class="metric-name" x="215" y="958">Task</text><line class="metric task" x1="540" y1="954" x2="665.7" y2="954" /><circle class="task" cx="665.7" cy="954" r="4" /><text class="metric-value" x="674" y="958">+4.19%</text>
+    <text class="metric-name" x="215" y="971">Scalar</text><line class="metric scalar" x1="540" y1="967" x2="665.8" y2="967" /><circle class="scalar" cx="665.8" cy="967" r="4" /><text class="metric-value" x="674" y="971">+4.19%</text>
+    <text class="metric-name" x="215" y="984">MTE2</text><line class="metric mte2" x1="540" y1="980" x2="1279.7" y2="980" /><circle class="mte2" cx="1279.7" cy="980" r="4" /><text class="metric-value" x="1288" y="984">+24.66%</text>
+    <text class="metric-name" x="215" y="997">MTE3</text><line class="metric mte3" x1="540" y1="993" x2="776.7" y2="993" /><circle class="mte3" cx="776.7" cy="993" r="4" /><text class="metric-value" x="785" y="997">+7.89%</text>
+    <text class="metric-name" x="215" y="1010">Overlap</text><line class="metric overlap" x1="540" y1="1006" x2="896.7" y2="1006" /><circle class="overlap" cx="896.7" cy="1006" r="4" /><text class="metric-value" x="905" y="1010">+11.89%</text>
+
+    <text class="group-name" x="55" y="1037">key12 · run3000</text>
+    <text class="metric-name" x="215" y="1037">Task</text><line class="metric task" x1="540" y1="1033" x2="574.8" y2="1033" /><circle class="task" cx="574.8" cy="1033" r="4" /><text class="metric-value" x="583" y="1037">+1.16%</text>
+    <text class="metric-name" x="215" y="1050">Scalar</text><line class="metric scalar" x1="540" y1="1046" x2="684.8" y2="1046" /><circle class="scalar" cx="684.8" cy="1046" r="4" /><text class="metric-value" x="693" y="1050">+4.83%</text>
+    <text class="metric-name" x="215" y="1063">MTE2</text><line class="metric mte2" x1="540" y1="1059" x2="927.4" y2="1059" /><circle class="mte2" cx="927.4" cy="1059" r="4" /><text class="metric-value" x="936" y="1063">+12.91%</text>
+    <text class="metric-name" x="215" y="1076">MTE3</text><line class="metric mte3" x1="540" y1="1072" x2="915.4" y2="1072" /><circle class="mte3" cx="915.4" cy="1072" r="4" /><text class="metric-value" x="924" y="1076">+12.51%</text>
+    <text class="metric-name" x="215" y="1089">Overlap</text><line class="metric overlap" x1="540" y1="1085" x2="902.9" y2="1085" /><circle class="overlap" cx="902.9" cy="1085" r="4" /><text class="metric-value" x="911" y="1089">+12.10%</text>
+
+    <text class="group-name" x="55" y="1116">key13 · run3000</text>
+    <text class="metric-name" x="215" y="1116">Task</text><line class="metric task" x1="540" y1="1112" x2="516.3" y2="1112" /><circle class="task" cx="516.3" cy="1112" r="4" /><text class="metric-value" x="508" y="1116" text-anchor="end">−0.79%</text>
+    <text class="metric-name" x="215" y="1129">Scalar</text><line class="metric scalar" x1="540" y1="1125" x2="786.6" y2="1125" /><circle class="scalar" cx="786.6" cy="1125" r="4" /><text class="metric-value" x="795" y="1129">+8.22%</text>
+    <text class="metric-name" x="215" y="1142">MTE2</text><line class="metric mte2" x1="540" y1="1138" x2="889.6" y2="1138" /><circle class="mte2" cx="889.6" cy="1138" r="4" /><text class="metric-value" x="898" y="1142">+11.65%</text>
+    <text class="metric-name" x="215" y="1155">MTE3</text><line class="metric mte3" x1="540" y1="1151" x2="474.5" y2="1151" /><circle class="mte3" cx="474.5" cy="1151" r="4" /><text class="metric-value" x="466" y="1155" text-anchor="end">−2.18%</text>
+    <text class="metric-name" x="215" y="1168">Overlap</text><line class="metric overlap" x1="540" y1="1164" x2="782.8" y2="1164" /><circle class="overlap" cx="782.8" cy="1164" r="4" /><text class="metric-value" x="791" y="1168">+8.09%</text>
+  </g>
+
+  <rect class="decision-box" x="55" y="1190" width="1330" height="35" rx="6" />
+  <text class="decision" x="720" y="1213" text-anchor="middle">Decision: reject pipe-r8c4; compare mono-r4 directly with production key 9 before retaining any scalar-row batching.</text>
+</svg>

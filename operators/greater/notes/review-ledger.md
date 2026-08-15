@@ -321,6 +321,16 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
    correctness 已覆盖的 `(40,16,1) <-> (1,16,17)`：同样命中 key 12/13，
    40 核各执行两个完整 r8，输出仅 10,880 元素。新增 trace-only 恢复入口，
    必须复用原 controller 的两套 OPP，不得重跑或拼接 profile。
+9. `mono-r4 <-> pipe-r8c4` 正反序结果已归档：key 12 short/long 的 balanced
+   Task 分别回退 `0.35%/1.16%`，key 13 short 回退 `4.19%`，只有 key 13 long
+   改善 `0.79%` 且正反序异号。`pipe-r8c4` 的四条路径 overlap 均增加
+   `8.09%..13.88%`，但 Scalar 均增加 `4.19%..8.22%`、MTE2 均增加
+   `11.65%..24.66%`，因此恢复 overlap 没有转化为稳定 Task 收益，候选正式
+   拒绝。三项 control balanced 变化不超过 `0.12%`；失败不能归因于全局漂移。
+   大 trace 因 `ENOSPC` 失败，小 trace 仅产生 core duration 而没有有效 manifest，
+   不再补采已拒绝候选。可复盘图、80 个 raw Task 和 summary 已写入
+   `scalar-pipeline-r4-vs-r8c4.md`；下一轮只比较 key 9 与 direct-scalar
+   mono-r4，key 12/13 独立决策，之后删除所有被拒绝模式。
 
 ## 工具链与证据链
 

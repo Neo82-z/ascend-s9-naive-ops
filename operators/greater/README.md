@@ -28,9 +28,11 @@ y = x1 > x2
   默认 OFF，未满足行数、dtype、segment 或 128KiB 静态 UB 门槛时回退 key 9。
 - 可通过 `ASCEND_S9_GREATER_SCALAR_ROW_BATCH=ON` 实验 key 12/13：仅当一侧
   effective row step 为 1 的 scalar、另一侧为连续整行时，scalar 逐行读取，
-  连续输入和输出按 4/8 行批处理。最后一轮只比较 direct-scalar monolithic
-  r4 与把 logical r8 拆成两个四行局部 queue slot；固定设计见
-  [`notes/scalar-pipeline-final-plan.md`](notes/scalar-pipeline-final-plan.md)。
+  连续输入和输出按 4/8 行批处理。两 slot 的 logical-r8/physical-r4 流水已被
+  正反序 A/B 拒绝；性能图与数据见
+  [`notes/scalar-pipeline-r4-vs-r8c4.md`](notes/scalar-pipeline-r4-vs-r8c4.md)。
+  现在只允许 direct-scalar mono-r4 与正式 key 9 的最终门禁，设计见
+  [`notes/scalar-row-r4-vs-key9-plan.md`](notes/scalar-row-r4-vs-key9-plan.md)。
   默认 OFF，正式打包脚本显式保持 OFF。
 - `TPipe` / `TQue` 管理 MTE2 → Vector → MTE3 依赖。
 - 逻辑尾块只访问有效 GM 字节，Vector 计算长度在 UB 内对齐到 256B。
