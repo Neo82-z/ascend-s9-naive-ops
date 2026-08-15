@@ -106,7 +106,8 @@ BROADCAST_CASES = (
     MatrixCase("inner-run-other-scalar-3000", (1, 3000), (5, 1)),
     MatrixCase("middle-axis-broadcast", (2, 3, 17), (2, 1, 17)),
     MatrixCase("reverse-middle-axis-broadcast", (2, 1, 17), (2, 3, 17)),
-    # key 12/13 when scalar-row-batch is ON; key 9 remains the fallback.
+    # Scalar-strip x row-contiguous patterns remain on the general key-9
+    # INNER_RUN implementation in both operand orders.
     MatrixCase("scalar-row-middle", (32, 8, 1), (1, 8, 17)),
     MatrixCase("reverse-scalar-row-middle", (1, 8, 17), (32, 8, 1)),
     # A run longer than one UB tile must be split into independent segments;
@@ -183,68 +184,64 @@ LARGE_CASES = (
     MatrixCase(
         "double-buffer-reuse-self", (32, 1, 17), (32, 8, 17)
     ),
-    # True logical-r8/physical-r4 coverage for key 12/13.  With outer=40,
-    # run=17 and period=13/14/15, FP16 and FP32 both select blockDim=40 and
-    # every core executes one complete 8-row batch followed by a 5/6/7-row
-    # logical tail.  Device conservatively splits those tails as 4+1/2/3.
-    # period=16 proves that a second complete r8 batch remains on the fast
-    # path. outer=41 deliberately cuts core ranges through period boundaries.
+    # Scalar-strip key-9 regression shapes. They cover full periods, 5/6/7-row
+    # tails and core ranges that cross a period boundary in both operand orders.
     MatrixCase(
-        "scalar-pipeline-self-two-full-r8",
+        "inner-run-scalar-strip-self-period16",
         (40, 16, 1),
         (1, 16, 17),
         (torch.float16, torch.float32),
     ),
     MatrixCase(
-        "scalar-pipeline-other-two-full-r8",
+        "inner-run-scalar-strip-other-period16",
         (1, 16, 17),
         (40, 16, 1),
         (torch.float16, torch.float32),
     ),
     MatrixCase(
-        "scalar-pipeline-self-tail5",
+        "inner-run-scalar-strip-self-period13",
         (40, 13, 1),
         (1, 13, 17),
         (torch.float16, torch.float32),
     ),
     MatrixCase(
-        "scalar-pipeline-other-tail5",
+        "inner-run-scalar-strip-other-period13",
         (1, 13, 17),
         (40, 13, 1),
         (torch.float16, torch.float32),
     ),
     MatrixCase(
-        "scalar-pipeline-self-tail6",
+        "inner-run-scalar-strip-self-period14",
         (40, 14, 1),
         (1, 14, 17),
         (torch.float16, torch.float32),
     ),
     MatrixCase(
-        "scalar-pipeline-other-tail6",
+        "inner-run-scalar-strip-other-period14",
         (1, 14, 17),
         (40, 14, 1),
         (torch.float16, torch.float32),
     ),
     MatrixCase(
-        "scalar-pipeline-self-tail7",
+        "inner-run-scalar-strip-self-period15",
         (40, 15, 1),
         (1, 15, 17),
         (torch.float16, torch.float32),
     ),
     MatrixCase(
-        "scalar-pipeline-other-tail7",
+        "inner-run-scalar-strip-other-period15",
         (1, 15, 17),
         (40, 15, 1),
         (torch.float16, torch.float32),
     ),
     MatrixCase(
-        "scalar-pipeline-self-core-period-split",
+        "inner-run-scalar-strip-self-core-period-split",
         (41, 13, 1),
         (1, 13, 17),
         (torch.float16, torch.float32),
     ),
     MatrixCase(
-        "scalar-pipeline-other-core-period-split",
+        "inner-run-scalar-strip-other-core-period-split",
         (1, 13, 17),
         (41, 13, 1),
         (torch.float16, torch.float32),

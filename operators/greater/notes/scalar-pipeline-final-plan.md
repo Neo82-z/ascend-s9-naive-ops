@@ -2,8 +2,8 @@
 
 > 2026-08-15 结果：`pipe-r8c4` 已被正反序硬件 A/B 拒绝；完整数据与性能图见
 > [`scalar-pipeline-r4-vs-r8c4.md`](scalar-pipeline-r4-vs-r8c4.md)。本文件保留
-> 为实验前设计记录，不再是当前执行方案。新的唯一门禁是
-> [`scalar-row-r4-vs-key9-plan.md`](scalar-row-r4-vs-key9-plan.md)。
+> 为实验前设计记录，不再是当前执行方案。证据已足以拒绝 key 12/13，
+> 对应实现与一次性控制脚本随后删除，正式路径保持 key 9。
 
 这轮只回答一个问题：能否把 scalar-row 的逻辑摊薄粒度保持为 8 行，同时把
 MTE2 -> Vector -> MTE3 的物理依赖粒度缩短到 4 行。它不是继续扩张参数空间的

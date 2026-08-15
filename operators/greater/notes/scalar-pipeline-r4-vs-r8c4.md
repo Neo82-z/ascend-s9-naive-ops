@@ -85,5 +85,5 @@ overlap，但 overlap 不是免费的。额外 slot、组边界和同步使每�
 `trace.json`/manifest。故本轮没有有效 instruction trace；这限制机制定位，
 但不影响 correctness、硬件 Task 数据、control 门禁或拒绝 `pipe-r8c4` 的决定。
 
-后续不再为已拒绝候选补 trace。新的唯一门禁见
-[scalar-row r4 与 key 9 最终方案](scalar-row-r4-vs-key9-plan.md)。
+后续不再为已拒绝候选补 trace；现有证据足以删除 key 12/13，并保持正式
+scalar-strip 模式走 key 9。

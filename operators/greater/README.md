@@ -26,20 +26,12 @@ y = x1 > x2
   一侧跨行复用且有稳定行循环的 FP16/FP32 materialized INNER_RUN 启用
   路径局部双缓冲；复用输入仍为单 slot，变化输入和输出各为双 slot。
   默认 OFF，未满足行数、dtype、segment 或 128KiB 静态 UB 门槛时回退 key 9。
-- 可通过 `ASCEND_S9_GREATER_SCALAR_ROW_BATCH=ON` 实验 key 12/13：仅当一侧
-  effective row step 为 1 的 scalar、另一侧为连续整行时，scalar 逐行读取，
-  连续输入和输出按 4/8 行批处理。两 slot 的 logical-r8/physical-r4 流水已被
-  正反序 A/B 拒绝；性能图与数据见
-  [`notes/scalar-pipeline-r4-vs-r8c4.md`](notes/scalar-pipeline-r4-vs-r8c4.md)。
-  现在只允许 direct-scalar mono-r4 与正式 key 9 的最终门禁，设计见
-  [`notes/scalar-row-r4-vs-key9-plan.md`](notes/scalar-row-r4-vs-key9-plan.md)。
-  默认 OFF，正式打包脚本显式保持 OFF。
 - `TPipe` / `TQue` 管理 MTE2 → Vector → MTE3 依赖。
 - 逻辑尾块只访问有效 GM 字节，Vector 计算长度在 UB 内对齐到 256B。
 - 空 Tensor 在 kernel 分配 UB 或访问 GM 之前直接返回。
 
-当前广播实现按 14 个 tiling key 分类；复杂广播始终保留通用 correctness
-fallback。INNER_RUN 的逐函数契约、真机门禁与当前待验证实验见
+当前广播实现按 12 个 tiling key（0–11）分类；复杂广播始终保留通用
+correctness fallback。INNER_RUN 的逐函数契约和真机门禁见
 [`notes/review-ledger.md`](notes/review-ledger.md)。
 
 主要广播层次为：
@@ -55,10 +47,10 @@ fallback。INNER_RUN 的逐函数契约、真机门禁与当前待验证实验�
 
 最后一层有整数除法、取模和 scalar GM 访问，目标是覆盖未知 OJ case，并不是
 最终性能实现。不兼容的 shape、超过 8 维的输入以及未支持的 dtype 会由 host
-tiling 明确拒绝。key 12/13 scalar-row batching 已完成 CANN 8.5.0/910B
-正反序 A/B：Scalar 工作稳定下降，但当前八行实现的 Task 门槛失败并保持
-默认 OFF；完整证据和流水解释见
-[`notes/scalar-row-batch-forward-reverse.md`](notes/scalar-row-batch-forward-reverse.md)。
+tiling 明确拒绝。历史 key 12/13 scalar-row batching 完成正反序 A/B 后因
+Task 门槛失败被删除；数据与流水解释仍归档在
+[`notes/scalar-row-batch-forward-reverse.md`](notes/scalar-row-batch-forward-reverse.md)
+和 [`notes/scalar-pipeline-r4-vs-r8c4.md`](notes/scalar-pipeline-r4-vs-r8c4.md)。
 
 在上机前可先报告一个 shape pair 的规范化 stride 模式和拒绝原因：
 
@@ -67,8 +59,7 @@ python3 scripts/report-greater-pattern.py \
   --self-shape 2024,30,1 \
   --other-shape 1,30,100 \
   --dtype float16 \
-  --double-buffer \
-  --scalar-row-batch
+  --double-buffer
 ```
 
 源码约定：

@@ -22,8 +22,6 @@ MAX_DIMS = 8
 INNER_RUN_KEY = 9
 REUSED_SELF_DOUBLE_BUFFER_KEY = 10
 REUSED_OTHER_DOUBLE_BUFFER_KEY = 11
-SELF_SCALAR_ROW_BATCH_KEY = 12
-OTHER_SCALAR_ROW_BATCH_KEY = 13
 MIN_BATCH_ROWS = 4
 UB_LIMIT_BYTES = 128 * 1024
 
@@ -256,96 +254,12 @@ def batched_period_chunk_count(
     return batches
 
 
-def scalar_row_batch_schedule(
-    row_count: int,
-    logical_batch_rows: int,
-    pipeline_rows: int,
-    safe_tail_rows: int = 4,
-) -> list[tuple[str, int]]:
-    """Model full key12/13 batches and conservative incomplete-r8 tails."""
-    schedule: list[tuple[str, int]] = []
-    remaining = row_count
-    while remaining:
-        batch_rows = min(remaining, logical_batch_rows)
-        if (
-            logical_batch_rows > safe_tail_rows
-            and remaining < logical_batch_rows
-            and batch_rows > safe_tail_rows
-        ):
-            batch_rows = safe_tail_rows
-        mode = "pipeline" if pipeline_rows < batch_rows else "monolithic"
-        schedule.append((mode, batch_rows))
-        remaining -= batch_rows
-    return schedule
-
-
-def scalar_row_queue_lifetime_count(
-    row_begin: int,
-    row_end: int,
-    period_rows: int,
-    logical_batch_rows: int,
-    pipeline_rows: int,
-) -> int:
-    """Count physical input/output queue groups without crossing a period."""
-    lifetimes = 0
-    while row_begin < row_end:
-        row_in_period = row_begin % period_rows
-        chunk_rows = min(row_end - row_begin, period_rows - row_in_period)
-        for mode, batch_rows in scalar_row_batch_schedule(
-            chunk_rows, logical_batch_rows, pipeline_rows
-        ):
-            lifetimes += (
-                math.ceil(batch_rows / pipeline_rows)
-                if mode == "pipeline"
-                else 1
-            )
-        row_begin += chunk_rows
-    return lifetimes
-
-
 def double_buffer_ub_bytes(tile_length: int, type_size: int) -> int:
     input_bytes = tile_length * type_size
     output_bytes = math.ceil(tile_length / 32) * 32
     mask_bytes = math.ceil(math.ceil(tile_length / 8) / 32) * 32
     select_bytes = tile_length * 2
     return 3 * input_bytes + 2 * output_bytes + mask_bytes + 2 * select_bytes
-
-
-def scalar_row_batch_ub_bytes(
-    tile_length: int, type_size: int, batch_rows: int
-) -> int:
-    input_row_bytes = tile_length * type_size
-    output_row_bytes = math.ceil(tile_length / 32) * 32
-    mask_bytes = math.ceil(math.ceil(tile_length / 8) / 32) * 32
-    select_bytes = tile_length * 2
-    return (
-        batch_rows * (input_row_bytes + output_row_bytes)
-        + mask_bytes
-        + 2 * select_bytes
-    )
-
-
-def select_scalar_row_batch_rows(
-    metadata: RunMetadata,
-    tile_length: int,
-    type_size: int,
-    block_count: int,
-    configured_rows: int,
-) -> int:
-    min_rows_per_core = metadata.run_count // block_count
-    candidate = configured_rows
-    while candidate > 1:
-        if (
-            candidate <= metadata.period_rows
-            and candidate <= min_rows_per_core
-            and scalar_row_batch_ub_bytes(
-                tile_length, type_size, candidate
-            )
-            <= UB_LIMIT_BYTES
-        ):
-            return candidate
-        candidate = 4 if candidate == 8 else 1
-    return 1
 
 
 def _coalesce_operand(
@@ -433,19 +347,12 @@ def build_pattern_report(
     *,
     available_cores: int = 40,
     configured_batch_rows: int = 8,
-    configured_scalar_batch_rows: int = 8,
     double_buffer_enabled: bool = False,
-    scalar_row_batch_enabled: bool = False,
-    scalar_row_pipeline_enabled: bool = False,
 ) -> dict[str, Any]:
     if dtype not in DTYPE_BYTES:
         raise ValueError(f"unsupported dtype: {dtype}")
     if configured_batch_rows not in (1, 4, 8):
         raise ValueError("configured_batch_rows must be 1, 4, or 8")
-    if configured_scalar_batch_rows not in (4, 8):
-        raise ValueError("configured_scalar_batch_rows must be 4 or 8")
-    if scalar_row_pipeline_enabled and configured_scalar_batch_rows != 8:
-        raise ValueError("scalar row pipeline requires logical batch rows 8")
 
     type_size = DTYPE_BYTES[dtype]
     output, self_stride, other_stride = broadcast_metadata(
@@ -503,8 +410,6 @@ def build_pattern_report(
         else 0
     )
     selected_batch_rows = 1
-    selected_pipeline_rows = 1
-    scalar_batch_rejections: list[str] = []
     double_buffer_rejections: list[str] = []
 
     if pattern == "same-shape" and self_shape == other_shape and total:
@@ -532,52 +437,7 @@ def build_pattern_report(
             and reused_scalar_contiguous
         ):
             selected_batch_rows = configured_batch_rows
-            selected_pipeline_rows = configured_batch_rows
-
-        if not scalar_row_batch_enabled:
-            scalar_batch_rejections.append("feature-disabled")
-        if not compare_scalar_dtype:
-            scalar_batch_rejections.append("dtype-not-fp16-or-fp32")
-        if segment_count != 1:
-            scalar_batch_rejections.append("multiple-segments")
-        batch_self_scalar = (
-            self_scalar
-            and metadata.self_step == 1
-            and metadata.other_step == metadata.run_length
-        )
-        batch_other_scalar = (
-            other_scalar
-            and metadata.other_step == 1
-            and metadata.self_step == metadata.run_length
-        )
-        if batch_self_scalar == batch_other_scalar:
-            scalar_batch_rejections.append("row-steps-not-scalar-strip-x-matrix")
-        if metadata.period_rows < MIN_BATCH_ROWS:
-            scalar_batch_rejections.append("period-too-short")
         rows_per_core = metadata.run_count // block_count
-        if rows_per_core < MIN_BATCH_ROWS:
-            scalar_batch_rejections.append("rows-per-core-too-small")
-        row_batch_rows = select_scalar_row_batch_rows(
-            metadata,
-            tile_length,
-            type_size,
-            block_count,
-            configured_scalar_batch_rows,
-        )
-        if row_batch_rows <= 1:
-            scalar_batch_rejections.append("ub-or-batch-geometry")
-        if not scalar_batch_rejections:
-            selected_batch_rows = row_batch_rows
-            selected_pipeline_rows = (
-                4
-                if scalar_row_pipeline_enabled and row_batch_rows == 8
-                else row_batch_rows
-            )
-            key = (
-                SELF_SCALAR_ROW_BATCH_KEY
-                if batch_self_scalar
-                else OTHER_SCALAR_ROW_BATCH_KEY
-            )
 
         if not double_buffer_enabled:
             double_buffer_rejections.append("feature-disabled")
@@ -626,8 +486,6 @@ def build_pattern_report(
         "block_dim": block_count,
         "segment_count": segment_count,
         "batch_rows": selected_batch_rows,
-        "pipeline_rows": selected_pipeline_rows,
-        "scalar_row_batch_rejections": scalar_batch_rejections,
         "double_buffer_rejections": double_buffer_rejections,
     }
     if metadata is not None:
@@ -639,27 +497,15 @@ def build_pattern_report(
             period_chunk_count(begin, end, metadata.period_rows)
             for begin, end in core_rows
         ]
-        if key in {SELF_SCALAR_ROW_BATCH_KEY, OTHER_SCALAR_ROW_BATCH_KEY}:
-            queue_lifetimes = [
-                scalar_row_queue_lifetime_count(
-                    begin,
-                    end,
-                    metadata.period_rows,
-                    selected_batch_rows,
-                    selected_pipeline_rows,
-                )
-                for begin, end in core_rows
-            ]
-        else:
-            queue_lifetimes = [
-                batched_period_chunk_count(
-                    begin,
-                    end,
-                    metadata.period_rows,
-                    selected_pipeline_rows,
-                )
-                for begin, end in core_rows
-            ]
+        queue_lifetimes = [
+            batched_period_chunk_count(
+                begin,
+                end,
+                metadata.period_rows,
+                selected_batch_rows,
+            )
+            for begin, end in core_rows
+        ]
         rows = [end - begin for begin, end in core_rows]
         report.update(
             {
@@ -690,11 +536,6 @@ def build_pattern_report(
                 "tile_padding_elements": tile_length - metadata.run_length
                 if segment_count == 1
                 else 0,
-                "scalar_row_batch_ub_bytes": scalar_row_batch_ub_bytes(
-                    tile_length,
-                    type_size,
-                    max(selected_batch_rows, 1),
-                ),
             }
         )
     return report

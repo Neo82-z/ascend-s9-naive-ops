@@ -117,19 +117,17 @@ CASES = {
             (2024, 30, 1),
             "inner-run(self-row-contiguous,other-scalar-strip)",
         ),
-        # Instruction-trace probes.  Each of 40 AIVs receives 16 logical
-        # rows, so both mono-r4 and logical-r8/physical-r4 execute steady-state
-        # groups.  Keeping run=17 reduces simulator output by more than 500x
-        # relative to the 2024x30x100 performance probes without changing the
-        # key-12/13 dependency structure under study.
+        # Compact key-9 instruction-trace probes. Each of 40 AIVs receives 16
+        # logical rows. Keeping run=17 reduces simulator output by more than
+        # 500x relative to the 2024x30x100 performance probes.
         BenchmarkCase(
-            "scalar-pipeline-self-two-full-r8",
+            "inner-run-scalar-strip-self-period16",
             (40, 16, 1),
             (1, 16, 17),
             "inner-run(self-scalar-strip,other-row-contiguous;trace)",
         ),
         BenchmarkCase(
-            "scalar-pipeline-other-two-full-r8",
+            "inner-run-scalar-strip-other-period16",
             (1, 16, 17),
             (40, 16, 1),
             "inner-run(self-row-contiguous,other-scalar-strip;trace)",

@@ -29,23 +29,7 @@ set(
 )
 option(
   ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER
-  "Enable the path-local Greater INNER_RUN double-buffer experiment"
-  OFF
-)
-option(
-  ASCEND_S9_GREATER_SCALAR_ROW_BATCH
-  "Batch varying scalar/contiguous Greater INNER_RUN rows in UB"
-  OFF
-)
-set(
-  ASCEND_S9_GREATER_SCALAR_ROW_BATCH_ROWS
-  "8"
-  CACHE STRING
-  "Logical rows per Greater scalar-row batch (4 or 8)"
-)
-option(
-  ASCEND_S9_GREATER_SCALAR_ROW_PIPELINE
-  "Pipeline one logical scalar-row r8 batch as two four-row queue slots"
+  "Enable the path-local Greater INNER_RUN double-buffer schedule"
   OFF
 )
 
@@ -53,18 +37,6 @@ if(ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER)
   set(ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER_VALUE 1)
 else()
   set(ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER_VALUE 0)
-endif()
-
-if(ASCEND_S9_GREATER_SCALAR_ROW_BATCH)
-  set(ASCEND_S9_GREATER_SCALAR_ROW_BATCH_VALUE 1)
-else()
-  set(ASCEND_S9_GREATER_SCALAR_ROW_BATCH_VALUE 0)
-endif()
-
-if(ASCEND_S9_GREATER_SCALAR_ROW_PIPELINE)
-  set(ASCEND_S9_GREATER_SCALAR_ROW_PIPELINE_VALUE 1)
-else()
-  set(ASCEND_S9_GREATER_SCALAR_ROW_PIPELINE_VALUE 0)
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AscendS9Operators.cmake")
@@ -81,19 +53,6 @@ if(ASCEND_S9_OPERATOR STREQUAL "greater")
     message(
       FATAL_ERROR
       "ASCEND_S9_GREATER_MTE3_BATCH_ROWS must be 1, 4, or 8"
-    )
-  endif()
-  if(NOT ASCEND_S9_GREATER_SCALAR_ROW_BATCH_ROWS MATCHES "^(4|8)$")
-    message(
-      FATAL_ERROR
-      "ASCEND_S9_GREATER_SCALAR_ROW_BATCH_ROWS must be 4 or 8"
-    )
-  endif()
-  if(ASCEND_S9_GREATER_SCALAR_ROW_PIPELINE AND
-     NOT ASCEND_S9_GREATER_SCALAR_ROW_BATCH_ROWS STREQUAL "8")
-    message(
-      FATAL_ERROR
-      "ASCEND_S9_GREATER_SCALAR_ROW_PIPELINE requires scalar batch rows 8"
     )
   endif()
 endif()

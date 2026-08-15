@@ -26,7 +26,6 @@ __aicore__ inline void RunGreaterCompileProbe(
         tileLength,
         greater_kernel::INNER_RUN_CONTIGUOUS,
         greater_kernel::INNER_RUN_CONTIGUOUS,
-        1,
         1);
     op.Process();
 }

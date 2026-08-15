@@ -15,15 +15,6 @@
 #ifndef ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER
 #define ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER 0
 #endif
-#ifndef ASCEND_S9_GREATER_SCALAR_ROW_BATCH
-#define ASCEND_S9_GREATER_SCALAR_ROW_BATCH 0
-#endif
-#ifndef ASCEND_S9_GREATER_SCALAR_ROW_BATCH_ROWS
-#define ASCEND_S9_GREATER_SCALAR_ROW_BATCH_ROWS 8
-#endif
-#ifndef ASCEND_S9_GREATER_SCALAR_ROW_PIPELINE
-#define ASCEND_S9_GREATER_SCALAR_ROW_PIPELINE 0
-#endif
 
 namespace {
 
@@ -45,8 +36,6 @@ constexpr uint64_t OTHER_UNALIGNED_REPEAT_TILING_KEY = 8;
 constexpr uint64_t INNER_RUN_BROADCAST_TILING_KEY = 9;
 constexpr uint64_t INNER_RUN_REUSED_SELF_DOUBLE_BUFFER_TILING_KEY = 10;
 constexpr uint64_t INNER_RUN_REUSED_OTHER_DOUBLE_BUFFER_TILING_KEY = 11;
-constexpr uint64_t INNER_RUN_SELF_SCALAR_ROW_BATCH_TILING_KEY = 12;
-constexpr uint64_t INNER_RUN_OTHER_SCALAR_ROW_BATCH_TILING_KEY = 13;
 
 constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
@@ -56,12 +45,6 @@ constexpr uint32_t INNER_RUN_OUTPUT_BATCH_ROWS =
     ASCEND_S9_GREATER_MTE3_BATCH_ROWS;
 constexpr bool INNER_RUN_DOUBLE_BUFFER_ENABLED =
     ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER != 0;
-constexpr bool SCALAR_ROW_BATCH_ENABLED =
-    ASCEND_S9_GREATER_SCALAR_ROW_BATCH != 0;
-constexpr uint32_t SCALAR_ROW_BATCH_ROWS =
-    ASCEND_S9_GREATER_SCALAR_ROW_BATCH_ROWS;
-constexpr bool SCALAR_ROW_PIPELINE_ENABLED =
-    ASCEND_S9_GREATER_SCALAR_ROW_PIPELINE != 0;
 constexpr uint64_t INNER_RUN_FAST_PATH_UB_LIMIT = 128 * 1024;
 constexpr uint64_t INNER_RUN_FAST_PATH_MIN_ROWS = 4;
 static_assert(
@@ -69,12 +52,6 @@ static_assert(
         INNER_RUN_OUTPUT_BATCH_ROWS <=
             GREATER_MAX_INNER_RUN_OUTPUT_BATCH_ROWS,
     "INNER_RUN output batch rows exceed the kernel UB allocation");
-static_assert(
-    SCALAR_ROW_BATCH_ROWS == 4 || SCALAR_ROW_BATCH_ROWS == 8,
-    "scalar-row batch rows must be 4 or 8");
-static_assert(
-    !SCALAR_ROW_PIPELINE_ENABLED || SCALAR_ROW_BATCH_ROWS == 8,
-    "scalar-row pipeline is the fixed logical-r8/physical-r4 experiment");
 
 // Host 侧先按广播形态分类，再通过 tiling key 让 device 侧只执行对应路径。
 // 这样常见形态不必全部退化到逐元素地址计算的 GENERAL 路径。
@@ -617,57 +594,14 @@ uint64_t EstimateInnerRunDoubleBufferUbBytes(
     return 3 * inputBytes + 2 * outputBytes + maskBytes + 2 * selectBytes;
 }
 
-uint64_t EstimateScalarRowBatchUbBytes(
-    const GreaterTilingData &tiling,
-    uint32_t typeSize,
-    uint32_t batchRows)
-{
-    // key 12/13 的 scalar 侧沿用 key 9 已验证的 GM GetValue，不占输入
-    // queue；连续输入与 bool 输出共驻留 batchRows 行。monolithic r8 是
-    // 1 x 8，局部流水是 2 x 4，因此两者使用同一预算。
-    const uint64_t inputRowBytes =
-        static_cast<uint64_t>(tiling.tileLength) * typeSize;
-    const uint64_t outputRowBytes =
-        AlignUp(tiling.tileLength, DATA_COPY_ALIGN_BYTES);
-    const uint64_t maskBytes = AlignUp(
-        CeilDiv(tiling.tileLength, 8), DATA_COPY_ALIGN_BYTES);
-    const uint64_t selectBytes =
-        static_cast<uint64_t>(tiling.tileLength) * sizeof(uint16_t);
-    return batchRows * (inputRowBytes + outputRowBytes) +
-        maskBytes + 2 * selectBytes;
-}
-
-uint32_t SelectScalarRowBatchCount(
-    const GreaterTilingData &tiling,
-    uint32_t typeSize,
-    uint32_t blockDim)
-{
-    if (blockDim == 0) {
-        return 1;
-    }
-    const uint64_t minRowsPerCore = tiling.innerRunRowCount / blockDim;
-    uint32_t candidate = SCALAR_ROW_BATCH_ROWS;
-    while (candidate > 1) {
-        if (candidate <= tiling.innerRunPeriodRowCount &&
-            candidate <= minRowsPerCore &&
-            EstimateScalarRowBatchUbBytes(tiling, typeSize, candidate) <=
-                INNER_RUN_FAST_PATH_UB_LIMIT) {
-            return candidate;
-        }
-        candidate = candidate == 8 ? 4 : 1;
-    }
-    return 1;
-}
-
-uint64_t ConfigureScalarInnerRunBatching(
+void ConfigureScalarInnerRunOutputBatching(
     GreaterTilingData &tiling,
-    ge::DataType dataType,
-    uint32_t blockDim)
+    ge::DataType dataType)
 {
     const bool compareScalarType =
         dataType == ge::DT_FLOAT16 || dataType == ge::DT_FLOAT;
     if (!compareScalarType || tiling.innerRunSegmentCount != 1) {
-        return INNER_RUN_BROADCAST_TILING_KEY;
+        return;
     }
 
     const bool selfScalar =
@@ -683,39 +617,7 @@ uint64_t ConfigureScalarInnerRunBatching(
     if ((selfScalar && tiling.otherPeriodRowStep == 0) ||
         (otherScalar && tiling.selfPeriodRowStep == 0)) {
         tiling.innerRunOutputBatchRowCount = INNER_RUN_OUTPUT_BATCH_ROWS;
-        tiling.innerRunPipelineRowCount = INNER_RUN_OUTPUT_BATCH_ROWS;
-        return INNER_RUN_BROADCAST_TILING_KEY;
     }
-
-    if (!SCALAR_ROW_BATCH_ENABLED || blockDim == 0 ||
-        tiling.innerRunPeriodRowCount < INNER_RUN_FAST_PATH_MIN_ROWS) {
-        return INNER_RUN_BROADCAST_TILING_KEY;
-    }
-
-    // 新模板只接收真正二维连续的双方变化 pattern：标量 strip 每行前进
-    // 一个元素，矩阵侧每行前进一个完整 run。其他 step 继续由 key 9
-    // 正确处理，避免把一般 stride 误当成二维 DMA。
-    const bool batchSelfScalar = selfScalar &&
-        tiling.selfPeriodRowStep == 1 &&
-        tiling.otherPeriodRowStep == tiling.innerRunLength;
-    const bool batchOtherScalar = otherScalar &&
-        tiling.otherPeriodRowStep == 1 &&
-        tiling.selfPeriodRowStep == tiling.innerRunLength;
-    if (batchSelfScalar == batchOtherScalar) {
-        return INNER_RUN_BROADCAST_TILING_KEY;
-    }
-
-    const uint32_t batchRows = SelectScalarRowBatchCount(
-        tiling, TypeSize(dataType), blockDim);
-    if (batchRows <= 1) {
-        return INNER_RUN_BROADCAST_TILING_KEY;
-    }
-    tiling.innerRunOutputBatchRowCount = batchRows;
-    tiling.innerRunPipelineRowCount =
-        SCALAR_ROW_PIPELINE_ENABLED && batchRows == 8 ? 4 : batchRows;
-    return batchSelfScalar
-        ? INNER_RUN_SELF_SCALAR_ROW_BATCH_TILING_KEY
-        : INNER_RUN_OTHER_SCALAR_ROW_BATCH_TILING_KEY;
 }
 
 uint64_t GetInnerRunTilingKey(
@@ -723,11 +625,7 @@ uint64_t GetInnerRunTilingKey(
     ge::DataType dataType,
     uint32_t blockDim)
 {
-    const uint64_t scalarBatchKey = ConfigureScalarInnerRunBatching(
-        tiling, dataType, blockDim);
-    if (scalarBatchKey != INNER_RUN_BROADCAST_TILING_KEY) {
-        return scalarBatchKey;
-    }
+    ConfigureScalarInnerRunOutputBatching(tiling, dataType);
 
     if (!INNER_RUN_DOUBLE_BUFFER_ENABLED || blockDim == 0 ||
         tiling.innerRunSegmentCount != 1 ||
@@ -800,7 +698,6 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     // 先保持单行输出；只有能够复用连续输入、且整个 inner run 只有一个
     // segment 的 FP16/FP32 路径，后面才会打开二维 MTE3 批量搬出。
     tiling->innerRunOutputBatchRowCount = 1;
-    tiling->innerRunPipelineRowCount = 1;
     if (!BuildBroadcastMetadata(selfShape, otherShape, *tiling)) {
         return ge::GRAPH_FAILED;
     }

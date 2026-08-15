@@ -23,6 +23,9 @@ scalar-row batching 的正序快照保存在
 
 ## 当前结论
 
+- 代码债务收敛决定已经执行：正式实现只保留 tiling key 0–11。正反序门槛
+  已拒绝的 key 12/13、pipeline-row tiling ABI、相关 CMake 开关与一次性 A/B
+  控制器已从工作树删除；历史性能数据、图和失败原因继续保留在本目录。
 - 已修复第一轮阻断问题：key 9 不再把 `(row tile, segment)` 当成可独立
   分核的 work unit，而是均分全部 logical rows；每核完成自己行的所有
   segment。`periodCount > 1` 时同样在核内跨 period 切 chunk。
@@ -67,7 +70,7 @@ scalar-row batching 的正序快照保存在
   合并轴、tiling key、run/period/segment、对齐填充、核行数和 fast-path
   拒绝原因。它把“是否覆盖更多 Case2”从 shape 枚举改成有限 stride 模式
   检查；C++ tiler 仍是真机 build 的唯一事实来源。
-- 已实现默认关闭的 key 12/13 候选：一侧是逐行连续 scalar strip（row step
+- 历史 key 12/13 候选曾在默认关闭状态实现：一侧是逐行连续 scalar strip（row step
   `1`），另一侧是逐行连续矩阵（row step `innerRunLength`）时，每批 4/8 行
   只建立一次输入/输出队列生命周期，用一维 scalar-strip MTE2、二维矩阵
   MTE2 和二维 MTE3。`[2024,30,1]` vs `[1,30,100]` 的 Host 模型把每核
@@ -78,9 +81,9 @@ scalar-row batching 的正序快照保存在
   队列生命周期。但所有候选的 stage overlap 也在两个顺序中下降。short-run
   key 12 的 Task 正序 `-11.91%`、反序 `+1.72%`，收益不能复现；key 13 两轮
   分别回退 `13.09%/3.36%`。两轮自动规则均拒绝组合候选，正式配置继续
-  `db1-rb0`；当前 r8 路径不得进入提交包。
-- 最后一轮开跑前的 P1 审查已补齐四项门禁：compile probe 跟随 Device `Init`
-  的新增 pipeline-row 参数；独立 probe 将正式 framework kernel 入口裁掉，
+  `db1-rb0`；该实验实现现已删除。
+- 最后一轮开跑前的 P1 审查曾补齐四项门禁：compile probe 当时跟随 Device
+  `Init` 的 pipeline-row 参数；独立 probe 将正式 framework kernel 入口裁掉，
   并按 CANN 的单源单 kernel 约束分别编译五个 dtype，避免缺失 kernel-info；
   评估器实际读取 control Task，并以 3% 的平衡
   漂移和稳定 key 11 逐序漂移为硬门禁；六阶段 manifest 与 summary 逐项绑定
@@ -88,7 +91,8 @@ scalar-row batching 的正序快照保存在
   probe 身份和原始 Pipe 路径；`--large` matrix 新增 FP16/FP32 key 12/13 的
   完整 r8、5/6/7 行尾批次及 core/period 切分形状。对应 Host 回归明确断言
   `blockDim=40, batch_rows=8, pipeline_rows=4`，不再用会自动降为 r4 的
-  `(32,8,1) x (1,8,17)` 代替 2x4 分支覆盖。
+  `(32,8,1) x (1,8,17)` 代替 2x4 分支覆盖。实验结束后 pipeline-row ABI
+  与专用评估器一并删除，compile probe 再次与稳定 `Init` 签名一致。
 
 ## 第一轮：逐函数契约与审查
 
@@ -132,7 +136,7 @@ A/B。大 shape 两探针 Task Duration 中位数之和最快者为基准，3% �
 
 ### Host / `TilingFunc`
 
-契约：校验同 dtype 和支持类型，生成广播元数据，分类 14 个 tiling key，
+契约：校验同 dtype 和支持类型，生成广播元数据，分类 12 个 tiling key，
 计算 16KiB 输入上限和 256B Vector 对齐 tile，设置 blockDim/workspace。
 
 审查结果：
@@ -295,12 +299,14 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
    temp、RUN/安装文件 SHA256 和实际加载路径，等待官方 Case2--5 返回。
 5. 最终五个官方 case 都正确且总耗时低于 `1214.14 us` 才完成冲榜门禁；
    Case2 的实际 `Greater_<key>` 决定 trace 和下一条优化路径。
+
+### 已关闭的 scalar-row 实验
+
 6. scalar-row-batch 已完成 `OFF -> ON` 与 `ON -> OFF`：两轮均正确命中
    `9 -> 12/13` 且 Scalar mean 同降，但 Task 门槛失败，feature 保持 OFF。
-   最后一轮只比较同为 direct-scalar 的 monolithic r4 与 logical-r8/physical-r4
+   最后一轮比较了同为 direct-scalar 的 monolithic r4 与 logical-r8/physical-r4
    两 slot 流水；旧 packed-scalar mono-r8、`2x2` 与动态 chunk 均已排除。
-   key 12/13 分开输出机制决定，之后立即删除被拒绝模式并收敛主路径。任何
-   候选仍须通过 key 9 正反序门禁才能进入 submission。
+   key 12/13 分开输出机制决定；被拒绝模式随后已删除并收敛回 key 9。
 7. 最终实验首次覆盖 true r8 后，mono-r8/FP16 先在
    `(40,13,1) x (1,13,17)` 的 `[0,8,2]` 失败；将 5 行逻辑尾部拆成 `4+1`
    后，新增的 period=16 对照又从 `[0,0,0]` 失败（`count=2674`）。这推翻了
@@ -329,8 +335,8 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
    拒绝。三项 control balanced 变化不超过 `0.12%`；失败不能归因于全局漂移。
    大 trace 因 `ENOSPC` 失败，小 trace 仅产生 core duration 而没有有效 manifest，
    不再补采已拒绝候选。可复盘图、80 个 raw Task 和 summary 已写入
-   `scalar-pipeline-r4-vs-r8c4.md`；下一轮只比较 key 9 与 direct-scalar
-   mono-r4，key 12/13 独立决策，之后删除所有被拒绝模式。
+   `scalar-pipeline-r4-vs-r8c4.md`。证据已足以拒绝该方向，不再执行新的
+   scalar-row A/B；专用实现和控制器已删除。
 
 ## 工具链与证据链
 
@@ -348,22 +354,15 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
   op-api 与 kernel 名；
 - `scripts/report-greater-pattern.py`：无需 NPU 的 stride signature、合并轴、
   tiling/run/period/核负载与 fast-path 拒绝原因报告；
-- `scripts/run-greater-feature-ab.sh`：double-buffer/scalar-row-batch 共用的独立
-  build/install/correctness/profile 控制器；两个具名脚本只保留薄包装，避免
-  两套 A/B 逻辑逐渐分叉；
-- `scripts/package-greater-feature-analysis.sh`：自动收集正反序 controller、
-  profile CSV/PipeUtilization/日志与轻量 build evidence，并排除 compiler
-  temp、安装树和 RUN 二进制等大文件；
-- `scripts/evaluate-greater-experiments.py`：balance/core/MTE3/feature 接受条件；
 - `scripts/trace-greater-experiment.sh`：关键候选的 simulator instruction trace。
-- `scripts/run-greater-double-buffer-trace.sh`：从已完成的反序 controller 复用
-  两份隔离安装，采集四份 key 9/10/11 trace 并做同核比较；
-- `scripts/run-greater-scalar-pipeline-traces.sh`：复用已完成的两状态 controller，
-  以每核两个完整 r8 的小 shape 补采 key 12/13 trace，支持 trace-only 恢复；
 - `scripts/compare-greater-traces.py`：比较 JSON trace 的 lane overlap、同步、
   flow 和 instruction delta；
 - `scripts/run-greater-official-suite.sh`：不改 organizer runner，依次保存五个
   case 的 accuracy/performance 日志并汇总官方 `time_use`。
+
+已完成使命的 feature A/B、scalar pipeline、专用评估与证据打包脚本已随
+key 12/13 一起删除；历史命令可从产生对应证据的 Git 提交中恢复，不再作为
+当前工具入口。
 
 `ASCEND_CUSTOM_OPP_PATH` 在 source 候选 set_env 前清空，之后强制设为唯一
 candidate vendor 路径；Python 明确 `ctypes.CDLL` 该 candidate 的

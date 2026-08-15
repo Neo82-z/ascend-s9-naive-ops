@@ -19,11 +19,9 @@ from operators.greater.pattern_model import (
     INNER_RUN_KEY as INNER_RUN_TILING_KEY,
     MAX_INPUT_TILE_BYTES,
     MIN_BATCH_ROWS as INNER_RUN_DOUBLE_BUFFER_MIN_ROWS,
-    OTHER_SCALAR_ROW_BATCH_KEY,
     REUSED_OTHER_DOUBLE_BUFFER_KEY,
     REUSED_SELF_DOUBLE_BUFFER_KEY,
     SCALAR,
-    SELF_SCALAR_ROW_BATCH_KEY,
     UB_LIMIT_BYTES as INNER_RUN_DOUBLE_BUFFER_UB_LIMIT,
     VECTOR_BYTES,
     RunMetadata,
@@ -32,7 +30,6 @@ from operators.greater.pattern_model import (
     core_row_range,
     derive_inner_run,
     double_buffer_ub_bytes as inner_run_double_buffer_ub_bytes,
-    scalar_row_batch_schedule,
 )
 
 INNER_RUN_REUSED_OTHER_DOUBLE_BUFFER_TILING_KEY = (
@@ -251,7 +248,7 @@ def choose_inner_run_tiling_key(
     dtype: str,
     enabled: bool,
 ) -> int:
-    """Mirror the conservative Host gate for the path-local DB experiment."""
+    """Mirror the conservative Host gate for path-local double buffering."""
     segment_count = math.ceil(metadata.run_length / tile_length)
     if (
         not enabled
@@ -431,239 +428,37 @@ class InnerRunModelTest(unittest.TestCase):
         self.assert_run((2, 1, 4), (1, 3, 1), 4, (CONTIGUOUS, SCALAR))
         self.assert_run((5,), (2, 3, 1), 5, (CONTIGUOUS, SCALAR))
 
-    def test_scalar_row_batch_pattern_reporter(self) -> None:
-        baseline = build_pattern_report(
+    def test_scalar_strip_pattern_reporter_stays_on_key9(self) -> None:
+        report = build_pattern_report(
             (2024, 30, 1),
             (1, 30, 100),
             "float16",
             double_buffer_enabled=True,
         )
-        self.assertEqual(baseline["tiling_key"], INNER_RUN_TILING_KEY)
+        self.assertEqual(report["tiling_key"], INNER_RUN_TILING_KEY)
         self.assertEqual(
-            baseline["axis_stride_pattern"],
+            report["axis_stride_pattern"],
             ["G/B", "G/C", "B/C"],
         )
-        self.assertEqual(baseline["inner_run"]["run_length"], 100)
-        self.assertEqual(baseline["inner_run"]["period_rows"], 30)
-        self.assertEqual(baseline["inner_run"]["period_count"], 2024)
+        self.assertEqual(report["inner_run"]["run_length"], 100)
+        self.assertEqual(report["inner_run"]["period_rows"], 30)
+        self.assertEqual(report["inner_run"]["period_count"], 2024)
         self.assertEqual(
-            baseline["inner_run"]["self_row_step_kind"],
+            report["inner_run"]["self_row_step_kind"],
             "scalar-strip",
         )
         self.assertEqual(
-            baseline["inner_run"]["other_row_step_kind"],
+            report["inner_run"]["other_row_step_kind"],
             "row-contiguous",
         )
         self.assertEqual(
-            baseline["estimated_row_queue_lifetimes_per_core_max"],
+            report["estimated_row_queue_lifetimes_per_core_max"],
             1518,
         )
         self.assertIn(
             "run-mode-not-contiguous-contiguous",
-            baseline["double_buffer_rejections"],
+            report["double_buffer_rejections"],
         )
-
-        enabled = build_pattern_report(
-            (2024, 30, 1),
-            (1, 30, 100),
-            "float16",
-            double_buffer_enabled=True,
-            scalar_row_batch_enabled=True,
-        )
-        self.assertEqual(enabled["tiling_key"], SELF_SCALAR_ROW_BATCH_KEY)
-        self.assertEqual(enabled["batch_rows"], 8)
-        self.assertEqual(enabled["scalar_row_batch_rejections"], [])
-        self.assertEqual(
-            enabled["estimated_row_queue_lifetimes_per_core_max"],
-            254,
-        )
-        self.assertLess(enabled["scalar_row_batch_ub_bytes"], 128 * 1024)
-
-        monolithic_r4 = build_pattern_report(
-            (2024, 30, 1),
-            (1, 30, 100),
-            "float16",
-            scalar_row_batch_enabled=True,
-            configured_scalar_batch_rows=4,
-        )
-        self.assertEqual(monolithic_r4["batch_rows"], 4)
-        self.assertEqual(monolithic_r4["pipeline_rows"], 4)
-
-        pipelined_r8c4 = build_pattern_report(
-            (2024, 30, 1),
-            (1, 30, 100),
-            "float16",
-            scalar_row_batch_enabled=True,
-            scalar_row_pipeline_enabled=True,
-        )
-        self.assertEqual(pipelined_r8c4["batch_rows"], 8)
-        self.assertEqual(pipelined_r8c4["pipeline_rows"], 4)
-        self.assertEqual(
-            pipelined_r8c4["estimated_row_queue_lifetimes_per_core_max"],
-            monolithic_r4["estimated_row_queue_lifetimes_per_core_max"],
-        )
-        self.assertEqual(
-            pipelined_r8c4["scalar_row_batch_ub_bytes"],
-            enabled["scalar_row_batch_ub_bytes"],
-        )
-
-        reverse = build_pattern_report(
-            (1, 30, 100),
-            (2024, 30, 1),
-            "float16",
-            double_buffer_enabled=True,
-            scalar_row_batch_enabled=True,
-        )
-        self.assertEqual(reverse["tiling_key"], OTHER_SCALAR_ROW_BATCH_KEY)
-
-    def test_scalar_row_batch_adapts_to_ub_and_keeps_fallbacks(self) -> None:
-        fp16_long_run = build_pattern_report(
-            (256, 8, 1),
-            (1, 8, 3000),
-            "float16",
-            scalar_row_batch_enabled=True,
-        )
-        self.assertEqual(
-            fp16_long_run["tiling_key"], SELF_SCALAR_ROW_BATCH_KEY
-        )
-        self.assertEqual(fp16_long_run["batch_rows"], 8)
-
-        fp32_large_run = build_pattern_report(
-            (2024, 30, 1),
-            (1, 30, 3000),
-            "float32",
-            scalar_row_batch_enabled=True,
-        )
-        self.assertEqual(
-            fp32_large_run["tiling_key"], SELF_SCALAR_ROW_BATCH_KEY
-        )
-        self.assertEqual(fp32_large_run["batch_rows"], 4)
-        self.assertLess(
-            fp32_large_run["scalar_row_batch_ub_bytes"], 128 * 1024
-        )
-
-        multi_segment = build_pattern_report(
-            (32, 8, 1),
-            (1, 8, 9001),
-            "float16",
-            scalar_row_batch_enabled=True,
-        )
-        self.assertEqual(multi_segment["tiling_key"], INNER_RUN_TILING_KEY)
-        self.assertIn(
-            "multiple-segments",
-            multi_segment["scalar_row_batch_rejections"],
-        )
-
-    def test_scalar_pipeline_correctness_shapes_reach_r8c4(self) -> None:
-        # These are mirrored in test_correctness_matrix.py.  Freeze the Host
-        # geometry here so the device matrix cannot silently regress to r4.
-        for period_rows, expected_batches in (
-            (13, [8, 5]),
-            (14, [8, 6]),
-            (15, [8, 7]),
-            (16, [8, 8]),
-        ):
-            for dtype in ("float16", "float32"):
-                for self_is_scalar in (True, False):
-                    scalar = (40, period_rows, 1)
-                    matrix = (1, period_rows, 17)
-                    self_shape, other_shape = (
-                        (scalar, matrix)
-                        if self_is_scalar
-                        else (matrix, scalar)
-                    )
-                    report = build_pattern_report(
-                        self_shape,
-                        other_shape,
-                        dtype,
-                        scalar_row_batch_enabled=True,
-                        scalar_row_pipeline_enabled=True,
-                    )
-                    self.assertEqual(
-                        report["tiling_key"],
-                        SELF_SCALAR_ROW_BATCH_KEY
-                        if self_is_scalar
-                        else OTHER_SCALAR_ROW_BATCH_KEY,
-                    )
-                    self.assertEqual(report["block_dim"], 40)
-                    self.assertEqual(report["batch_rows"], 8)
-                    self.assertEqual(report["pipeline_rows"], 4)
-                    self.assertEqual(
-                        report["rows_per_core_min"], period_rows
-                    )
-                    self.assertEqual(
-                        report["rows_per_core_max"], period_rows
-                    )
-                    logical_batches = [
-                        min(8, period_rows - offset)
-                        for offset in range(0, period_rows, 8)
-                    ]
-                    self.assertEqual(logical_batches, expected_batches)
-
-        self.assertEqual(
-            scalar_row_batch_schedule(8, 8, 4),
-            [("pipeline", 8)],
-        )
-        self.assertEqual(
-            scalar_row_batch_schedule(13, 8, 4),
-            [("pipeline", 8), ("monolithic", 4), ("monolithic", 1)],
-        )
-        self.assertEqual(
-            scalar_row_batch_schedule(14, 8, 4),
-            [("pipeline", 8), ("monolithic", 4), ("monolithic", 2)],
-        )
-        self.assertEqual(
-            scalar_row_batch_schedule(15, 8, 4),
-            [("pipeline", 8), ("monolithic", 4), ("monolithic", 3)],
-        )
-        self.assertEqual(
-            scalar_row_batch_schedule(16, 8, 4),
-            [("pipeline", 8), ("pipeline", 8)],
-        )
-        self.assertEqual(
-            scalar_row_batch_schedule(13, 8, 8),
-            [("monolithic", 8), ("monolithic", 4), ("monolithic", 1)],
-        )
-
-        for dtype in ("float16", "float32"):
-            for self_shape, other_shape, expected_key in (
-                (
-                    (41, 13, 1),
-                    (1, 13, 17),
-                    SELF_SCALAR_ROW_BATCH_KEY,
-                ),
-                (
-                    (1, 13, 17),
-                    (41, 13, 1),
-                    OTHER_SCALAR_ROW_BATCH_KEY,
-                ),
-            ):
-                report = build_pattern_report(
-                    self_shape,
-                    other_shape,
-                    dtype,
-                    scalar_row_batch_enabled=True,
-                    scalar_row_pipeline_enabled=True,
-                )
-                self.assertEqual(report["tiling_key"], expected_key)
-                self.assertEqual(report["block_dim"], 40)
-                self.assertEqual(report["batch_rows"], 8)
-                self.assertEqual(report["pipeline_rows"], 4)
-                metadata = derive_inner_run(self_shape, other_shape)
-                assert metadata is not None
-                ranges = [
-                    core_row_range(metadata.run_count, 40, block)
-                    for block in range(40)
-                ]
-                self.assertTrue(
-                    any(begin % 13 != 0 for begin, _ in ranges[1:])
-                )
-                self.assertTrue(
-                    any(
-                        len(period_chunks(begin, end, 13)) > 1
-                        for begin, end in ranges
-                    )
-                )
 
     def test_empty_broadcast_uses_the_non_one_dimension(self) -> None:
         output, self_stride, other_stride = broadcast_metadata(
