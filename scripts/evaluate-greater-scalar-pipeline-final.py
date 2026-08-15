@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluate the fixed mono-r8 / mono-r4 / pipelined-r8c4 experiment."""
+"""Evaluate the fixed direct-scalar mono-r4 / pipelined-r8c4 experiment."""
 
 from __future__ import annotations
 
@@ -9,27 +9,17 @@ import math
 from pathlib import Path
 
 
-CONFIGS = ("mono-r8", "mono-r4", "pipe-r8c4")
+BASELINE_CONFIG = "mono-r4"
+CANDIDATE_CONFIG = "pipe-r8c4"
+CONFIGS = (BASELINE_CONFIG, CANDIDATE_CONFIG)
 PASSES = ("forward", "reverse")
 EXPECTED_POSITIONS = {
-    ("mono-r8", "forward"): "1",
-    ("mono-r4", "forward"): "2",
-    ("pipe-r8c4", "forward"): "3",
+    ("mono-r4", "forward"): "1",
+    ("pipe-r8c4", "forward"): "2",
     ("pipe-r8c4", "reverse"): "1",
     ("mono-r4", "reverse"): "2",
-    ("mono-r8", "reverse"): "3",
 }
 EXPECTED_BUILD_IDENTITIES = {
-    "mono-r8": {
-        "configuration": "core0-mte3r8-db1-rb1-r8",
-        "core_cap": "0",
-        "mte3_batch_rows": "8",
-        "inner_run_double_buffer": "ON",
-        "scalar_row_batch": "ON",
-        "scalar_row_batch_rows": "8",
-        "scalar_row_pipeline": "OFF",
-        "save_kernel_temps": "ON",
-    },
     "mono-r4": {
         "configuration": "core0-mte3r8-db1-rb1-r4",
         "core_cap": "0",
@@ -390,14 +380,14 @@ def control_drift(
 ) -> tuple[float, float]:
     balanced_changes = [
         balanced_metric(indexed, config, probe, "task_duration_us")
-        / balanced_metric(indexed, "mono-r8", probe, "task_duration_us")
+        / balanced_metric(indexed, BASELINE_CONFIG, probe, "task_duration_us")
         - 1.0
         for probe in CONTROL_KEYS
     ]
     stable_pass_changes = [
         number(indexed[(config, run_pass, STABLE_CONTROL)], "task_duration_us")
         / number(
-            indexed[("mono-r8", run_pass, STABLE_CONTROL)],
+            indexed[(BASELINE_CONFIG, run_pass, STABLE_CONTROL)],
             "task_duration_us",
         )
         - 1.0
@@ -414,22 +404,22 @@ def evaluate(
 ) -> None:
     print(
         "probe,config,forward_task_us,reverse_task_us,balanced_task_us,"
-        "forward_task_vs_r8,reverse_task_vs_r8,balanced_task_vs_r8,"
-        "balanced_scalar_vs_r8,balanced_overlap_delta_vs_r8"
+        "forward_task_vs_r4,reverse_task_vs_r4,balanced_task_vs_r4,"
+        "balanced_scalar_vs_r4,balanced_overlap_delta_vs_r4"
     )
     for probe in CANDIDATE_KEYS:
         baseline_forward = number(
-            indexed[("mono-r8", "forward", probe)], "task_duration_us"
+            indexed[(BASELINE_CONFIG, "forward", probe)], "task_duration_us"
         )
         baseline_reverse = number(
-            indexed[("mono-r8", "reverse", probe)], "task_duration_us"
+            indexed[(BASELINE_CONFIG, "reverse", probe)], "task_duration_us"
         )
         baseline_task = geometric_mean(baseline_forward, baseline_reverse)
         baseline_scalar = balanced_metric(
-            indexed, "mono-r8", probe, "aiv_scalar_time_mean_us"
+            indexed, BASELINE_CONFIG, probe, "aiv_scalar_time_mean_us"
         )
         baseline_overlap = balanced_metric(
-            indexed, "mono-r8", probe, "data_stage_sum_over_aiv_mean"
+            indexed, BASELINE_CONFIG, probe, "data_stage_sum_over_aiv_mean"
         )
         for config in CONFIGS:
             forward = number(
@@ -463,7 +453,7 @@ def evaluate(
             forward_change = (
                 number(indexed[(config, "forward", probe)], "task_duration_us")
                 / number(
-                    indexed[("mono-r8", "forward", probe)],
+                    indexed[(BASELINE_CONFIG, "forward", probe)],
                     "task_duration_us",
                 )
                 - 1.0
@@ -471,7 +461,7 @@ def evaluate(
             reverse_change = (
                 number(indexed[(config, "reverse", probe)], "task_duration_us")
                 / number(
-                    indexed[("mono-r8", "reverse", probe)],
+                    indexed[(BASELINE_CONFIG, "reverse", probe)],
                     "task_duration_us",
                 )
                 - 1.0
@@ -479,7 +469,7 @@ def evaluate(
             balanced_change = (
                 balanced_metric(indexed, config, probe, "task_duration_us")
                 / balanced_metric(
-                    indexed, "mono-r8", probe, "task_duration_us"
+                    indexed, BASELINE_CONFIG, probe, "task_duration_us"
                 )
                 - 1.0
             )
@@ -509,7 +499,7 @@ def evaluate(
                             "task_duration_us",
                         )
                         / number(
-                            indexed[("mono-r8", run_pass, probe)],
+                            indexed[(BASELINE_CONFIG, run_pass, probe)],
                             "task_duration_us",
                         )
                         - 1.0
@@ -519,7 +509,7 @@ def evaluate(
                     indexed, config, probe, "aiv_scalar_time_mean_us"
                 )
                 / balanced_metric(
-                    indexed, "mono-r8", probe, "aiv_scalar_time_mean_us"
+                    indexed, BASELINE_CONFIG, probe, "aiv_scalar_time_mean_us"
                 )
                 - 1.0
                 for probe in (short_probe, long_probe)
@@ -527,7 +517,10 @@ def evaluate(
             overlap_delta = balanced_metric(
                 indexed, config, short_probe, "data_stage_sum_over_aiv_mean"
             ) - balanced_metric(
-                indexed, "mono-r8", short_probe, "data_stage_sum_over_aiv_mean"
+                indexed,
+                BASELINE_CONFIG,
+                short_probe,
+                "data_stage_sum_over_aiv_mean",
             )
             max_control_change, max_stable_pass_change = control_limits[config]
             control_gate = (
@@ -563,6 +556,7 @@ def evaluate(
 
     print(f"recommended_key12_config={recommendations['key12']}")
     print(f"recommended_key13_config={recommendations['key13']}")
+    print(f"baseline_config={BASELINE_CONFIG}")
     print("submission_decision=requires-comparison-with-key9")
 
 

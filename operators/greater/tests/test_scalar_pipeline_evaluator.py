@@ -84,13 +84,10 @@ def write_fixture(root: Path, *, pipe_control_scale: float = 1.0) -> Path:
                 if probe in evaluator.CANDIDATE_KEYS:
                     is_key12 = key == "12"
                     is_long = probe.endswith("-long")
-                    if config == "mono-r4":
-                        task = 90.0 if is_key12 and not is_long else 110.0
-                        scalar = 105.0
-                        overlap = 1.3
-                    elif config == "pipe-r8c4":
+                    if config == "pipe-r8c4":
                         task = 95.0 if is_key12 else 90.0
                         task = 101.0 if is_long and is_key12 else task
+                        scalar = 95.0
                         overlap = 1.4
                 elif config == "pipe-r8c4":
                     task *= pipe_control_scale
@@ -177,6 +174,7 @@ class ScalarPipelineEvaluatorTest(unittest.TestCase):
             report = self.evaluate_fixture(write_fixture(Path(directory)))
         self.assertIn("recommended_key12_config=pipe-r8c4", report)
         self.assertIn("recommended_key13_config=pipe-r8c4", report)
+        self.assertIn("baseline_config=mono-r4", report)
         self.assertIn("submission_decision=requires-comparison-with-key9", report)
 
     def test_control_drift_rejects_apparent_candidate_speedup(self) -> None:
@@ -187,7 +185,7 @@ class ScalarPipelineEvaluatorTest(unittest.TestCase):
         self.assertIn("recommended_key12_config=none", report)
         self.assertIn("recommended_key13_config=none", report)
 
-    def test_reused_summary_cannot_represent_six_states(self) -> None:
+    def test_reused_summary_cannot_represent_four_states(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             manifest = write_fixture(Path(directory))
             rows = read_csv(manifest)
@@ -218,14 +216,17 @@ class ScalarPipelineEvaluatorTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             manifest = write_fixture(Path(directory))
             manifest_rows = read_csv(manifest)
-            build_identity = Path(manifest_rows[0]["build_identity"])
+            pipe_row = next(
+                row for row in manifest_rows if row["config"] == "pipe-r8c4"
+            )
+            build_identity = Path(pipe_row["build_identity"])
             text = build_identity.read_text(encoding="utf-8")
             build_identity.write_text(
-                text.replace("scalar_row_batch_rows=8", "scalar_row_batch_rows=4"),
+                text.replace("scalar_row_pipeline=ON", "scalar_row_pipeline=OFF"),
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(
-                ValueError, "scalar_row_batch_rows mismatch"
+                ValueError, "scalar_row_pipeline mismatch"
             ):
                 evaluator.read_results(manifest, COMMIT)
 

@@ -17,7 +17,7 @@ scalar-row batching 的正序快照保存在
 [`scalar-row-batch-forward-3b52ccb.md`](scalar-row-batch-forward-3b52ccb.md)；
 完整正反序数据、140 份原始 Pipe 复核、流水图和最终拒绝决定归档在
 [`scalar-row-batch-forward-reverse.md`](scalar-row-batch-forward-reverse.md)。
-最后一轮冻结的 `mono-r8 / mono-r4 / pipe-r8c4` 三配置、镜像顺序、trace 与
+最后一轮冻结的 direct-scalar `mono-r4 / pipe-r8c4` 两配置、镜像顺序、trace 与
 实验后删减规则记录在
 [`scalar-pipeline-final-plan.md`](scalar-pipeline-final-plan.md)。
 
@@ -297,10 +297,10 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
    Case2 的实际 `Greater_<key>` 决定 trace 和下一条优化路径。
 6. scalar-row-batch 已完成 `OFF -> ON` 与 `ON -> OFF`：两轮均正确命中
    `9 -> 12/13` 且 Scalar mean 同降，但 Task 门槛失败，feature 保持 OFF。
-   最后一轮只比较 monolithic r8、monolithic r4 和 logical-r8/physical-r4
-   两 slot 流水；`2x2` 与动态 chunk 已排除。key 12/13 分开输出机制决定，
-   之后立即删除被拒绝模式并收敛主路径。任何候选仍须通过 key 9 正反序门禁
-   才能进入 submission。
+   最后一轮只比较同为 direct-scalar 的 monolithic r4 与 logical-r8/physical-r4
+   两 slot 流水；旧 packed-scalar mono-r8、`2x2` 与动态 chunk 均已排除。
+   key 12/13 分开输出机制决定，之后立即删除被拒绝模式并收敛主路径。任何
+   候选仍须通过 key 9 正反序门禁才能进入 submission。
 7. 最终实验首次覆盖 true r8 后，mono-r8/FP16 先在
    `(40,13,1) x (1,13,17)` 的 `[0,8,2]` 失败；将 5 行逻辑尾部拆成 `4+1`
    后，新增的 period=16 对照又从 `[0,0,0]` 失败（`count=2674`）。这推翻了
@@ -308,9 +308,12 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
    scalar-row-batch correctness 证据不能再视为覆盖充分。隔离后的
    `pipe-r8c4` 也从 `[0,0,0]` 失败（`count=2805`），因此 8 行连续输入、
    Vector 和 MTE3 的物理高度不是充分原因；最可疑的共同状态收缩到 8 元素
-   scalar UB strip。下一候选只移除这条 strip，沿用 key 9 已验证的逐行 GM
-   GetValue，同时保留 2 x r4 的连续输入和输出流水。该候选通过 910B 定向及
-   完整矩阵前不得 profile，也不得把 key 12/13 纳入 submission。
+   scalar UB strip。移除这条 strip、改用 key 9 已验证的逐行 GM GetValue 后，
+   保留 2 x r4 连续输入/输出流水的候选已在 910B 通过完整 `380/380` matrix，
+   包括 FP16/FP32 的完整 r8、5/6/7 行尾批次和跨 core/period 边界形状。这证明
+   logical-r8 与 2x4 物理拆分受硬件支持，错误属于 packed scalar strip 的
+   搬运/同步生命周期。下一步只允许同代码 direct-scalar `mono-r4 -> pipe-r8c4`
+   正反序 profile 与 key 12/13 trace；得到性能证据前仍不得纳入 submission。
 
 ## 工具链与证据链
 

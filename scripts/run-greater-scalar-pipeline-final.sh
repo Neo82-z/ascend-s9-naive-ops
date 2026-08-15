@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Final bounded scalar-row experiment.  Build exactly three implementations
-# once, profile them in a palindromic order, then compare mono-r8 and pipe-r8c4
-# instruction traces for the two scalar orientations.
+# Final bounded scalar-row experiment. Build the two correctness-proven
+# direct-scalar implementations once, profile them in a palindromic order, then
+# compare their instruction traces for the two scalar orientations.
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 case_dir=""
@@ -15,8 +15,8 @@ usage() {
 usage: run-greater-scalar-pipeline-final.sh \
   --case-dir PATH [--soc-version SOC]
 
-Fixed configurations: mono-r8, mono-r4, pipe-r8c4.
-Fixed profile order: mono-r8, mono-r4, pipe-r8c4, then reverse.
+Fixed configurations: mono-r4, pipe-r8c4.
+Fixed profile order: mono-r4, pipe-r8c4, then reverse.
 No 2x2 or dynamic chunk candidate is included.
 EOF
 }
@@ -58,10 +58,10 @@ if [[ -n "$(git -C "${repo_root}" status --porcelain --untracked-files=no)" ]]; 
 fi
 
 available_kib="$(df -Pk "${repo_root}" | awk 'END {print $4}')"
-required_kib=$((2 * 1024 * 1024))
+required_kib=$((1536 * 1024))
 if [[ ! "${available_kib}" =~ ^[0-9]+$ || \
       "${available_kib}" -lt "${required_kib}" ]]; then
-  echo "final scalar pipeline experiment requires at least 2 GiB free" >&2
+  echo "final scalar pipeline experiment requires at least 1.5 GiB free" >&2
   echo "available_kib=${available_kib:-unknown}" >&2
   exit 1
 fi
@@ -76,7 +76,7 @@ mkdir -p "${controller_root}"
   echo "experiment=scalar-pipeline-final"
   echo "case_dir=${case_dir}"
   echo "profile_repeats=${profile_repeats}"
-  echo "experiment_order=mono-r8,mono-r4,pipe-r8c4,pipe-r8c4,mono-r4,mono-r8"
+  echo "experiment_order=mono-r4,pipe-r8c4,pipe-r8c4,mono-r4"
   echo "soc_version=${soc_version}"
   echo "available_kib_before=${available_kib}"
   echo "excluded_candidates=2x2,dynamic-chunk"
@@ -95,14 +95,12 @@ mkdir -p "${controller_root}"
   ASCENDC_NPU_SOC="${soc_version}" ./scripts/build-kernel-probe.sh
 ) 2>&1 | tee "${controller_root}/compile-probe.log"
 
-configs=(mono-r8 mono-r4 pipe-r8c4)
+configs=(mono-r4 pipe-r8c4)
 declare -A scalar_rows=(
-  [mono-r8]=8
   [mono-r4]=4
   [pipe-r8c4]=8
 )
 declare -A pipeline_modes=(
-  [mono-r8]=OFF
   [mono-r4]=OFF
   [pipe-r8c4]=ON
 )
@@ -177,8 +175,8 @@ manifest_header+=',commit,worktree,profile_repeats,summary'
 echo "${manifest_header}" \
   > "${phase_manifest}"
 : > "${controller_root}/median-summaries.txt"
-profile_configs=(mono-r8 mono-r4 pipe-r8c4 pipe-r8c4 mono-r4 mono-r8)
-profile_passes=(forward forward forward reverse reverse reverse)
+profile_configs=(mono-r4 pipe-r8c4 pipe-r8c4 mono-r4)
+profile_passes=(forward forward reverse reverse)
 
 for index in "${!profile_configs[@]}"; do
   config="${profile_configs[${index}]}"
@@ -215,7 +213,7 @@ for index in "${!profile_configs[@]}"; do
   fi
   printf '%s\n' "${summary}" >> "${controller_root}/median-summaries.txt"
   printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
-    "${run_pass}" "$((index % 3 + 1))" "${config}" \
+    "${run_pass}" "$((index % 2 + 1))" "${config}" \
     "${build_experiment}" "${build_identity}" "${profile_experiment}" \
     "${commit}" clean "${profile_repeats}" "${summary}" \
     >> "${phase_manifest}"
@@ -234,7 +232,7 @@ trace_cases=(
   reverse-scalar-row-middle-2024x30x100
 )
 
-for config in mono-r8 pipe-r8c4; do
+for config in mono-r4 pipe-r8c4; do
   experiment_env="${experiment_env_by_config[${config}]}"
   for benchmark_case in "${trace_cases[@]}"; do
     trace_log="${trace_root}/${config}-${benchmark_case}.log"
@@ -281,11 +279,11 @@ trace_for() {
 }
 
 for benchmark_case in "${trace_cases[@]}"; do
-  baseline_trace="$(trace_for mono-r8 "${benchmark_case}")"
+  baseline_trace="$(trace_for mono-r4 "${benchmark_case}")"
   candidate_trace="$(trace_for pipe-r8c4 "${benchmark_case}")"
   python3 "${repo_root}/scripts/compare-greater-traces.py" \
     "${baseline_trace}" "${candidate_trace}" \
-    --baseline-label mono-r8 \
+    --baseline-label mono-r4 \
     --candidate-label pipe-r8c4 \
     --output "${trace_root}/${benchmark_case}-comparison.md" \
     | tee "${trace_root}/${benchmark_case}-comparison.stdout.md"
