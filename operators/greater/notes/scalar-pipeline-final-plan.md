@@ -14,11 +14,12 @@ buffer ON、scalar-row batching ON。普通 MTE3 行数与 scalar 逻辑 batch �
 | --- | ---: | ---: | ---: | --- |
 | `mono-r8` | 8 | 8 | 1 | 当轮机制基线 |
 | `mono-r4` | 4 | 4 | 1 | 只验证依赖粒度减半 |
-| `pipe-r8c4` | 8 | 4 | 2 | 保留 r8 scalar strip，恢复跨 lane overlap |
+| `pipe-r8c4` | 8 | 4 | 2 | 直接读 scalar，恢复跨 lane overlap |
 
-`pipe-r8c4` 只双缓冲跨行变化的连续输入与 bool 输出；scalar strip、mask、ones
-和 select 保持单份。`2 slots x 4 rows` 与 `1 slot x 8 rows` 的主要输入/输出 UB
-行数相同。Host 在 UB 不允许 r8 时仍自动回退到 monolithic r4。
+`pipe-r8c4` 只双缓冲跨行变化的连续输入与 bool 输出；scalar 沿用 key 9
+已验证的逐行 GM GetValue，mask、ones 和 select 保持单份。`2 slots x 4 rows`
+与 `1 slot x 8 rows` 的主要输入/输出 UB 行数相同。Host 在 UB 不允许 r8 时仍
+自动回退到 monolithic r4。
 
 ## 固定执行顺序
 

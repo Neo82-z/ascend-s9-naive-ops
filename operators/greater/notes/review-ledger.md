@@ -305,10 +305,12 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
    `(40,13,1) x (1,13,17)` 的 `[0,8,2]` 失败；将 5 行逻辑尾部拆成 `4+1`
    后，新增的 period=16 对照又从 `[0,0,0]` 失败（`count=2674`）。这推翻了
    “只有 r5 尾部错误”的初步猜想：monolithic 8 行物理组本身不正确，旧的
-   scalar-row-batch correctness 证据不能再视为覆盖充分。下一步只 build
-   `pipe-r8c4`：若它通过，问题在 8 行连续输入/Vector/MTE3 物理组；若它同样
-   从首行失败，则优先检查仍共享的 8 元素 scalar strip。结论出来前不得 profile
-   mono-r8，也不得把 key 12/13 纳入 submission。
+   scalar-row-batch correctness 证据不能再视为覆盖充分。隔离后的
+   `pipe-r8c4` 也从 `[0,0,0]` 失败（`count=2805`），因此 8 行连续输入、
+   Vector 和 MTE3 的物理高度不是充分原因；最可疑的共同状态收缩到 8 元素
+   scalar UB strip。下一候选只移除这条 strip，沿用 key 9 已验证的逐行 GM
+   GetValue，同时保留 2 x r4 的连续输入和输出流水。该候选通过 910B 定向及
+   完整矩阵前不得 profile，也不得把 key 12/13 纳入 submission。
 
 ## 工具链与证据链
 

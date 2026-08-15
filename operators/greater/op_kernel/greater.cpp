@@ -152,17 +152,12 @@ public:
         uint32_t selfQueueBytes = inputBytes;
         uint32_t otherQueueBytes = inputBytes;
         if constexpr (Policy::USE_COMPARE_SCALAR) {
-            const uint32_t scalarBatchBytes = AlignUp(
-                this->innerRunOutputBatchRowCount * sizeof(T),
-                UB_ALIGN_BYTES);
             const uint32_t contiguousBatchBytes =
                 inputBytes * this->innerRunPipelineRowCount;
             if (TILING_KEY_IS(12)) {
-                selfQueueBytes = scalarBatchBytes;
                 otherQueueBytes = contiguousBatchBytes;
             } else if (TILING_KEY_IS(13)) {
                 selfQueueBytes = contiguousBatchBytes;
-                otherQueueBytes = scalarBatchBytes;
             }
         }
 
@@ -172,12 +167,14 @@ public:
             if (TILING_KEY_IS(2) ||
                 (TILING_KEY_IS(9) &&
                 selfInnerRunMode == INNER_RUN_SCALAR &&
-                otherInnerRunMode == INNER_RUN_CONTIGUOUS)) {
+                otherInnerRunMode == INNER_RUN_CONTIGUOUS) ||
+                TILING_KEY_IS(12)) {
                 initializeSelfQueue = false;
             } else if (TILING_KEY_IS(3) ||
                        (TILING_KEY_IS(9) &&
                        selfInnerRunMode == INNER_RUN_CONTIGUOUS &&
-                       otherInnerRunMode == INNER_RUN_SCALAR)) {
+                       otherInnerRunMode == INNER_RUN_SCALAR) ||
+                       TILING_KEY_IS(13)) {
                 initializeOtherQueue = false;
             }
         }
@@ -1575,24 +1572,6 @@ private:
             innerRunSegmentCount == 1 && validLength == innerRunLength;
     }
 
-    __aicore__ inline void CopyInScalarRowStrip(
-        AscendC::LocalTensor<T> local,
-        AscendC::GlobalTensor<T> &inputGm,
-        uint64_t inputOffset,
-        uint32_t rowCount)
-    {
-        AscendC::DataCopyExtParams copyParams{
-            1,
-            rowCount * static_cast<uint32_t>(sizeof(T)),
-            0,
-            0,
-            0,
-        };
-        AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
-        AscendC::DataCopyPad(
-            local, inputGm[inputOffset], copyParams, padParams);
-    }
-
     __aicore__ inline void CopyInContiguousRows(
         AscendC::LocalTensor<T> local,
         AscendC::GlobalTensor<T> &inputGm,
@@ -1622,7 +1601,9 @@ private:
 
     template <bool ScalarIsSelf>
     __aicore__ inline void ComputeLoadedScalarRowBatch(
-        AscendC::LocalTensor<T> scalarLocal,
+        AscendC::GlobalTensor<T> &scalarGm,
+        uint64_t scalarOffset,
+        uint64_t scalarStep,
         AscendC::LocalTensor<T> contiguousLocal,
         uint64_t outputOffset,
         uint32_t rowCount,
@@ -1634,9 +1615,10 @@ private:
         for (uint32_t row = 0; row < rowCount; ++row) {
             ComputeLoadedScalarTo<ScalarIsSelf>(
                 contiguousLocal[row * tileLength],
-                scalarLocal.GetValue(row),
+                scalarGm.GetValue(scalarOffset),
                 outputLocal[row * tileLength],
                 computeLength);
+            scalarOffset += scalarStep;
         }
         outputQueue.EnQue(outputLocal);
         CopyOutRows(outputOffset, rowCount, validLength);
@@ -1653,69 +1635,59 @@ private:
         uint32_t computeLength)
     {
         if constexpr (ScalarIsSelf) {
-            AscendC::LocalTensor<T> scalarProduced =
-                selfQueue.template AllocTensor<T>();
             AscendC::LocalTensor<T> contiguousProduced =
                 otherQueue.template AllocTensor<T>();
-            CopyInScalarRowStrip(
-                scalarProduced, selfGm, selfRunBase, batchRows);
             CopyInContiguousRows(
                 contiguousProduced,
                 otherGm,
                 otherRunBase + segmentOffset,
                 batchRows,
                 validLength);
-            selfQueue.EnQue(scalarProduced);
             otherQueue.EnQue(contiguousProduced);
 
-            AscendC::LocalTensor<T> scalarLocal =
-                selfQueue.template DeQue<T>();
             AscendC::LocalTensor<T> contiguousLocal =
                 otherQueue.template DeQue<T>();
             ComputeLoadedScalarRowBatch<true>(
-                scalarLocal,
+                selfGm,
+                selfRunBase,
+                selfPeriodRowStep,
                 contiguousLocal,
                 outputOffset,
                 batchRows,
                 validLength,
                 computeLength);
-            selfQueue.FreeTensor(scalarLocal);
             otherQueue.FreeTensor(contiguousLocal);
         } else {
             AscendC::LocalTensor<T> contiguousProduced =
                 selfQueue.template AllocTensor<T>();
-            AscendC::LocalTensor<T> scalarProduced =
-                otherQueue.template AllocTensor<T>();
             CopyInContiguousRows(
                 contiguousProduced,
                 selfGm,
                 selfRunBase + segmentOffset,
                 batchRows,
                 validLength);
-            CopyInScalarRowStrip(
-                scalarProduced, otherGm, otherRunBase, batchRows);
             selfQueue.EnQue(contiguousProduced);
-            otherQueue.EnQue(scalarProduced);
 
             AscendC::LocalTensor<T> contiguousLocal =
                 selfQueue.template DeQue<T>();
-            AscendC::LocalTensor<T> scalarLocal =
-                otherQueue.template DeQue<T>();
             ComputeLoadedScalarRowBatch<false>(
-                scalarLocal,
+                otherGm,
+                otherRunBase,
+                otherPeriodRowStep,
                 contiguousLocal,
                 outputOffset,
                 batchRows,
                 validLength,
                 computeLength);
             selfQueue.FreeTensor(contiguousLocal);
-            otherQueue.FreeTensor(scalarLocal);
         }
     }
 
     template <bool ScalarIsSelf>
     __aicore__ inline void ProcessPipelinedScalarRowChunks(
-        AscendC::LocalTensor<T> scalarLocal,
+        AscendC::GlobalTensor<T> &scalarGm,
+        uint64_t scalarRunBase,
+        uint64_t scalarRowStep,
         uint64_t contiguousRunBase,
         uint64_t outputOffset,
         uint32_t batchRows,
@@ -1723,10 +1695,10 @@ private:
         uint32_t validLength,
         uint32_t computeLength)
     {
-        // logical r8 仍共用一条 packed scalar strip；只有跨行变化的连续
+        // scalar 侧沿用 key 9 已验证的逐行 GM GetValue；跨行变化的连续
         // 输入和 VECOUT 被拆成两个四行 slot。下一 chunk 的 MTE2 在消费
-        // 当前 chunk 前发出，当前 chunk 的 MTE3 则可继续占用另一个
-        // output slot。2 x r4 与原 1 x r8 的主要 UB 行数相同。
+        // 当前 chunk 前发出，当前 chunk 的 MTE3 则可继续占用另一个 output
+        // slot。2 x r4 与原 1 x r8 的主要 UB 行数相同。
         uint32_t completedRows = 0;
         const uint64_t contiguousRowStep = ScalarIsSelf
             ? otherPeriodRowStep
@@ -1796,7 +1768,10 @@ private:
                 AscendC::LocalTensor<T> contiguousLocal =
                     otherQueue.template DeQue<T>();
                 ComputeLoadedScalarRowBatch<true>(
-                    scalarLocal[completedRows],
+                    scalarGm,
+                    scalarRunBase +
+                        static_cast<uint64_t>(completedRows) * scalarRowStep,
+                    scalarRowStep,
                     contiguousLocal,
                     outputOffset,
                     currentRows,
@@ -1807,7 +1782,10 @@ private:
                 AscendC::LocalTensor<T> contiguousLocal =
                     selfQueue.template DeQue<T>();
                 ComputeLoadedScalarRowBatch<false>(
-                    scalarLocal[completedRows],
+                    scalarGm,
+                    scalarRunBase +
+                        static_cast<uint64_t>(completedRows) * scalarRowStep,
+                    scalarRowStep,
                     contiguousLocal,
                     outputOffset,
                     currentRows,
@@ -1832,39 +1810,27 @@ private:
         uint32_t computeLength)
     {
         if constexpr (ScalarIsSelf) {
-            AscendC::LocalTensor<T> scalarProduced =
-                selfQueue.template AllocTensor<T>();
-            CopyInScalarRowStrip(
-                scalarProduced, selfGm, selfRunBase, batchRows);
-            selfQueue.EnQue(scalarProduced);
-            AscendC::LocalTensor<T> scalarLocal =
-                selfQueue.template DeQue<T>();
             ProcessPipelinedScalarRowChunks<true>(
-                scalarLocal,
+                selfGm,
+                selfRunBase,
+                selfPeriodRowStep,
                 otherRunBase,
                 outputOffset,
                 batchRows,
                 segmentOffset,
                 validLength,
                 computeLength);
-            selfQueue.FreeTensor(scalarLocal);
         } else {
-            AscendC::LocalTensor<T> scalarProduced =
-                otherQueue.template AllocTensor<T>();
-            CopyInScalarRowStrip(
-                scalarProduced, otherGm, otherRunBase, batchRows);
-            otherQueue.EnQue(scalarProduced);
-            AscendC::LocalTensor<T> scalarLocal =
-                otherQueue.template DeQue<T>();
             ProcessPipelinedScalarRowChunks<false>(
-                scalarLocal,
+                otherGm,
+                otherRunBase,
+                otherPeriodRowStep,
                 selfRunBase,
                 outputOffset,
                 batchRows,
                 segmentOffset,
                 validLength,
                 computeLength);
-            otherQueue.FreeTensor(scalarLocal);
         }
     }
 
@@ -2297,8 +2263,8 @@ extern "C" __global__ __aicore__ void greater(
         if (TILING_KEY_IS(12) &&
             tilingData.innerRunPipelineRowCount <
                 tilingData.innerRunOutputBatchRowCount) {
-            // key 12 experimental pipeline: self scalar strip remains in one
-            // slot; varying other rows and output use two four-row slots.
+            // key 12 experimental pipeline: self scalar values use direct GM
+            // reads; varying other rows and output use two four-row slots.
             greater_kernel::RunInnerRun<
                 DTYPE_SELF,
                 greater_kernel::SINGLE_BUFFER,

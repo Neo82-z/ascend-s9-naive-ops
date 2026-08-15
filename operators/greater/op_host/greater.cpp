@@ -622,13 +622,9 @@ uint64_t EstimateScalarRowBatchUbBytes(
     uint32_t typeSize,
     uint32_t batchRows)
 {
-    // key 12/13 每个 logical batch 只保留一条 packed scalar strip；连续
-    // 输入与 bool 输出共驻留 batchRows 行。monolithic r8 是 1 x 8，局部
-    // 流水是 2 x 4，因此两者使用同一预算。mask/ones/select 仍逐行复用，
-    // 不随 batchRows 扩张。
-    const uint64_t scalarBytes = AlignUp(
-        static_cast<uint64_t>(batchRows) * typeSize,
-        DATA_COPY_ALIGN_BYTES);
+    // key 12/13 的 scalar 侧沿用 key 9 已验证的 GM GetValue，不占输入
+    // queue；连续输入与 bool 输出共驻留 batchRows 行。monolithic r8 是
+    // 1 x 8，局部流水是 2 x 4，因此两者使用同一预算。
     const uint64_t inputRowBytes =
         static_cast<uint64_t>(tiling.tileLength) * typeSize;
     const uint64_t outputRowBytes =
@@ -637,7 +633,7 @@ uint64_t EstimateScalarRowBatchUbBytes(
         CeilDiv(tiling.tileLength, 8), DATA_COPY_ALIGN_BYTES);
     const uint64_t selectBytes =
         static_cast<uint64_t>(tiling.tileLength) * sizeof(uint16_t);
-    return scalarBytes + batchRows * (inputRowBytes + outputRowBytes) +
+    return batchRows * (inputRowBytes + outputRowBytes) +
         maskBytes + 2 * selectBytes;
 }
 

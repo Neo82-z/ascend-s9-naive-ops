@@ -314,14 +314,12 @@ def double_buffer_ub_bytes(tile_length: int, type_size: int) -> int:
 def scalar_row_batch_ub_bytes(
     tile_length: int, type_size: int, batch_rows: int
 ) -> int:
-    scalar_bytes = math.ceil(batch_rows * type_size / 32) * 32
     input_row_bytes = tile_length * type_size
     output_row_bytes = math.ceil(tile_length / 32) * 32
     mask_bytes = math.ceil(math.ceil(tile_length / 8) / 32) * 32
     select_bytes = tile_length * 2
     return (
-        scalar_bytes
-        + batch_rows * (input_row_bytes + output_row_bytes)
+        batch_rows * (input_row_bytes + output_row_bytes)
         + mask_bytes
         + 2 * select_bytes
     )

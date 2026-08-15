@@ -27,8 +27,8 @@ y = x1 > x2
   路径局部双缓冲；复用输入仍为单 slot，变化输入和输出各为双 slot。
   默认 OFF，未满足行数、dtype、segment 或 128KiB 静态 UB 门槛时回退 key 9。
 - 可通过 `ASCEND_S9_GREATER_SCALAR_ROW_BATCH=ON` 实验 key 12/13：仅当一侧
-  effective row step 为 1 的 scalar strip、另一侧为连续整行时，批量搬入
-  4/8 行并复用队列生命周期。最后一轮可用独立 scalar batch 行数比较
+  effective row step 为 1 的 scalar、另一侧为连续整行时，scalar 逐行读取，
+  连续输入和输出按 4/8 行批处理。最后一轮可用独立 scalar batch 行数比较
   monolithic r4/r8，或把逻辑 r8 拆成两个四行局部 queue slot；固定设计见
   [`notes/scalar-pipeline-final-plan.md`](notes/scalar-pipeline-final-plan.md)。
   默认 OFF，正式打包脚本显式保持 OFF。
