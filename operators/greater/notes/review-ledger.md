@@ -17,6 +17,9 @@ scalar-row batching 的正序快照保存在
 [`scalar-row-batch-forward-3b52ccb.md`](scalar-row-batch-forward-3b52ccb.md)；
 完整正反序数据、140 份原始 Pipe 复核、流水图和最终拒绝决定归档在
 [`scalar-row-batch-forward-reverse.md`](scalar-row-batch-forward-reverse.md)。
+最后一轮冻结的 `mono-r8 / mono-r4 / pipe-r8c4` 三配置、镜像顺序、trace 与
+实验后删减规则记录在
+[`scalar-pipeline-final-plan.md`](scalar-pipeline-final-plan.md)。
 
 ## 当前结论
 
@@ -284,8 +287,10 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
    Case2 的实际 `Greater_<key>` 决定 trace 和下一条优化路径。
 6. scalar-row-batch 已完成 `OFF -> ON` 与 `ON -> OFF`：两轮均正确命中
    `9 -> 12/13` 且 Scalar mean 同降，但 Task 门槛失败，feature 保持 OFF。
-   下一步 trace 只用于解释 overlap 损失和决定是否测试 r4，不改变当前拒绝
-   结论；任何后续候选都必须重新通过完整正反序门禁才能进入 submission。
+   最后一轮只比较 monolithic r8、monolithic r4 和 logical-r8/physical-r4
+   两 slot 流水；`2x2` 与动态 chunk 已排除。key 12/13 分开输出机制决定，
+   之后立即删除被拒绝模式并收敛主路径。任何候选仍须通过 key 9 正反序门禁
+   才能进入 submission。
 
 ## 工具链与证据链
 

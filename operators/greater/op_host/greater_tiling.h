@@ -23,7 +23,8 @@ struct GreaterTilingData {
     //   self/otherPeriodRowStep     ->    segment 内逐行输入基址递增
     // TilingFunc:
     //   innerRunSegmentCount        ->    ProcessInnerRunPeriodChunk
-    //   innerRunOutputBatchRowCount ->    Init / MTE3 batch fast path
+    //   innerRunOutputBatchRowCount ->    输出/scalar 的逻辑 batch 行数
+    //   innerRunPipelineRowCount    ->    单个 queue slot 的物理行数
     //
     // 不变量：
     // 1. totalLength = innerRunLength * innerRunRowCount；
@@ -42,6 +43,7 @@ struct GreaterTilingData {
     uint32_t selfInnerRunMode;
     uint32_t otherInnerRunMode;
     uint32_t innerRunOutputBatchRowCount;
+    uint32_t innerRunPipelineRowCount;
     uint64_t outputShape[GREATER_MAX_DIMS];
     uint64_t selfStride[GREATER_MAX_DIMS];
     uint64_t otherStride[GREATER_MAX_DIMS];

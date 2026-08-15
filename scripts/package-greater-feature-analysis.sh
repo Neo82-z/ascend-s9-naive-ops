@@ -14,7 +14,9 @@ usage: package-greater-feature-analysis.sh \
 
 Without --controller, package the latest completed OFF,ON and ON,OFF
 controllers for the selected feature. Heavy compiler-temp archives, build
-trees, installed OPPs, and RUN binaries are intentionally excluded.
+trees, installed OPPs, and RUN binaries are intentionally excluded. When a
+controller has an instruction-trace manifest, its raw trace.json and compact
+summaries are included.
 EOF
 }
 
@@ -123,7 +125,8 @@ bundle_root="${stage_root}/${bundle_name}"
 mkdir -p \
   "${bundle_root}/controllers" \
   "${bundle_root}/profiles" \
-  "${bundle_root}/build-evidence"
+  "${bundle_root}/build-evidence" \
+  "${bundle_root}/traces"
 
 cleanup() {
   rm -rf -- "${stage_root}"
@@ -196,6 +199,37 @@ copy_build_evidence() {
   fi
 }
 
+copy_trace_evidence() {
+  local trace_root=$1 relative_root source_file relative_file destination
+  trace_root="$(realpath "${trace_root}")"
+  case "${trace_root}" in
+    "${repo_root}/profiles/greater/review-input/"*) ;;
+    *)
+      echo "trace evidence escaped review-input: ${trace_root}" >&2
+      exit 1
+      ;;
+  esac
+  relative_root="${trace_root#${repo_root}/profiles/greater/review-input/}"
+  destination="${bundle_root}/traces/${relative_root}"
+  mkdir -p "${destination}"
+
+  while IFS= read -r -d '' source_file; do
+    relative_file="${source_file#${trace_root}/}"
+    mkdir -p "${destination}/$(dirname "${relative_file}")"
+    cp -p -- "${source_file}" "${destination}/${relative_file}"
+  done < <(
+    find "${trace_root}" -type f \( \
+      -name 'trace.json' -o \
+      -name 'trace-identity.txt' -o \
+      -name 'trace-files.txt' -o \
+      -name 'trace.log' -o \
+      -name 'dirty.patch' -o \
+      -name '*-summary.md' -o \
+      -name '*-summary.json' \
+    \) -print0
+  )
+}
+
 {
   echo "archive_created_utc=${timestamp}"
   echo "feature=${feature}"
@@ -225,6 +259,22 @@ for controller in "${controllers[@]}"; do
     }
     copy_build_evidence "${experiment_env}"
   done < "${controller}/experiment-envs.txt"
+
+  trace_manifest="${controller}/instruction-trace/trace-manifest.txt"
+  if [[ -s "${trace_manifest}" ]]; then
+    while IFS= read -r trace_root; do
+      [[ -n "${trace_root}" && -d "${trace_root}" ]] || {
+        echo "referenced trace evidence is missing: ${trace_root:-empty}" >&2
+        exit 1
+      }
+      copy_trace_evidence "${trace_root}"
+    done < <(
+      awk -F'|' '
+        NF == 4 {print $4}
+        NF >= 6 {print $6}
+      ' "${trace_manifest}" | LC_ALL=C sort -u
+    )
+  fi
 done
 
 (

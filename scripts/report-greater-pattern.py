@@ -34,8 +34,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dtype", choices=DTYPE_BYTES, default="float16")
     parser.add_argument("--cores", type=int, default=40)
     parser.add_argument("--batch-rows", type=int, choices=(1, 4, 8), default=8)
+    parser.add_argument(
+        "--scalar-row-batch-rows", type=int, choices=(4, 8), default=8
+    )
     parser.add_argument("--double-buffer", action="store_true")
     parser.add_argument("--scalar-row-batch", action="store_true")
+    parser.add_argument("--scalar-row-pipeline", action="store_true")
     return parser.parse_args()
 
 
@@ -49,8 +53,10 @@ def main() -> int:
         args.dtype,
         available_cores=args.cores,
         configured_batch_rows=args.batch_rows,
+        configured_scalar_batch_rows=args.scalar_row_batch_rows,
         double_buffer_enabled=args.double_buffer,
         scalar_row_batch_enabled=args.scalar_row_batch,
+        scalar_row_pipeline_enabled=args.scalar_row_pipeline,
     )
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0

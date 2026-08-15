@@ -388,13 +388,19 @@ def build_pattern_report(
     *,
     available_cores: int = 40,
     configured_batch_rows: int = 8,
+    configured_scalar_batch_rows: int = 8,
     double_buffer_enabled: bool = False,
     scalar_row_batch_enabled: bool = False,
+    scalar_row_pipeline_enabled: bool = False,
 ) -> dict[str, Any]:
     if dtype not in DTYPE_BYTES:
         raise ValueError(f"unsupported dtype: {dtype}")
     if configured_batch_rows not in (1, 4, 8):
         raise ValueError("configured_batch_rows must be 1, 4, or 8")
+    if configured_scalar_batch_rows not in (4, 8):
+        raise ValueError("configured_scalar_batch_rows must be 4 or 8")
+    if scalar_row_pipeline_enabled and configured_scalar_batch_rows != 8:
+        raise ValueError("scalar row pipeline requires logical batch rows 8")
 
     type_size = DTYPE_BYTES[dtype]
     output, self_stride, other_stride = broadcast_metadata(
@@ -452,6 +458,7 @@ def build_pattern_report(
         else 0
     )
     selected_batch_rows = 1
+    selected_pipeline_rows = 1
     scalar_batch_rejections: list[str] = []
     double_buffer_rejections: list[str] = []
 
@@ -480,6 +487,7 @@ def build_pattern_report(
             and reused_scalar_contiguous
         ):
             selected_batch_rows = configured_batch_rows
+            selected_pipeline_rows = configured_batch_rows
 
         if not scalar_row_batch_enabled:
             scalar_batch_rejections.append("feature-disabled")
@@ -509,12 +517,17 @@ def build_pattern_report(
             tile_length,
             type_size,
             block_count,
-            configured_batch_rows,
+            configured_scalar_batch_rows,
         )
         if row_batch_rows <= 1:
             scalar_batch_rejections.append("ub-or-batch-geometry")
         if not scalar_batch_rejections:
             selected_batch_rows = row_batch_rows
+            selected_pipeline_rows = (
+                4
+                if scalar_row_pipeline_enabled and row_batch_rows == 8
+                else row_batch_rows
+            )
             key = (
                 SELF_SCALAR_ROW_BATCH_KEY
                 if batch_self_scalar
@@ -568,6 +581,7 @@ def build_pattern_report(
         "block_dim": block_count,
         "segment_count": segment_count,
         "batch_rows": selected_batch_rows,
+        "pipeline_rows": selected_pipeline_rows,
         "scalar_row_batch_rejections": scalar_batch_rejections,
         "double_buffer_rejections": double_buffer_rejections,
     }
@@ -585,7 +599,7 @@ def build_pattern_report(
                 begin,
                 end,
                 metadata.period_rows,
-                selected_batch_rows,
+                selected_pipeline_rows,
             )
             for begin, end in core_rows
         ]

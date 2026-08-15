@@ -1,0 +1,77 @@
+# Greater scalar-row 最后一轮流水实验
+
+这轮只回答一个问题：能否把 scalar-row 的逻辑摊薄粒度保持为 8 行，同时把
+MTE2 -> Vector -> MTE3 的物理依赖粒度缩短到 4 行。它不是继续扩张参数空间的
+入口；`2x2` 和动态 chunk 明确排除。
+
+## 三个固定实现
+
+所有实现固定 `core cap=0`、普通 `MTE3 rows=8`、已有 INNER_RUN 局部 double
+buffer ON、scalar-row batching ON。普通 MTE3 行数与 scalar 逻辑 batch 已拆开，
+避免过去一个参数同时改变两条路径。
+
+| 名称 | 逻辑 batch | queue slot 行数 | 变化输入/输出 slot | 目的 |
+| --- | ---: | ---: | ---: | --- |
+| `mono-r8` | 8 | 8 | 1 | 当轮机制基线 |
+| `mono-r4` | 4 | 4 | 1 | 只验证依赖粒度减半 |
+| `pipe-r8c4` | 8 | 4 | 2 | 保留 r8 scalar strip，恢复跨 lane overlap |
+
+`pipe-r8c4` 只双缓冲跨行变化的连续输入与 bool 输出；scalar strip、mask、ones
+和 select 保持单份。`2 slots x 4 rows` 与 `1 slot x 8 rows` 的主要输入/输出 UB
+行数相同。Host 在 UB 不允许 r8 时仍自动回退到 monolithic r4。
+
+## 固定执行顺序
+
+每个实现只 build/install 一次、完整 `--large` correctness 一次。硬件 profile
+使用同一安装做镜像顺序：
+
+```text
+forward: mono-r8 -> mono-r4 -> pipe-r8c4
+reverse: pipe-r8c4 -> mono-r4 -> mono-r8
+```
+
+每个状态对原有四个 key 12/13 probe 和三个 key 9/11 control 各采五次。
+评估器分别输出 key 12 和 key 13 的决定，不再要求两个方向绑定保留。这里只做
+相对 `mono-r8` 的机制筛选；任何候选若要进入 submission，仍必须再满足已有
+key 9 正反序门禁。
+
+instruction trace 固定为四份：`mono-r8` 与 `pipe-r8c4` 分别 trace short-run
+key 12、key 13。比较内容是下一 chunk MTE2 是否提前、当前 MTE3 是否与下一
+chunk Vector 重叠、八行 wait 是否消失，以及 logical group 边界是否形成空洞。
+
+## 服务器命令
+
+运行前至少保留 2GiB 空间，然后只执行：
+
+```bash
+cd /home/ma-user/work/ascend-s9-naive-ops
+git pull --ff-only origin main
+
+case_dir="$PWD/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater"
+ASCEND_S9_PROFILE_REPEATS=5 \
+  bash ./scripts/run-greater-scalar-pipeline-final.sh \
+    --case-dir "$case_dir" \
+    2>&1 | tee "profiles/greater/scalar-pipeline-final-$(date -u +%Y%m%dT%H%M%SZ).log"
+```
+
+控制器结束时会打印证据目录。随后用该目录一次性打包 controller、六份 profile、
+三套 build identity 和四份原始 trace：
+
+```bash
+bash ./scripts/package-greater-feature-analysis.sh \
+  --feature scalar-row-batch \
+  --controller /完整/scalar-pipeline-final-...目录
+```
+
+## 实验后的代码收敛
+
+- 两个 key 都没有候选：移除 key 12/13 的实验实现和新增配置，保留 key 9；
+- 只有一个 key 有候选：Host 只为该 stride orientation 开启对应模板，另一侧
+  回退 key 9；
+- 两个 key 选择同一结构：把该结构改成唯一 scalar-row fast path，删除
+  monolithic 对照模式、实验开关和最后一轮控制器；
+- 两个 key 选择不同结构：先确认收益足以覆盖维护成本，再保留两个对称但明确
+  命名的策略；不继续增加第三种 chunk。
+
+无论结果如何，实验脚本、模式 selector 和被拒绝的 Device 分支都不进入长期
+主路径；长期代码只保留最终策略、通用 key 9 fallback 和简短证据记录。

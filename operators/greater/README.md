@@ -28,7 +28,10 @@ y = x1 > x2
   默认 OFF，未满足行数、dtype、segment 或 128KiB 静态 UB 门槛时回退 key 9。
 - 可通过 `ASCEND_S9_GREATER_SCALAR_ROW_BATCH=ON` 实验 key 12/13：仅当一侧
   effective row step 为 1 的 scalar strip、另一侧为连续整行时，批量搬入
-  4/8 行并复用一次队列生命周期。默认 OFF，正式打包脚本显式保持 OFF。
+  4/8 行并复用队列生命周期。最后一轮可用独立 scalar batch 行数比较
+  monolithic r4/r8，或把逻辑 r8 拆成两个四行局部 queue slot；固定设计见
+  [`notes/scalar-pipeline-final-plan.md`](notes/scalar-pipeline-final-plan.md)。
+  默认 OFF，正式打包脚本显式保持 OFF。
 - `TPipe` / `TQue` 管理 MTE2 → Vector → MTE3 依赖。
 - 逻辑尾块只访问有效 GM 字节，Vector 计算长度在 UB 内对齐到 256B。
 - 空 Tensor 在 kernel 分配 UB 或访问 GM 之前直接返回。

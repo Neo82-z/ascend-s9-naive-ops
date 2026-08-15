@@ -478,6 +478,34 @@ class InnerRunModelTest(unittest.TestCase):
         )
         self.assertLess(enabled["scalar_row_batch_ub_bytes"], 128 * 1024)
 
+        monolithic_r4 = build_pattern_report(
+            (2024, 30, 1),
+            (1, 30, 100),
+            "float16",
+            scalar_row_batch_enabled=True,
+            configured_scalar_batch_rows=4,
+        )
+        self.assertEqual(monolithic_r4["batch_rows"], 4)
+        self.assertEqual(monolithic_r4["pipeline_rows"], 4)
+
+        pipelined_r8c4 = build_pattern_report(
+            (2024, 30, 1),
+            (1, 30, 100),
+            "float16",
+            scalar_row_batch_enabled=True,
+            scalar_row_pipeline_enabled=True,
+        )
+        self.assertEqual(pipelined_r8c4["batch_rows"], 8)
+        self.assertEqual(pipelined_r8c4["pipeline_rows"], 4)
+        self.assertEqual(
+            pipelined_r8c4["estimated_row_queue_lifetimes_per_core_max"],
+            monolithic_r4["estimated_row_queue_lifetimes_per_core_max"],
+        )
+        self.assertEqual(
+            pipelined_r8c4["scalar_row_batch_ub_bytes"],
+            enabled["scalar_row_batch_ub_bytes"],
+        )
+
         reverse = build_pattern_report(
             (1, 30, 100),
             (2024, 30, 1),

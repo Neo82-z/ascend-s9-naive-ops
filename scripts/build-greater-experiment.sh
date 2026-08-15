@@ -6,6 +6,8 @@ core_cap="${1:-0}"
 mte3_batch_rows="${2:-1}"
 inner_run_double_buffer="${3:-OFF}"
 scalar_row_batch="${4:-OFF}"
+scalar_row_batch_rows="${5:-8}"
+scalar_row_pipeline="${6:-OFF}"
 save_kernel_temps="${ASCEND_S9_SAVE_KERNEL_TEMPS:-ON}"
 
 if [[ ! "${core_cap}" =~ ^[0-9]+$ ]]; then
@@ -26,6 +28,21 @@ fi
 if [[ "${scalar_row_batch}" != "ON" && \
       "${scalar_row_batch}" != "OFF" ]]; then
   echo "INNER_RUN scalar row batch must be ON or OFF" >&2
+  exit 2
+fi
+if [[ "${scalar_row_batch_rows}" != "4" && \
+      "${scalar_row_batch_rows}" != "8" ]]; then
+  echo "INNER_RUN scalar row batch rows must be 4 or 8" >&2
+  exit 2
+fi
+if [[ "${scalar_row_pipeline}" != "ON" && \
+      "${scalar_row_pipeline}" != "OFF" ]]; then
+  echo "INNER_RUN scalar row pipeline must be ON or OFF" >&2
+  exit 2
+fi
+if [[ "${scalar_row_pipeline}" == "ON" && \
+      "${scalar_row_batch_rows}" != "8" ]]; then
+  echo "INNER_RUN scalar row pipeline requires logical batch rows 8" >&2
   exit 2
 fi
 if [[ "${save_kernel_temps}" != "ON" && "${save_kernel_temps}" != "OFF" ]]; then
@@ -71,7 +88,10 @@ else
 fi
 config_label="core${core_cap}-mte3r${mte3_batch_rows}-db${double_buffer_label}"
 if [[ "${scalar_row_batch}" == "ON" ]]; then
-  config_label="${config_label}-rb1"
+  config_label="${config_label}-rb1-r${scalar_row_batch_rows}"
+  if [[ "${scalar_row_pipeline}" == "ON" ]]; then
+    config_label="${config_label}-pipe2x4"
+  fi
 fi
 experiment_base="${ASCEND_S9_EXPERIMENT_LABEL:-${config_label}}"
 if [[ ! "${experiment_base}" =~ ^[A-Za-z0-9._-]+$ ]]; then
@@ -131,6 +151,8 @@ fi
   echo "mte3_batch_rows=${mte3_batch_rows}"
   echo "inner_run_double_buffer=${inner_run_double_buffer}"
   echo "scalar_row_batch=${scalar_row_batch}"
+  echo "scalar_row_batch_rows=${scalar_row_batch_rows}"
+  echo "scalar_row_pipeline=${scalar_row_pipeline}"
   echo "save_kernel_temps=${save_kernel_temps}"
   echo "jobs=${jobs}"
 } > "${evidence_dir}/build-identity.txt"
@@ -141,6 +163,8 @@ fi
   echo "  -DASCEND_S9_GREATER_MTE3_BATCH_ROWS=${mte3_batch_rows}"
   echo "  -DASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER=${inner_run_double_buffer}"
   echo "  -DASCEND_S9_GREATER_SCALAR_ROW_BATCH=${scalar_row_batch}"
+  echo "  -DASCEND_S9_GREATER_SCALAR_ROW_BATCH_ROWS=${scalar_row_batch_rows}"
+  echo "  -DASCEND_S9_GREATER_SCALAR_ROW_PIPELINE=${scalar_row_pipeline}"
   echo "  -DASCEND_S9_SAVE_KERNEL_TEMPS=${save_kernel_temps}"
 } > "${evidence_dir}/cmake-arguments.txt"
 
@@ -153,6 +177,8 @@ fi
     -DASCEND_S9_GREATER_MTE3_BATCH_ROWS="${mte3_batch_rows}" \
     -DASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER="${inner_run_double_buffer}" \
     -DASCEND_S9_GREATER_SCALAR_ROW_BATCH="${scalar_row_batch}" \
+    -DASCEND_S9_GREATER_SCALAR_ROW_BATCH_ROWS="${scalar_row_batch_rows}" \
+    -DASCEND_S9_GREATER_SCALAR_ROW_PIPELINE="${scalar_row_pipeline}" \
     -DASCEND_S9_SAVE_KERNEL_TEMPS="${save_kernel_temps}"
   "${cmake_bin}" --build "${build_dir}" --target binary --parallel "${jobs}"
   "${cmake_bin}" --build "${build_dir}" --target package --parallel "${jobs}"

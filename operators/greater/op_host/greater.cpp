@@ -18,6 +18,12 @@
 #ifndef ASCEND_S9_GREATER_SCALAR_ROW_BATCH
 #define ASCEND_S9_GREATER_SCALAR_ROW_BATCH 0
 #endif
+#ifndef ASCEND_S9_GREATER_SCALAR_ROW_BATCH_ROWS
+#define ASCEND_S9_GREATER_SCALAR_ROW_BATCH_ROWS 8
+#endif
+#ifndef ASCEND_S9_GREATER_SCALAR_ROW_PIPELINE
+#define ASCEND_S9_GREATER_SCALAR_ROW_PIPELINE 0
+#endif
 
 namespace {
 
@@ -52,6 +58,10 @@ constexpr bool INNER_RUN_DOUBLE_BUFFER_ENABLED =
     ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER != 0;
 constexpr bool SCALAR_ROW_BATCH_ENABLED =
     ASCEND_S9_GREATER_SCALAR_ROW_BATCH != 0;
+constexpr uint32_t SCALAR_ROW_BATCH_ROWS =
+    ASCEND_S9_GREATER_SCALAR_ROW_BATCH_ROWS;
+constexpr bool SCALAR_ROW_PIPELINE_ENABLED =
+    ASCEND_S9_GREATER_SCALAR_ROW_PIPELINE != 0;
 constexpr uint64_t INNER_RUN_FAST_PATH_UB_LIMIT = 128 * 1024;
 constexpr uint64_t INNER_RUN_FAST_PATH_MIN_ROWS = 4;
 static_assert(
@@ -59,6 +69,12 @@ static_assert(
         INNER_RUN_OUTPUT_BATCH_ROWS <=
             GREATER_MAX_INNER_RUN_OUTPUT_BATCH_ROWS,
     "INNER_RUN output batch rows exceed the kernel UB allocation");
+static_assert(
+    SCALAR_ROW_BATCH_ROWS == 4 || SCALAR_ROW_BATCH_ROWS == 8,
+    "scalar-row batch rows must be 4 or 8");
+static_assert(
+    !SCALAR_ROW_PIPELINE_ENABLED || SCALAR_ROW_BATCH_ROWS == 8,
+    "scalar-row pipeline is the fixed logical-r8/physical-r4 experiment");
 
 // Host 侧先按广播形态分类，再通过 tiling key 让 device 侧只执行对应路径。
 // 这样常见形态不必全部退化到逐元素地址计算的 GENERAL 路径。
@@ -606,9 +622,10 @@ uint64_t EstimateScalarRowBatchUbBytes(
     uint32_t typeSize,
     uint32_t batchRows)
 {
-    // key 12/13 每个 batch 只保留一条 packed scalar strip、一块带对齐
-    // row pitch 的连续输入和一块同 row pitch 的 bool 输出。mask/ones/select
-    // 仍逐行复用，不随 batchRows 扩张。
+    // key 12/13 每个 logical batch 只保留一条 packed scalar strip；连续
+    // 输入与 bool 输出共驻留 batchRows 行。monolithic r8 是 1 x 8，局部
+    // 流水是 2 x 4，因此两者使用同一预算。mask/ones/select 仍逐行复用，
+    // 不随 batchRows 扩张。
     const uint64_t scalarBytes = AlignUp(
         static_cast<uint64_t>(batchRows) * typeSize,
         DATA_COPY_ALIGN_BYTES);
@@ -633,7 +650,7 @@ uint32_t SelectScalarRowBatchCount(
         return 1;
     }
     const uint64_t minRowsPerCore = tiling.innerRunRowCount / blockDim;
-    uint32_t candidate = INNER_RUN_OUTPUT_BATCH_ROWS;
+    uint32_t candidate = SCALAR_ROW_BATCH_ROWS;
     while (candidate > 1) {
         if (candidate <= tiling.innerRunPeriodRowCount &&
             candidate <= minRowsPerCore &&
@@ -670,6 +687,7 @@ uint64_t ConfigureScalarInnerRunBatching(
     if ((selfScalar && tiling.otherPeriodRowStep == 0) ||
         (otherScalar && tiling.selfPeriodRowStep == 0)) {
         tiling.innerRunOutputBatchRowCount = INNER_RUN_OUTPUT_BATCH_ROWS;
+        tiling.innerRunPipelineRowCount = INNER_RUN_OUTPUT_BATCH_ROWS;
         return INNER_RUN_BROADCAST_TILING_KEY;
     }
 
@@ -697,6 +715,8 @@ uint64_t ConfigureScalarInnerRunBatching(
         return INNER_RUN_BROADCAST_TILING_KEY;
     }
     tiling.innerRunOutputBatchRowCount = batchRows;
+    tiling.innerRunPipelineRowCount =
+        SCALAR_ROW_PIPELINE_ENABLED && batchRows == 8 ? 4 : batchRows;
     return batchSelfScalar
         ? INNER_RUN_SELF_SCALAR_ROW_BATCH_TILING_KEY
         : INNER_RUN_OTHER_SCALAR_ROW_BATCH_TILING_KEY;
@@ -784,6 +804,7 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     // 先保持单行输出；只有能够复用连续输入、且整个 inner run 只有一个
     // segment 的 FP16/FP32 路径，后面才会打开二维 MTE3 批量搬出。
     tiling->innerRunOutputBatchRowCount = 1;
+    tiling->innerRunPipelineRowCount = 1;
     if (!BuildBroadcastMetadata(selfShape, otherShape, *tiling)) {
         return ge::GRAPH_FAILED;
     }

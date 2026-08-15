@@ -190,6 +190,12 @@ grep -Eq \
 grep -Eq \
   '^ASCEND_S9_GREATER_SCALAR_ROW_BATCH:[^=]+=OFF$' \
   "${cache}"
+grep -Eq \
+  '^ASCEND_S9_GREATER_SCALAR_ROW_BATCH_ROWS:[^=]+=8$' \
+  "${cache}"
+grep -Eq \
+  '^ASCEND_S9_GREATER_SCALAR_ROW_PIPELINE:[^=]+=OFF$' \
+  "${cache}"
 grep -Fx "commit=${resolved_commit}" "${build_evidence}/build-identity.txt"
 grep -Fx 'configuration=core0-mte3r8-db1' \
   "${build_evidence}/build-identity.txt"

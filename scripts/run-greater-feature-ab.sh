@@ -146,6 +146,12 @@ for mode in "${modes[@]}"; do
     grep -Eq \
       "^ASCEND_S9_GREATER_SCALAR_ROW_BATCH:BOOL=${row_batch_mode}$" \
       "${cache}"
+    grep -Eq \
+      '^ASCEND_S9_GREATER_SCALAR_ROW_BATCH_ROWS:[^=]+=8$' \
+      "${cache}"
+    grep -Eq \
+      '^ASCEND_S9_GREATER_SCALAR_ROW_PIPELINE:BOOL=OFF$' \
+      "${cache}"
     grep -Eq '^ASCEND_S9_GREATER_INNER_RUN_CORE_CAP:[^=]+=0$' "${cache}"
     grep -Eq '^ASCEND_S9_GREATER_MTE3_BATCH_ROWS:[^=]+=8$' "${cache}"
 

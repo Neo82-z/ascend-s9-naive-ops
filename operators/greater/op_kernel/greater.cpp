@@ -97,7 +97,8 @@ public:
         uint32_t tileLength,
         uint32_t selfInnerRunMode,
         uint32_t otherInnerRunMode,
-        uint32_t innerRunOutputBatchRowCount)
+        uint32_t innerRunOutputBatchRowCount,
+        uint32_t innerRunPipelineRowCount)
     {
         // Policy 决定三类计算路径：原类型直接 Compare、先 Cast 后 Compare，
         // 或 int32 的精确 Vector 比较。Host 仍然使用同一个 kernel 入口。
@@ -109,11 +110,14 @@ public:
         this->totalLength = totalLength;
         this->tileLength = tileLength;
         this->innerRunOutputBatchRowCount = 1;
+        this->innerRunPipelineRowCount = 1;
         if constexpr (Policy::USE_COMPARE_SCALAR) {
             if (TILING_KEY_IS(9) || TILING_KEY_IS(12) ||
                 TILING_KEY_IS(13)) {
                 this->innerRunOutputBatchRowCount =
                     innerRunOutputBatchRowCount;
+                this->innerRunPipelineRowCount =
+                    innerRunPipelineRowCount;
             }
         }
 
@@ -148,7 +152,7 @@ public:
                 this->innerRunOutputBatchRowCount * sizeof(T),
                 UB_ALIGN_BYTES);
             const uint32_t contiguousBatchBytes =
-                inputBytes * this->innerRunOutputBatchRowCount;
+                inputBytes * this->innerRunPipelineRowCount;
             if (TILING_KEY_IS(12)) {
                 selfQueueBytes = scalarBatchBytes;
                 otherQueueBytes = contiguousBatchBytes;
@@ -182,7 +186,7 @@ public:
         pipe.InitBuffer(
             outputQueue,
             OutputQueueDepth,
-            outputBytes * this->innerRunOutputBatchRowCount);
+            outputBytes * this->innerRunPipelineRowCount);
 
         if constexpr (!Policy::USE_EXACT_SCALAR) {
             // Vector Compare 的结果是 packed bit mask：8 个逻辑结果占 1B。
@@ -1706,6 +1710,161 @@ private:
     }
 
     template <bool ScalarIsSelf>
+    __aicore__ inline void ProcessPipelinedScalarRowChunks(
+        AscendC::LocalTensor<T> scalarLocal,
+        uint64_t contiguousRunBase,
+        uint64_t outputOffset,
+        uint32_t batchRows,
+        uint64_t segmentOffset,
+        uint32_t validLength,
+        uint32_t computeLength)
+    {
+        // logical r8 仍共用一条 packed scalar strip；只有跨行变化的连续
+        // 输入和 VECOUT 被拆成两个四行 slot。下一 chunk 的 MTE2 在消费
+        // 当前 chunk 前发出，当前 chunk 的 MTE3 则可继续占用另一个
+        // output slot。2 x r4 与原 1 x r8 的主要 UB 行数相同。
+        uint32_t completedRows = 0;
+        const uint64_t contiguousRowStep = ScalarIsSelf
+            ? otherPeriodRowStep
+            : selfPeriodRowStep;
+        const uint32_t firstRows = batchRows < innerRunPipelineRowCount
+            ? batchRows
+            : innerRunPipelineRowCount;
+        if constexpr (ScalarIsSelf) {
+            AscendC::LocalTensor<T> firstContiguousProduced =
+                otherQueue.template AllocTensor<T>();
+            CopyInContiguousRows(
+                firstContiguousProduced,
+                otherGm,
+                contiguousRunBase + segmentOffset,
+                firstRows,
+                validLength);
+            otherQueue.EnQue(firstContiguousProduced);
+        } else {
+            AscendC::LocalTensor<T> firstContiguousProduced =
+                selfQueue.template AllocTensor<T>();
+            CopyInContiguousRows(
+                firstContiguousProduced,
+                selfGm,
+                contiguousRunBase + segmentOffset,
+                firstRows,
+                validLength);
+            selfQueue.EnQue(firstContiguousProduced);
+        }
+
+        while (completedRows < batchRows) {
+            const uint32_t currentRows =
+                batchRows - completedRows < innerRunPipelineRowCount
+                ? batchRows - completedRows
+                : innerRunPipelineRowCount;
+            const uint32_t nextRow = completedRows + currentRows;
+            if (nextRow < batchRows) {
+                const uint32_t nextRows =
+                    batchRows - nextRow < innerRunPipelineRowCount
+                    ? batchRows - nextRow
+                    : innerRunPipelineRowCount;
+                const uint64_t nextBase = contiguousRunBase +
+                    static_cast<uint64_t>(nextRow) * contiguousRowStep;
+                if constexpr (ScalarIsSelf) {
+                    AscendC::LocalTensor<T> nextContiguousProduced =
+                        otherQueue.template AllocTensor<T>();
+                    CopyInContiguousRows(
+                        nextContiguousProduced,
+                        otherGm,
+                        nextBase + segmentOffset,
+                        nextRows,
+                        validLength);
+                    otherQueue.EnQue(nextContiguousProduced);
+                } else {
+                    AscendC::LocalTensor<T> nextContiguousProduced =
+                        selfQueue.template AllocTensor<T>();
+                    CopyInContiguousRows(
+                        nextContiguousProduced,
+                        selfGm,
+                        nextBase + segmentOffset,
+                        nextRows,
+                        validLength);
+                    selfQueue.EnQue(nextContiguousProduced);
+                }
+            }
+
+            if constexpr (ScalarIsSelf) {
+                AscendC::LocalTensor<T> contiguousLocal =
+                    otherQueue.template DeQue<T>();
+                ComputeLoadedScalarRowBatch<true>(
+                    scalarLocal[completedRows],
+                    contiguousLocal,
+                    outputOffset,
+                    currentRows,
+                    validLength,
+                    computeLength);
+                otherQueue.FreeTensor(contiguousLocal);
+            } else {
+                AscendC::LocalTensor<T> contiguousLocal =
+                    selfQueue.template DeQue<T>();
+                ComputeLoadedScalarRowBatch<false>(
+                    scalarLocal[completedRows],
+                    contiguousLocal,
+                    outputOffset,
+                    currentRows,
+                    validLength,
+                    computeLength);
+                selfQueue.FreeTensor(contiguousLocal);
+            }
+            completedRows = nextRow;
+            outputOffset +=
+                static_cast<uint64_t>(currentRows) * innerRunLength;
+        }
+    }
+
+    template <bool ScalarIsSelf>
+    __aicore__ inline void CopyInAndComputePipelinedScalarRowBatch(
+        uint64_t selfRunBase,
+        uint64_t otherRunBase,
+        uint64_t outputOffset,
+        uint32_t batchRows,
+        uint64_t segmentOffset,
+        uint32_t validLength,
+        uint32_t computeLength)
+    {
+        if constexpr (ScalarIsSelf) {
+            AscendC::LocalTensor<T> scalarProduced =
+                selfQueue.template AllocTensor<T>();
+            CopyInScalarRowStrip(
+                scalarProduced, selfGm, selfRunBase, batchRows);
+            selfQueue.EnQue(scalarProduced);
+            AscendC::LocalTensor<T> scalarLocal =
+                selfQueue.template DeQue<T>();
+            ProcessPipelinedScalarRowChunks<true>(
+                scalarLocal,
+                otherRunBase,
+                outputOffset,
+                batchRows,
+                segmentOffset,
+                validLength,
+                computeLength);
+            selfQueue.FreeTensor(scalarLocal);
+        } else {
+            AscendC::LocalTensor<T> scalarProduced =
+                otherQueue.template AllocTensor<T>();
+            CopyInScalarRowStrip(
+                scalarProduced, otherGm, otherRunBase, batchRows);
+            otherQueue.EnQue(scalarProduced);
+            AscendC::LocalTensor<T> scalarLocal =
+                otherQueue.template DeQue<T>();
+            ProcessPipelinedScalarRowChunks<false>(
+                scalarLocal,
+                selfRunBase,
+                outputOffset,
+                batchRows,
+                segmentOffset,
+                validLength,
+                computeLength);
+            otherQueue.FreeTensor(scalarLocal);
+        }
+    }
+
+    template <bool ScalarIsSelf>
     __aicore__ inline void ProcessVaryingScalarRowBatches(
         uint64_t selfRunBase,
         uint64_t otherRunBase,
@@ -1723,14 +1882,25 @@ private:
                     ? remainingRows
                     : innerRunOutputBatchRowCount);
 
-            CopyInAndComputeVaryingScalarRowBatch<ScalarIsSelf>(
-                selfRunBase,
-                otherRunBase,
-                outputOffset,
-                batchRows,
-                segmentOffset,
-                validLength,
-                computeLength);
+            if (innerRunPipelineRowCount < batchRows) {
+                CopyInAndComputePipelinedScalarRowBatch<ScalarIsSelf>(
+                    selfRunBase,
+                    otherRunBase,
+                    outputOffset,
+                    batchRows,
+                    segmentOffset,
+                    validLength,
+                    computeLength);
+            } else {
+                CopyInAndComputeVaryingScalarRowBatch<ScalarIsSelf>(
+                    selfRunBase,
+                    otherRunBase,
+                    outputOffset,
+                    batchRows,
+                    segmentOffset,
+                    validLength,
+                    computeLength);
+            }
 
             selfRunBase +=
                 static_cast<uint64_t>(batchRows) * selfPeriodRowStep;
@@ -2014,6 +2184,7 @@ private:
     uint32_t selfInnerRunMode = INNER_RUN_CONTIGUOUS;
     uint32_t otherInnerRunMode = INNER_RUN_CONTIGUOUS;
     uint32_t innerRunOutputBatchRowCount = 1;
+    uint32_t innerRunPipelineRowCount = 1;
     uint64_t outputShape[GREATER_MAX_DIMS] = {};
     uint64_t selfStride[GREATER_MAX_DIMS] = {};
     uint64_t otherStride[GREATER_MAX_DIMS] = {};
@@ -2046,7 +2217,8 @@ __aicore__ inline void RunInnerRun(
         tilingData.tileLength,
         tilingData.selfInnerRunMode,
         tilingData.otherInnerRunMode,
-        tilingData.innerRunOutputBatchRowCount);
+        tilingData.innerRunOutputBatchRowCount,
+        tilingData.innerRunPipelineRowCount);
     op.InitInnerRunMetadata(
         tilingData.rank,
         tilingData.outputShape,
@@ -2084,9 +2256,9 @@ extern "C" __global__ __aicore__ void greater(
 
     if constexpr (
         greater_kernel::ComparePolicy<DTYPE_SELF>::USE_COMPARE_SCALAR) {
-        // Host 只会为 FP16/FP32 选择 key 10/11；这里再用编译期 Policy
-        // 裁掉 BF16/INT8/INT32 的双缓冲实例，避免重临时区 dtype 无谓增加
-        // UB 分配和编译产物复杂度。
+        // Host 只会为 FP16/FP32 选择 key 10/11 或 key 12/13 的局部流水；
+        // 这里再用编译期 Policy 裁掉 BF16/INT8/INT32 的双缓冲实例，避免
+        // 重临时区 dtype 无谓增加 UB 分配和编译产物复杂度。
         if (TILING_KEY_IS(10)) {
             // key 10: self 跨行复用；other 和 output 使用两个 queue slot。
             greater_kernel::RunInnerRun<
@@ -2099,6 +2271,31 @@ extern "C" __global__ __aicore__ void greater(
         }
         if (TILING_KEY_IS(11)) {
             // key 11: other 跨行复用；self 和 output 使用两个 queue slot。
+            greater_kernel::RunInnerRun<
+                DTYPE_SELF,
+                greater_kernel::DOUBLE_BUFFER,
+                greater_kernel::SINGLE_BUFFER,
+                greater_kernel::DOUBLE_BUFFER>(
+                    self, other, output, tilingData);
+            return;
+        }
+        if (TILING_KEY_IS(12) &&
+            tilingData.innerRunPipelineRowCount <
+                tilingData.innerRunOutputBatchRowCount) {
+            // key 12 experimental pipeline: self scalar strip remains in one
+            // slot; varying other rows and output use two four-row slots.
+            greater_kernel::RunInnerRun<
+                DTYPE_SELF,
+                greater_kernel::SINGLE_BUFFER,
+                greater_kernel::DOUBLE_BUFFER,
+                greater_kernel::DOUBLE_BUFFER>(
+                    self, other, output, tilingData);
+            return;
+        }
+        if (TILING_KEY_IS(13) &&
+            tilingData.innerRunPipelineRowCount <
+                tilingData.innerRunOutputBatchRowCount) {
+            // key 13 is the symmetric varying-self/scalar-other instance.
             greater_kernel::RunInnerRun<
                 DTYPE_SELF,
                 greater_kernel::DOUBLE_BUFFER,
@@ -2121,7 +2318,8 @@ extern "C" __global__ __aicore__ void greater(
         tilingData.tileLength,
         tilingData.selfInnerRunMode,
         tilingData.otherInnerRunMode,
-        tilingData.innerRunOutputBatchRowCount);
+        tilingData.innerRunOutputBatchRowCount,
+        tilingData.innerRunPipelineRowCount);
     if (TILING_KEY_IS(1)) {
         // key 1: 同 shape、单 tile、输入输出均满足对齐。
         op.ProcessAlignedOneTile();
