@@ -553,6 +553,87 @@ class InnerRunModelTest(unittest.TestCase):
             multi_segment["scalar_row_batch_rejections"],
         )
 
+    def test_scalar_pipeline_correctness_shapes_reach_r8c4(self) -> None:
+        # These are mirrored in test_correctness_matrix.py.  Freeze the Host
+        # geometry here so the device matrix cannot silently regress to r4.
+        for period_rows, expected_tail in ((13, 5), (14, 6), (15, 7)):
+            for dtype in ("float16", "float32"):
+                for self_is_scalar in (True, False):
+                    scalar = (40, period_rows, 1)
+                    matrix = (1, period_rows, 17)
+                    self_shape, other_shape = (
+                        (scalar, matrix)
+                        if self_is_scalar
+                        else (matrix, scalar)
+                    )
+                    report = build_pattern_report(
+                        self_shape,
+                        other_shape,
+                        dtype,
+                        scalar_row_batch_enabled=True,
+                        scalar_row_pipeline_enabled=True,
+                    )
+                    self.assertEqual(
+                        report["tiling_key"],
+                        SELF_SCALAR_ROW_BATCH_KEY
+                        if self_is_scalar
+                        else OTHER_SCALAR_ROW_BATCH_KEY,
+                    )
+                    self.assertEqual(report["block_dim"], 40)
+                    self.assertEqual(report["batch_rows"], 8)
+                    self.assertEqual(report["pipeline_rows"], 4)
+                    self.assertEqual(
+                        report["rows_per_core_min"], period_rows
+                    )
+                    self.assertEqual(
+                        report["rows_per_core_max"], period_rows
+                    )
+                    logical_batches = [
+                        min(8, period_rows - offset)
+                        for offset in range(0, period_rows, 8)
+                    ]
+                    self.assertEqual(logical_batches, [8, expected_tail])
+
+        for dtype in ("float16", "float32"):
+            for self_shape, other_shape, expected_key in (
+                (
+                    (41, 13, 1),
+                    (1, 13, 17),
+                    SELF_SCALAR_ROW_BATCH_KEY,
+                ),
+                (
+                    (1, 13, 17),
+                    (41, 13, 1),
+                    OTHER_SCALAR_ROW_BATCH_KEY,
+                ),
+            ):
+                report = build_pattern_report(
+                    self_shape,
+                    other_shape,
+                    dtype,
+                    scalar_row_batch_enabled=True,
+                    scalar_row_pipeline_enabled=True,
+                )
+                self.assertEqual(report["tiling_key"], expected_key)
+                self.assertEqual(report["block_dim"], 40)
+                self.assertEqual(report["batch_rows"], 8)
+                self.assertEqual(report["pipeline_rows"], 4)
+                metadata = derive_inner_run(self_shape, other_shape)
+                assert metadata is not None
+                ranges = [
+                    core_row_range(metadata.run_count, 40, block)
+                    for block in range(40)
+                ]
+                self.assertTrue(
+                    any(begin % 13 != 0 for begin, _ in ranges[1:])
+                )
+                self.assertTrue(
+                    any(
+                        len(period_chunks(begin, end, 13)) > 1
+                        for begin, end in ranges
+                    )
+                )
+
     def test_empty_broadcast_uses_the_non_one_dimension(self) -> None:
         output, self_stride, other_stride = broadcast_metadata(
             (0, 3), (1, 3)

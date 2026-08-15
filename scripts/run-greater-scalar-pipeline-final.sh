@@ -68,9 +68,10 @@ fi
 
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 controller_root="${repo_root}/profiles/greater/scalar-pipeline-final-${timestamp}-p$$"
+commit="$(git -C "${repo_root}" rev-parse --verify HEAD)"
 mkdir -p "${controller_root}"
 {
-  echo "commit=$(git -C "${repo_root}" rev-parse --verify HEAD)"
+  echo "commit=${commit}"
   echo "feature=scalar-row-batch"
   echo "experiment=scalar-pipeline-final"
   echo "case_dir=${case_dir}"
@@ -89,6 +90,11 @@ mkdir -p "${controller_root}"
     operators/greater/tests/test_scalar_pipeline_evaluator.py
 ) 2>&1 | tee "${controller_root}/host-model.log"
 
+(
+  cd "${repo_root}"
+  ASCENDC_NPU_SOC="${soc_version}" ./scripts/build-kernel-probe.sh
+) 2>&1 | tee "${controller_root}/compile-probe.log"
+
 configs=(mono-r8 mono-r4 pipe-r8c4)
 declare -A scalar_rows=(
   [mono-r8]=8
@@ -101,6 +107,7 @@ declare -A pipeline_modes=(
   [pipe-r8c4]=ON
 )
 declare -A experiment_env_by_config=()
+declare -A build_identity_by_config=()
 : > "${controller_root}/experiment-envs.txt"
 
 for config in "${configs[@]}"; do
@@ -124,6 +131,19 @@ for config in "${configs[@]}"; do
     exit 1
   fi
   experiment_env_by_config[${config}]="${experiment_env}"
+  build_experiment="$({
+    set -euo pipefail
+    # shellcheck disable=SC1090
+    source "${experiment_env}"
+    printf '%s\n' "${ASCEND_S9_EXPERIMENT_LABEL}"
+  })"
+  build_identity="${repo_root}/profiles/greater/review-input"
+  build_identity+="/${build_experiment}/build/build-identity.txt"
+  if [[ ! -s "${build_identity}" ]]; then
+    echo "build identity missing for ${config}: ${build_identity}" >&2
+    exit 1
+  fi
+  build_identity_by_config[${config}]="${build_identity}"
   printf '%s\n' "${experiment_env}" \
     >> "${controller_root}/experiment-envs.txt"
 
@@ -151,7 +171,10 @@ for config in "${configs[@]}"; do
 done
 
 phase_manifest="${controller_root}/profile-phases.csv"
-echo 'pass,position,config,build_experiment,profile_experiment,summary' \
+manifest_header='pass,position,config,build_experiment,build_identity'
+manifest_header+=',profile_experiment'
+manifest_header+=',commit,worktree,profile_repeats,summary'
+echo "${manifest_header}" \
   > "${phase_manifest}"
 : > "${controller_root}/median-summaries.txt"
 profile_configs=(mono-r8 mono-r4 pipe-r8c4 pipe-r8c4 mono-r4 mono-r8)
@@ -162,6 +185,7 @@ for index in "${!profile_configs[@]}"; do
   run_pass="${profile_passes[${index}]}"
   experiment_env="${experiment_env_by_config[${config}]}"
   profile_log="${controller_root}/profile-${run_pass}-${config}.log"
+  build_identity="${build_identity_by_config[${config}]}"
   build_experiment="$({
     set -euo pipefail
     # shellcheck disable=SC1090
@@ -190,14 +214,16 @@ for index in "${!profile_configs[@]}"; do
     exit 1
   fi
   printf '%s\n' "${summary}" >> "${controller_root}/median-summaries.txt"
-  printf '%s,%s,%s,%s,%s,%s\n' \
+  printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
     "${run_pass}" "$((index % 3 + 1))" "${config}" \
-    "${build_experiment}" "${profile_experiment}" "${summary}" \
+    "${build_experiment}" "${build_identity}" "${profile_experiment}" \
+    "${commit}" clean "${profile_repeats}" "${summary}" \
     >> "${phase_manifest}"
 done
 
 python3 "${repo_root}/scripts/evaluate-greater-scalar-pipeline-final.py" \
-  "${phase_manifest}" | tee "${controller_root}/evaluation.txt"
+  "${phase_manifest}" --expected-commit "${commit}" \
+  | tee "${controller_root}/evaluation.txt"
 
 trace_root="${controller_root}/instruction-trace"
 mkdir -p "${trace_root}"

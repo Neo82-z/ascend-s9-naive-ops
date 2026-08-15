@@ -35,6 +35,20 @@ reverse: pipe-r8c4 -> mono-r4 -> mono-r8
 相对 `mono-r8` 的机制筛选；任何候选若要进入 submission，仍必须再满足已有
 key 9 正反序门禁。
 
+control 不只用于确认 tiling key。三个 control 的正反序几何均值相对
+`mono-r8` 的绝对漂移，以及稳定 key 11 control 的逐序绝对漂移，门槛都固定
+为 3%；任一超限时对应配置不得被推荐。manifest 同时绑定 commit、clean
+tracked worktree、固定顺序、重复次数、build/profile experiment 和 summary；
+build identity 必须匹配 commit 与六个实际编译开关；summary 必须逐项匹配
+experiment、case、dtype、kernel/key、元素数、blockDim、实际 profile 核数及
+五份原始 `PipeUtilization.csv` 路径。
+
+`--large` correctness 另含 FP16/FP32 的 key 12/13 专用形状。period
+13/14/15 分别强制执行完整 8 行逻辑批次和 5/6/7 行尾批次；outer=41 的形状
+强制 core range 从 period 中间开始或跨过 period 边界。Host 模型先断言这些
+形状在 40 核上保持 `batch_rows=8, pipeline_rows=4`，避免再次静默回退 r4。
+控制器在三次完整构建前还会执行一次 CANN 8.5 compile probe。
+
 instruction trace 固定为四份：`mono-r8` 与 `pipe-r8c4` 分别 trace short-run
 key 12、key 13。比较内容是下一 chunk MTE2 是否提前、当前 MTE3 是否与下一
 chunk Vector 重叠、八行 wait 是否消失，以及 logical group 边界是否形成空洞。

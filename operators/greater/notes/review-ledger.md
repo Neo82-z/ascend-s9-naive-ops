@@ -79,6 +79,14 @@ scalar-row batching 的正序快照保存在
   key 12 的 Task 正序 `-11.91%`、反序 `+1.72%`，收益不能复现；key 13 两轮
   分别回退 `13.09%/3.36%`。两轮自动规则均拒绝组合候选，正式配置继续
   `db1-rb0`；当前 r8 路径不得进入提交包。
+- 最后一轮开跑前的 P1 审查已补齐四项门禁：compile probe 跟随 Device `Init`
+  的新增 pipeline-row 参数；评估器实际读取 control Task，并以 3% 的平衡
+  漂移和稳定 key 11 逐序漂移为硬门禁；六阶段 manifest 与 summary 逐项绑定
+  commit、tracked worktree、顺序、重复数、build/profile experiment、静态
+  probe 身份和原始 Pipe 路径；`--large` matrix 新增 FP16/FP32 key 12/13 的
+  完整 r8、5/6/7 行尾批次及 core/period 切分形状。对应 Host 回归明确断言
+  `blockDim=40, batch_rows=8, pipeline_rows=4`，不再用会自动降为 r4 的
+  `(32,8,1) x (1,8,17)` 代替 2x4 分支覆盖。
 
 ## 第一轮：逐函数契约与审查
 

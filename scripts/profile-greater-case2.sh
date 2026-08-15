@@ -98,7 +98,9 @@ mkdir -p "${profile_root}"
 
 commit="$(git -C "${repo_root}" rev-parse --verify HEAD 2>/dev/null || echo uncommitted)"
 state="clean"
-if [[ -n "$(git -C "${repo_root}" status --porcelain --untracked-files=all)" ]]; then
+# Profile/build artifacts and old logs may legitimately be untracked.  The
+# identity gate cares whether the tracked source tree differs from commit.
+if [[ -n "$(git -C "${repo_root}" status --porcelain --untracked-files=no)" ]]; then
   state="dirty"
 fi
 

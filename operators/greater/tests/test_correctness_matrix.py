@@ -63,6 +63,7 @@ class MatrixCase:
     name: str
     self_shape: tuple[int, ...]
     other_shape: tuple[int, ...]
+    dtypes: tuple[torch.dtype, ...] | None = None
 
 
 SAME_SHAPE_CASES = (
@@ -181,6 +182,58 @@ LARGE_CASES = (
     ),
     MatrixCase(
         "double-buffer-reuse-self", (32, 1, 17), (32, 8, 17)
+    ),
+    # True logical-r8/physical-r4 coverage for key 12/13.  With outer=40,
+    # run=17 and period=13/14/15, FP16 and FP32 both select blockDim=40 and
+    # every core executes one complete 8-row batch followed by a 5/6/7-row
+    # tail.  outer=41 deliberately cuts core ranges through period boundaries.
+    MatrixCase(
+        "scalar-pipeline-self-tail5",
+        (40, 13, 1),
+        (1, 13, 17),
+        (torch.float16, torch.float32),
+    ),
+    MatrixCase(
+        "scalar-pipeline-other-tail5",
+        (1, 13, 17),
+        (40, 13, 1),
+        (torch.float16, torch.float32),
+    ),
+    MatrixCase(
+        "scalar-pipeline-self-tail6",
+        (40, 14, 1),
+        (1, 14, 17),
+        (torch.float16, torch.float32),
+    ),
+    MatrixCase(
+        "scalar-pipeline-other-tail6",
+        (1, 14, 17),
+        (40, 14, 1),
+        (torch.float16, torch.float32),
+    ),
+    MatrixCase(
+        "scalar-pipeline-self-tail7",
+        (40, 15, 1),
+        (1, 15, 17),
+        (torch.float16, torch.float32),
+    ),
+    MatrixCase(
+        "scalar-pipeline-other-tail7",
+        (1, 15, 17),
+        (40, 15, 1),
+        (torch.float16, torch.float32),
+    ),
+    MatrixCase(
+        "scalar-pipeline-self-core-period-split",
+        (41, 13, 1),
+        (1, 13, 17),
+        (torch.float16, torch.float32),
+    ),
+    MatrixCase(
+        "scalar-pipeline-other-core-period-split",
+        (1, 13, 17),
+        (41, 13, 1),
+        (torch.float16, torch.float32),
     ),
     MatrixCase(
         "large-nd-same",
@@ -381,21 +434,26 @@ def main() -> int:
     )
     passed = 0
 
-    for dtype in dtypes:
-        for case in cases:
-            label = (
-                f"{dtype} {case.name} "
-                f"self={case.self_shape} other={case.other_shape}"
-            )
-            try:
-                run_case(case, dtype)
-            except Exception as exc:
-                print(f"[FAIL] {label}: {exc}")
-                raise
-            print(f"[PASS] {label}")
-            passed += 1
+    case_dtype_pairs = tuple(
+        (case, dtype)
+        for dtype in dtypes
+        for case in cases
+        if case.dtypes is None or dtype in case.dtypes
+    )
+    for case, dtype in case_dtype_pairs:
+        label = (
+            f"{dtype} {case.name} "
+            f"self={case.self_shape} other={case.other_shape}"
+        )
+        try:
+            run_case(case, dtype)
+        except Exception as exc:
+            print(f"[FAIL] {label}: {exc}")
+            raise
+        print(f"[PASS] {label}")
+        passed += 1
 
-    expected_count = len(dtypes) * len(cases)
+    expected_count = len(case_dtype_pairs)
     print(f"Greater correctness matrix passed: {passed}/{expected_count}")
     return 0
 
