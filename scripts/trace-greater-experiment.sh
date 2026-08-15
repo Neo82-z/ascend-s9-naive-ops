@@ -8,6 +8,7 @@ dtype="float16"
 soc_version="${ASCENDC_NPU_SOC:-Ascend910B1}"
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 experiment_label="${ASCEND_S9_EXPERIMENT_LABEL:-manual-${timestamp}-p$$}"
+build_commit="${ASCEND_S9_TRACE_BUILD_COMMIT:-}"
 
 usage() {
   echo "usage: $0 --case-dir PATH [--case NAME] [--dtype NAME] [--soc-version SOC]" >&2
@@ -71,9 +72,13 @@ export ASCEND_S9_CUSTOM_OPAPI="${custom_opapi}"
 trace_root="${repo_root}/profiles/greater/review-input/${experiment_label}/trace-${benchmark_case}-${timestamp}"
 mkdir -p "${trace_root}"
 application="python3 ${repo_root}/operators/greater/tests/benchmark_large_shapes.py --case ${benchmark_case} --dtype ${dtype} --warmup 0 --iterations 1"
+tooling_commit="$(git -C "${repo_root}" rev-parse --verify HEAD 2>/dev/null || echo uncommitted)"
+resolved_build_commit="${build_commit:-${tooling_commit}}"
 {
   echo "experiment=${experiment_label}"
-  echo "commit=$(git -C "${repo_root}" rev-parse --verify HEAD 2>/dev/null || echo uncommitted)"
+  echo "commit=${tooling_commit}"
+  echo "tooling_commit=${tooling_commit}"
+  echo "build_commit=${resolved_build_commit}"
   echo "case=${benchmark_case}"
   echo "dtype=${dtype}"
   echo "soc_version=${soc_version}"

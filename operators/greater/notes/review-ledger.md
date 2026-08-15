@@ -314,6 +314,13 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
    logical-r8 与 2x4 物理拆分受硬件支持，错误属于 packed scalar strip 的
    搬运/同步生命周期。下一步只允许同代码 direct-scalar `mono-r4 -> pipe-r8c4`
    正反序 profile 与 key 12/13 trace；得到性能证据前仍不得纳入 submission。
+8. 两状态实验的 build、`380/380` correctness、四个正反序 profile 和 evaluation
+   已完成后，首份 simulator trace 错用 6,072,000 元素性能 probe；运行约 36
+   分钟后 `visualize_data.bin` 写失败，随后 controller 的 `tee` 明确报告
+   `ENOSPC`。该 trace 已失败，但之前硬件证据不受影响。trace probe 收缩为
+   correctness 已覆盖的 `(40,16,1) <-> (1,16,17)`：同样命中 key 12/13，
+   40 核各执行两个完整 r8，输出仅 10,880 元素。新增 trace-only 恢复入口，
+   必须复用原 controller 的两套 OPP，不得重跑或拼接 profile。
 
 ## 工具链与证据链
 
@@ -341,6 +348,8 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
 - `scripts/trace-greater-experiment.sh`：关键候选的 simulator instruction trace。
 - `scripts/run-greater-double-buffer-trace.sh`：从已完成的反序 controller 复用
   两份隔离安装，采集四份 key 9/10/11 trace 并做同核比较；
+- `scripts/run-greater-scalar-pipeline-traces.sh`：复用已完成的两状态 controller，
+  以每核两个完整 r8 的小 shape 补采 key 12/13 trace，支持 trace-only 恢复；
 - `scripts/compare-greater-traces.py`：比较 JSON trace 的 lane overlap、同步、
   flow 和 instruction delta；
 - `scripts/run-greater-official-suite.sh`：不改 organizer runner，依次保存五个

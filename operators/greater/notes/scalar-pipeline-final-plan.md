@@ -54,9 +54,13 @@ experiment、case、dtype、kernel/key、元素数、blockDim、实际 profile �
 这些形状在 40 核上保持 `batch_rows=8, pipeline_rows=4`，避免再次静默回退
 r4。控制器在两次完整构建前还会执行一次 CANN 8.5 compile probe。
 
-instruction trace 固定为四份：`mono-r4` 与 `pipe-r8c4` 分别 trace short-run
-key 12、key 13。比较内容是下一 chunk MTE2 是否提前、当前 MTE3 是否与下一
-chunk Vector 重叠、八行 wait 是否消失，以及 logical group 边界是否形成空洞。
+instruction trace 固定为四份：`mono-r4` 与 `pipe-r8c4` 分别 trace key 12、
+key 13。trace 使用 correctness 已覆盖的 `(40,16,1) <-> (1,16,17)`；40 个
+AIV 各处理 16 行，足以观察两个完整 logical r8，同时只生成 10,880 个输出。
+不能使用 6,072,000 元素的性能 probe 生成 simulator trace；它不增加依赖结构
+信息，却会产生约 500 倍输出并耗尽 4.9GiB 工作盘。比较内容是下一 chunk MTE2
+是否提前、当前 MTE3 是否与下一 chunk Vector 重叠、八行 wait 是否消失，以及
+logical group 边界是否形成空洞。
 
 ## 服务器命令
 
@@ -81,6 +85,18 @@ bash ./scripts/package-greater-feature-analysis.sh \
   --feature scalar-row-batch \
   --controller /完整/scalar-pipeline-final-...目录
 ```
+
+如果 build、correctness、profile 和 evaluation 已完成，而 trace 因外部原因
+中断，只补 trace，不得重跑或混合性能数据：
+
+```bash
+bash ./scripts/run-greater-scalar-pipeline-traces.sh \
+  --case-dir "$case_dir" \
+  --controller /完整/scalar-pipeline-final-...目录
+```
+
+恢复脚本复用 controller 记录的两套 `experiment.env`，并分别记录原始 build
+commit 与更新后的 trace tooling commit，避免把工具修复误写成 kernel 身份变化。
 
 ## 实验后的代码收敛
 

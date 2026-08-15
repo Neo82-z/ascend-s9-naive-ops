@@ -223,71 +223,10 @@ python3 "${repo_root}/scripts/evaluate-greater-scalar-pipeline-final.py" \
   "${phase_manifest}" --expected-commit "${commit}" \
   | tee "${controller_root}/evaluation.txt"
 
-trace_root="${controller_root}/instruction-trace"
-mkdir -p "${trace_root}"
-trace_manifest="${trace_root}/trace-manifest.txt"
-: > "${trace_manifest}"
-trace_cases=(
-  scalar-row-middle-2024x30x100
-  reverse-scalar-row-middle-2024x30x100
-)
-
-for config in mono-r4 pipe-r8c4; do
-  experiment_env="${experiment_env_by_config[${config}]}"
-  for benchmark_case in "${trace_cases[@]}"; do
-    trace_log="${trace_root}/${config}-${benchmark_case}.log"
-    (
-      set -euo pipefail
-      # shellcheck disable=SC1090
-      source "${experiment_env}"
-      export ASCEND_S9_EXPERIMENT_LABEL="${ASCEND_S9_EXPERIMENT_LABEL}-trace"
-      cd "${repo_root}"
-      ./scripts/trace-greater-experiment.sh \
-        --case-dir "${case_dir}" \
-        --case "${benchmark_case}" \
-        --dtype float16 \
-        --soc-version "${soc_version}"
-    ) 2>&1 | tee "${trace_log}"
-
-    evidence="$({
-      sed -n 's/^Instruction trace evidence: //p' "${trace_log}" || true
-    } | tail -1)"
-    tiling_key="$({
-      sed -n 's/^trace_tiling_key=//p' "${trace_log}" || true
-    } | tail -1)"
-    expected_key=12
-    if [[ "${benchmark_case}" == reverse-* ]]; then
-      expected_key=13
-    fi
-    if [[ -z "${evidence}" || ! -d "${evidence}" || \
-          "${tiling_key}" != "${expected_key}" ]]; then
-      echo "invalid trace for ${config}/${benchmark_case}: " \
-        "key=${tiling_key:-missing}, evidence=${evidence:-missing}" >&2
-      exit 1
-    fi
-    printf '%s|%s|%s|%s\n' \
-      "${config}" "${benchmark_case}" "${tiling_key}" "${evidence}" \
-      >> "${trace_manifest}"
-  done
-done
-
-trace_for() {
-  local wanted_config=$1
-  local wanted_case=$2
-  awk -F'|' -v config="${wanted_config}" -v benchmark_case="${wanted_case}" \
-    '$1 == config && $2 == benchmark_case {print $4}' "${trace_manifest}"
-}
-
-for benchmark_case in "${trace_cases[@]}"; do
-  baseline_trace="$(trace_for mono-r4 "${benchmark_case}")"
-  candidate_trace="$(trace_for pipe-r8c4 "${benchmark_case}")"
-  python3 "${repo_root}/scripts/compare-greater-traces.py" \
-    "${baseline_trace}" "${candidate_trace}" \
-    --baseline-label mono-r4 \
-    --candidate-label pipe-r8c4 \
-    --output "${trace_root}/${benchmark_case}-comparison.md" \
-    | tee "${trace_root}/${benchmark_case}-comparison.stdout.md"
-done
+bash "${repo_root}/scripts/run-greater-scalar-pipeline-traces.sh" \
+  --case-dir "${case_dir}" \
+  --controller "${controller_root}" \
+  --soc-version "${soc_version}"
 
 echo "Final scalar pipeline evidence: ${controller_root}"
 printf 'Package command: bash %q --feature scalar-row-batch --controller %q\n' \
