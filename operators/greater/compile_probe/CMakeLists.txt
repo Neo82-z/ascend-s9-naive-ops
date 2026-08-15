@@ -34,7 +34,9 @@ set(greater_probe_variants fp16 fp32 bf16 int32 int8)
 foreach(probe_variant IN LISTS greater_probe_variants)
   set(probe_target "greater_compile_probe_${probe_variant}")
   ascendc_fatbin_library(${probe_target} "${probe_target}.asc")
-  ascendc_compile_options(
+  # --npu-soc is a compiler-driver option.  ascendc_compile_options wraps
+  # arguments in -Xaicore-start/-end, where BiSheng rejects --npu-soc.
+  target_compile_options(
     ${probe_target}
     PRIVATE
       --npu-soc=${ASCENDC_NPU_SOC}
