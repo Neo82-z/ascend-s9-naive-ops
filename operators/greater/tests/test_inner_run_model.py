@@ -32,6 +32,7 @@ from operators.greater.pattern_model import (
     core_row_range,
     derive_inner_run,
     double_buffer_ub_bytes as inner_run_double_buffer_ub_bytes,
+    scalar_row_batch_schedule,
 )
 
 INNER_RUN_REUSED_OTHER_DOUBLE_BUFFER_TILING_KEY = (
@@ -474,7 +475,7 @@ class InnerRunModelTest(unittest.TestCase):
         self.assertEqual(enabled["scalar_row_batch_rejections"], [])
         self.assertEqual(
             enabled["estimated_row_queue_lifetimes_per_core_max"],
-            203,
+            254,
         )
         self.assertLess(enabled["scalar_row_batch_ub_bytes"], 128 * 1024)
 
@@ -556,7 +557,12 @@ class InnerRunModelTest(unittest.TestCase):
     def test_scalar_pipeline_correctness_shapes_reach_r8c4(self) -> None:
         # These are mirrored in test_correctness_matrix.py.  Freeze the Host
         # geometry here so the device matrix cannot silently regress to r4.
-        for period_rows, expected_tail in ((13, 5), (14, 6), (15, 7)):
+        for period_rows, expected_batches in (
+            (13, [8, 5]),
+            (14, [8, 6]),
+            (15, [8, 7]),
+            (16, [8, 8]),
+        ):
             for dtype in ("float16", "float32"):
                 for self_is_scalar in (True, False):
                     scalar = (40, period_rows, 1)
@@ -592,7 +598,32 @@ class InnerRunModelTest(unittest.TestCase):
                         min(8, period_rows - offset)
                         for offset in range(0, period_rows, 8)
                     ]
-                    self.assertEqual(logical_batches, [8, expected_tail])
+                    self.assertEqual(logical_batches, expected_batches)
+
+        self.assertEqual(
+            scalar_row_batch_schedule(8, 8, 4),
+            [("pipeline", 8)],
+        )
+        self.assertEqual(
+            scalar_row_batch_schedule(13, 8, 4),
+            [("pipeline", 8), ("monolithic", 4), ("monolithic", 1)],
+        )
+        self.assertEqual(
+            scalar_row_batch_schedule(14, 8, 4),
+            [("pipeline", 8), ("monolithic", 4), ("monolithic", 2)],
+        )
+        self.assertEqual(
+            scalar_row_batch_schedule(15, 8, 4),
+            [("pipeline", 8), ("monolithic", 4), ("monolithic", 3)],
+        )
+        self.assertEqual(
+            scalar_row_batch_schedule(16, 8, 4),
+            [("pipeline", 8), ("pipeline", 8)],
+        )
+        self.assertEqual(
+            scalar_row_batch_schedule(13, 8, 8),
+            [("monolithic", 8), ("monolithic", 4), ("monolithic", 1)],
+        )
 
         for dtype in ("float16", "float32"):
             for self_shape, other_shape, expected_key in (

@@ -256,6 +256,53 @@ def batched_period_chunk_count(
     return batches
 
 
+def scalar_row_batch_schedule(
+    row_count: int,
+    logical_batch_rows: int,
+    pipeline_rows: int,
+    safe_tail_rows: int = 4,
+) -> list[tuple[str, int]]:
+    """Model full key12/13 batches and conservative incomplete-r8 tails."""
+    schedule: list[tuple[str, int]] = []
+    remaining = row_count
+    while remaining:
+        batch_rows = min(remaining, logical_batch_rows)
+        if (
+            logical_batch_rows > safe_tail_rows
+            and remaining < logical_batch_rows
+            and batch_rows > safe_tail_rows
+        ):
+            batch_rows = safe_tail_rows
+        mode = "pipeline" if pipeline_rows < batch_rows else "monolithic"
+        schedule.append((mode, batch_rows))
+        remaining -= batch_rows
+    return schedule
+
+
+def scalar_row_queue_lifetime_count(
+    row_begin: int,
+    row_end: int,
+    period_rows: int,
+    logical_batch_rows: int,
+    pipeline_rows: int,
+) -> int:
+    """Count physical input/output queue groups without crossing a period."""
+    lifetimes = 0
+    while row_begin < row_end:
+        row_in_period = row_begin % period_rows
+        chunk_rows = min(row_end - row_begin, period_rows - row_in_period)
+        for mode, batch_rows in scalar_row_batch_schedule(
+            chunk_rows, logical_batch_rows, pipeline_rows
+        ):
+            lifetimes += (
+                math.ceil(batch_rows / pipeline_rows)
+                if mode == "pipeline"
+                else 1
+            )
+        row_begin += chunk_rows
+    return lifetimes
+
+
 def double_buffer_ub_bytes(tile_length: int, type_size: int) -> int:
     input_bytes = tile_length * type_size
     output_bytes = math.ceil(tile_length / 32) * 32
@@ -594,15 +641,27 @@ def build_pattern_report(
             period_chunk_count(begin, end, metadata.period_rows)
             for begin, end in core_rows
         ]
-        queue_lifetimes = [
-            batched_period_chunk_count(
-                begin,
-                end,
-                metadata.period_rows,
-                selected_pipeline_rows,
-            )
-            for begin, end in core_rows
-        ]
+        if key in {SELF_SCALAR_ROW_BATCH_KEY, OTHER_SCALAR_ROW_BATCH_KEY}:
+            queue_lifetimes = [
+                scalar_row_queue_lifetime_count(
+                    begin,
+                    end,
+                    metadata.period_rows,
+                    selected_batch_rows,
+                    selected_pipeline_rows,
+                )
+                for begin, end in core_rows
+            ]
+        else:
+            queue_lifetimes = [
+                batched_period_chunk_count(
+                    begin,
+                    end,
+                    metadata.period_rows,
+                    selected_pipeline_rows,
+                )
+                for begin, end in core_rows
+            ]
         rows = [end - begin for begin, end in core_rows]
         report.update(
             {

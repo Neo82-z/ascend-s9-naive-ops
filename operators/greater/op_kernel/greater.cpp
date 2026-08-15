@@ -12,6 +12,10 @@ constexpr uint32_t UB_ALIGN_BYTES = 32;
 constexpr uint32_t VECTOR_ALIGN_BYTES = 256;
 constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
+// r4 已由原有 correctness matrix 覆盖。logical r8 的不足八行尾部不再
+// 形成 r5/r6/r7 这种新的二维 DMA 高度，而是拆成 r4 + r1/r2/r3；完整
+// r8 稳态仍保持不变，2 x r4 流水也只处理等高的两个 slot。
+constexpr uint32_t INNER_RUN_SAFE_TAIL_BATCH_ROWS = 4;
 
 // 默认策略：输入类型本身可以直接执行 Vector Compare(GT)。
 template <typename T>
@@ -1877,10 +1881,20 @@ private:
         uint64_t completedRows = 0;
         while (completedRows < rowCount) {
             const uint64_t remainingRows = rowCount - completedRows;
-            const uint32_t batchRows = static_cast<uint32_t>(
+            uint32_t batchRows = static_cast<uint32_t>(
                 remainingRows < innerRunOutputBatchRowCount
                     ? remainingRows
                     : innerRunOutputBatchRowCount);
+            // 首次真机覆盖发现 logical r8 后的 r5 尾批次不正确。这里把
+            // 不完整 r8 限制到已经验证过的 r4 高度；下一轮循环处理剩余
+            // 1/2/3 行。这样既不扩大 UB slot，也不让 partial batch 进入
+            // 2 x r4 的预取状态机。
+            if (innerRunOutputBatchRowCount >
+                    INNER_RUN_SAFE_TAIL_BATCH_ROWS &&
+                remainingRows < innerRunOutputBatchRowCount &&
+                batchRows > INNER_RUN_SAFE_TAIL_BATCH_ROWS) {
+                batchRows = INNER_RUN_SAFE_TAIL_BATCH_ROWS;
+            }
 
             if (innerRunPipelineRowCount < batchRows) {
                 CopyInAndComputePipelinedScalarRowBatch<ScalarIsSelf>(

@@ -43,11 +43,13 @@ build identity 必须匹配 commit 与六个实际编译开关；summary 必须�
 experiment、case、dtype、kernel/key、元素数、blockDim、实际 profile 核数及
 五份原始 `PipeUtilization.csv` 路径。
 
-`--large` correctness 另含 FP16/FP32 的 key 12/13 专用形状。period
-13/14/15 分别强制执行完整 8 行逻辑批次和 5/6/7 行尾批次；outer=41 的形状
-强制 core range 从 period 中间开始或跨过 period 边界。Host 模型先断言这些
-形状在 40 核上保持 `batch_rows=8, pipeline_rows=4`，避免再次静默回退 r4。
-控制器在三次完整构建前还会执行一次 CANN 8.5 compile probe。
+`--large` correctness 另含 FP16/FP32 的 key 12/13 专用形状。首次真机运行
+发现 mono-r8 的 5 行尾批次不正确，因此完整 r8 保持稳态路径，不足 8 行的
+逻辑尾部固定拆为已验证的 `r4 + r1/r2/r3`；period 13/14/15 覆盖这些尾部，
+period 16 额外证明连续两个完整 r8 不会被修复误降级。outer=41 的形状强制
+core range 从 period 中间开始或跨过 period 边界。Host 模型先断言这些形状在
+40 核上保持 `batch_rows=8, pipeline_rows=4`，避免再次静默回退 r4。控制器
+在三次完整构建前还会执行一次 CANN 8.5 compile probe。
 
 instruction trace 固定为四份：`mono-r8` 与 `pipe-r8c4` 分别 trace short-run
 key 12、key 13。比较内容是下一 chunk MTE2 是否提前、当前 MTE3 是否与下一

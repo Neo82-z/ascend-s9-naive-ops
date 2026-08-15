@@ -186,7 +186,21 @@ LARGE_CASES = (
     # True logical-r8/physical-r4 coverage for key 12/13.  With outer=40,
     # run=17 and period=13/14/15, FP16 and FP32 both select blockDim=40 and
     # every core executes one complete 8-row batch followed by a 5/6/7-row
-    # tail.  outer=41 deliberately cuts core ranges through period boundaries.
+    # logical tail.  Device conservatively splits those tails as 4+1/2/3.
+    # period=16 proves that a second complete r8 batch remains on the fast
+    # path. outer=41 deliberately cuts core ranges through period boundaries.
+    MatrixCase(
+        "scalar-pipeline-self-two-full-r8",
+        (40, 16, 1),
+        (1, 16, 17),
+        (torch.float16, torch.float32),
+    ),
+    MatrixCase(
+        "scalar-pipeline-other-two-full-r8",
+        (1, 16, 17),
+        (40, 16, 1),
+        (torch.float16, torch.float32),
+    ),
     MatrixCase(
         "scalar-pipeline-self-tail5",
         (40, 13, 1),
