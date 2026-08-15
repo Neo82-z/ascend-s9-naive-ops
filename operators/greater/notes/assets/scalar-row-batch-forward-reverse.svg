@@ -1,0 +1,377 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 1380" role="img"
+     aria-labelledby="title desc">
+  <title id="title">Greater scalar-row batching forward and reverse pipeline comparison</title>
+  <desc id="desc">Four panels compare key 9 with key 12 and key 13 for short and long runs in forward and reverse experiment order. Scalar activity falls in every enabled path, but overlap falls as well. Key 12 short improves only in forward order and key 13 regresses.</desc>
+  <style>
+    svg {
+      --bg: #ffffff;
+      --fg: #172033;
+      --muted: #5f6b7a;
+      --grid: #d8dee8;
+      --mte2: #3b82f6;
+      --vec: #f59e0b;
+      --mte3: #10b981;
+      --scalar: #e11d48;
+      --off: 0.56;
+      --on: 0.90;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+        "Noto Sans CJK SC", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --bg: #10141c;
+        --fg: #f3f6fb;
+        --muted: #aab4c3;
+        --grid: #334155;
+        --mte2: #60a5fa;
+        --vec: #fbbf24;
+        --mte3: #34d399;
+        --scalar: #fb7185;
+      }
+    }
+    .background { fill: var(--bg); }
+    .title { fill: var(--fg); font-size: 27px; font-weight: 600; }
+    .subtitle, .legend, .axis, .note {
+      fill: var(--muted); font-size: 14px; font-weight: 400;
+    }
+    .panel-title { fill: var(--fg); font-size: 19px; font-weight: 600; }
+    .group { fill: var(--fg); font-size: 15px; font-weight: 600; }
+    .row { fill: var(--fg); font-size: 14px; font-weight: 400; }
+    .delta { fill: var(--fg); font-size: 15px; font-weight: 600; }
+    .value { fill: var(--fg); font-size: 13px; font-weight: 500; }
+    .inside {
+      fill: var(--fg); stroke: var(--bg); stroke-width: 4px;
+      paint-order: stroke; stroke-linejoin: round;
+      font-size: 12px; font-weight: 500;
+    }
+    .grid, .divider { stroke: var(--grid); stroke-width: 1; }
+    .mte2 { fill: var(--mte2); }
+    .vec { fill: var(--vec); }
+    .mte3 { fill: var(--mte3); }
+    .off { opacity: var(--off); }
+    .on { opacity: var(--on); }
+    .aiv { stroke: var(--fg); stroke-width: 3; }
+    .scalar { stroke: var(--scalar); stroke-width: 3; stroke-dasharray: 5 3; }
+    .summary-head { fill: var(--fg); font-size: 15px; font-weight: 600; }
+    .summary { fill: var(--fg); font-size: 14px; font-weight: 400; }
+  </style>
+
+  <rect class="background" width="1400" height="1380" />
+  <text class="title" x="24" y="38">Greater scalar-row batching · forward / reverse pipeline</text>
+  <text class="subtitle" x="24" y="64">CANN 8.5.0 · Ascend 910B · FP16 · 40 AIV · median of 5 profiles · batch rows 8</text>
+
+  <g aria-label="Legend">
+    <rect class="mte2 on" x="24" y="84" width="24" height="12" rx="2" />
+    <text class="legend" x="56" y="95">MTE2 active</text>
+    <rect class="vec on" x="169" y="84" width="24" height="12" rx="2" />
+    <text class="legend" x="201" y="95">VEC active</text>
+    <rect class="mte3 on" x="317" y="84" width="24" height="12" rx="2" />
+    <text class="legend" x="349" y="95">MTE3 active</text>
+    <line class="aiv" x1="466" y1="80" x2="466" y2="100" />
+    <text class="legend" x="478" y="95">AIV elapsed</text>
+    <line class="scalar" x1="590" y1="80" x2="590" y2="100" />
+    <text class="legend" x="602" y="95">Scalar active</text>
+    <text class="note" x="1376" y="95" text-anchor="end">Colored bars are cumulative lane-active time, not a serialized timeline.</text>
+  </g>
+
+  <!-- Panel 1: self scalar, short run. Short-run scale: 1 px = 1 us, x=310..1160. -->
+  <g aria-label="Self scalar short run key 9 versus key 12">
+    <text class="panel-title" x="24" y="132">Self scalar · short run 100 · key 9 → key 12</text>
+    <text class="axis" x="310" y="154">0</text>
+    <text class="axis" x="735" y="154" text-anchor="middle">425</text>
+    <text class="axis" x="1160" y="154" text-anchor="end">850 µs</text>
+    <line class="grid" x1="310" y1="160" x2="310" y2="356" />
+    <line class="grid" x1="735" y1="160" x2="735" y2="356" />
+    <line class="grid" x1="1160" y1="160" x2="1160" y2="356" />
+
+    <text class="group" x="24" y="181">Forward · OFF → ON</text>
+    <text class="delta" x="1376" y="181" text-anchor="end">Task −11.91% · overlap 1.331 → 1.267</text>
+    <text class="row" x="24" y="211">OFF · key9 · Task 627.5</text>
+    <g class="off">
+      <rect class="mte2" x="310" y="194" width="489.6" height="22" />
+      <rect class="vec" x="799.6" y="194" width="79.2" height="22" />
+      <rect class="mte3" x="878.8" y="194" width="239.9" height="22" />
+    </g>
+    <line class="aiv" x1="918.6" y1="190" x2="918.6" y2="220" />
+    <line class="scalar" x1="617.7" y1="190" x2="617.7" y2="220" />
+    <text class="inside" x="554.8" y="210" text-anchor="middle">MTE2 489.6</text>
+    <text class="inside" x="839.2" y="210" text-anchor="middle">79.2</text>
+    <text class="inside" x="998.7" y="210" text-anchor="middle">MTE3 239.9</text>
+    <text class="value" x="1127" y="210">Σ 808.7</text>
+
+    <text class="row" x="24" y="244">ON · key12 · Task 552.8</text>
+    <g class="on">
+      <rect class="mte2" x="310" y="227" width="385.6" height="22" />
+      <rect class="vec" x="695.6" y="227" width="79.2" height="22" />
+      <rect class="mte3" x="774.8" y="227" width="215.7" height="22" />
+    </g>
+    <line class="aiv" x1="846.4" y1="223" x2="846.4" y2="253" />
+    <line class="scalar" x1="432.1" y1="223" x2="432.1" y2="253" />
+    <text class="inside" x="502.8" y="243" text-anchor="middle">MTE2 385.6</text>
+    <text class="inside" x="735.2" y="243" text-anchor="middle">79.2</text>
+    <text class="inside" x="882.7" y="243" text-anchor="middle">MTE3 215.7</text>
+    <text class="value" x="999" y="243">Σ 680.5</text>
+
+    <line class="divider" x1="24" y1="264" x2="1376" y2="264" />
+    <text class="group" x="24" y="286">Reverse · ON → OFF</text>
+    <text class="delta" x="1376" y="286" text-anchor="end">Task +1.72% · overlap 1.338 → 1.252</text>
+    <text class="row" x="24" y="316">ON · key12 · Task 618.9</text>
+    <g class="on">
+      <rect class="mte2" x="310" y="299" width="426.0" height="22" />
+      <rect class="vec" x="736.0" y="299" width="79.2" height="22" />
+      <rect class="mte3" x="815.2" y="299" width="223.6" height="22" />
+    </g>
+    <line class="aiv" x1="898.9" y1="295" x2="898.9" y2="325" />
+    <line class="scalar" x1="432.3" y1="295" x2="432.3" y2="325" />
+    <text class="inside" x="523" y="315" text-anchor="middle">MTE2 426.0</text>
+    <text class="inside" x="775.6" y="315" text-anchor="middle">79.2</text>
+    <text class="inside" x="927" y="315" text-anchor="middle">MTE3 223.6</text>
+    <text class="value" x="1047" y="315">Σ 728.8</text>
+
+    <text class="row" x="24" y="349">OFF · key9 · Task 608.5</text>
+    <g class="off">
+      <rect class="mte2" x="310" y="332" width="476.7" height="22" />
+      <rect class="vec" x="786.7" y="332" width="79.2" height="22" />
+      <rect class="mte3" x="865.9" y="332" width="237.8" height="22" />
+    </g>
+    <line class="aiv" x1="902.8" y1="328" x2="902.8" y2="358" />
+    <line class="scalar" x1="617.3" y1="328" x2="617.3" y2="358" />
+    <text class="inside" x="548.4" y="348" text-anchor="middle">MTE2 476.7</text>
+    <text class="inside" x="826.3" y="348" text-anchor="middle">79.2</text>
+    <text class="inside" x="984.8" y="348" text-anchor="middle">MTE3 237.8</text>
+    <text class="value" x="1112" y="348">Σ 793.7</text>
+  </g>
+
+  <line class="divider" x1="24" y1="380" x2="1376" y2="380" />
+
+  <!-- Panel 2: other scalar, short run. -->
+  <g aria-label="Other scalar short run key 9 versus key 13">
+    <text class="panel-title" x="24" y="412">Other scalar · short run 100 · key 9 → key 13</text>
+    <text class="axis" x="310" y="434">0</text>
+    <text class="axis" x="735" y="434" text-anchor="middle">425</text>
+    <text class="axis" x="1160" y="434" text-anchor="end">850 µs</text>
+    <line class="grid" x1="310" y1="440" x2="310" y2="636" />
+    <line class="grid" x1="735" y1="440" x2="735" y2="636" />
+    <line class="grid" x1="1160" y1="440" x2="1160" y2="636" />
+
+    <text class="group" x="24" y="461">Forward · OFF → ON</text>
+    <text class="delta" x="1376" y="461" text-anchor="end">Task +13.09% · overlap 1.360 → 1.233</text>
+    <text class="row" x="24" y="491">OFF · key9 · Task 573.3</text>
+    <g class="off">
+      <rect class="mte2" x="310" y="474" width="438.0" height="22" />
+      <rect class="vec" x="748.0" y="474" width="79.2" height="22" />
+      <rect class="mte3" x="827.2" y="474" width="241.4" height="22" />
+    </g>
+    <line class="aiv" x1="867.7" y1="470" x2="867.7" y2="500" />
+    <line class="scalar" x1="617.2" y1="470" x2="617.2" y2="500" />
+    <text class="inside" x="529" y="490" text-anchor="middle">MTE2 438.0</text>
+    <text class="inside" x="787.6" y="490" text-anchor="middle">79.2</text>
+    <text class="inside" x="947.9" y="490" text-anchor="middle">MTE3 241.4</text>
+    <text class="value" x="1077" y="490">Σ 758.5</text>
+
+    <text class="row" x="24" y="524">ON · key13 · Task 648.4</text>
+    <g class="on">
+      <rect class="mte2" x="310" y="507" width="500.4" height="22" />
+      <rect class="vec" x="810.4" y="507" width="79.2" height="22" />
+      <rect class="mte3" x="889.6" y="507" width="200.8" height="22" />
+    </g>
+    <line class="aiv" x1="939.9" y1="503" x2="939.9" y2="533" />
+    <line class="scalar" x1="434.9" y1="503" x2="434.9" y2="533" />
+    <text class="inside" x="560.2" y="523" text-anchor="middle">MTE2 500.4</text>
+    <text class="inside" x="850" y="523" text-anchor="middle">79.2</text>
+    <text class="inside" x="990" y="523" text-anchor="middle">MTE3 200.8</text>
+    <text class="value" x="1099" y="523">Σ 780.4</text>
+
+    <line class="divider" x1="24" y1="544" x2="1376" y2="544" />
+    <text class="group" x="24" y="566">Reverse · ON → OFF</text>
+    <text class="delta" x="1376" y="566" text-anchor="end">Task +3.36% · overlap 1.327 → 1.226</text>
+    <text class="row" x="24" y="596">ON · key13 · Task 669.7</text>
+    <g class="on">
+      <rect class="mte2" x="310" y="579" width="504.1" height="22" />
+      <rect class="vec" x="814.1" y="579" width="79.2" height="22" />
+      <rect class="mte3" x="893.3" y="579" width="216.6" height="22" />
+    </g>
+    <line class="aiv" x1="960.3" y1="575" x2="960.3" y2="605" />
+    <line class="scalar" x1="434.9" y1="575" x2="434.9" y2="605" />
+    <text class="inside" x="562.1" y="595" text-anchor="middle">MTE2 504.1</text>
+    <text class="inside" x="853.7" y="595" text-anchor="middle">79.2</text>
+    <text class="inside" x="1001.6" y="595" text-anchor="middle">MTE3 216.6</text>
+    <text class="value" x="1119" y="595">Σ 799.9</text>
+
+    <text class="row" x="24" y="629">OFF · key9 · Task 647.9</text>
+    <g class="off">
+      <rect class="mte2" x="310" y="612" width="509.7" height="22" />
+      <rect class="vec" x="819.7" y="612" width="79.2" height="22" />
+      <rect class="mte3" x="898.9" y="612" width="244.3" height="22" />
+    </g>
+    <line class="aiv" x1="938.1" y1="608" x2="938.1" y2="638" />
+    <line class="scalar" x1="617.7" y1="608" x2="617.7" y2="638" />
+    <text class="inside" x="564.9" y="628" text-anchor="middle">MTE2 509.7</text>
+    <text class="inside" x="859.3" y="628" text-anchor="middle">79.2</text>
+    <text class="inside" x="1021.1" y="628" text-anchor="middle">MTE3 244.3</text>
+    <text class="value" x="1152" y="628">Σ 833.2</text>
+  </g>
+
+  <line class="divider" x1="24" y1="660" x2="1376" y2="660" />
+
+  <!-- Panel 3: self scalar, long run. Long-run scale x=310 + value*12.142857. -->
+  <g aria-label="Self scalar long run key 9 versus key 12">
+    <text class="panel-title" x="24" y="692">Self scalar · long run 3000 · key 9 → key 12</text>
+    <text class="axis" x="310" y="714">0</text>
+    <text class="axis" x="735" y="714" text-anchor="middle">35</text>
+    <text class="axis" x="1160" y="714" text-anchor="end">70 µs</text>
+    <line class="grid" x1="310" y1="720" x2="310" y2="916" />
+    <line class="grid" x1="735" y1="720" x2="735" y2="916" />
+    <line class="grid" x1="1160" y1="720" x2="1160" y2="916" />
+
+    <text class="group" x="24" y="741">Forward · OFF → ON</text>
+    <text class="delta" x="1376" y="741" text-anchor="end">Task −0.76% · overlap 1.308 → 1.205</text>
+    <text class="row" x="24" y="771">OFF · key9 · Task 50.3</text>
+    <g class="off">
+      <rect class="mte2" x="310" y="754" width="456.1" height="22" />
+      <rect class="vec" x="766.1" y="754" width="62.2" height="22" />
+      <rect class="mte3" x="828.3" y="754" width="238.6" height="22" />
+    </g>
+    <line class="aiv" x1="890.1" y1="750" x2="890.1" y2="780" />
+    <line class="scalar" x1="467.9" y1="750" x2="467.9" y2="780" />
+    <text class="inside" x="538" y="770" text-anchor="middle">MTE2 37.6</text>
+    <text class="inside" x="947.6" y="770" text-anchor="middle">MTE3 19.6</text>
+    <text class="value" x="1076" y="770">Σ 62.3</text>
+
+    <text class="row" x="24" y="804">ON · key12 · Task 49.9</text>
+    <g class="on">
+      <rect class="mte2" x="310" y="787" width="454.8" height="22" />
+      <rect class="vec" x="764.8" y="787" width="59.6" height="22" />
+      <rect class="mte3" x="824.4" y="787" width="169.5" height="22" />
+    </g>
+    <line class="aiv" x1="877.2" y1="783" x2="877.2" y2="813" />
+    <line class="scalar" x1="393.3" y1="783" x2="393.3" y2="813" />
+    <text class="inside" x="537.4" y="803" text-anchor="middle">MTE2 37.5</text>
+    <text class="inside" x="909.2" y="803" text-anchor="middle">MTE3 14.0</text>
+    <text class="value" x="1003" y="803">Σ 56.3</text>
+
+    <line class="divider" x1="24" y1="824" x2="1376" y2="824" />
+    <text class="group" x="24" y="846">Reverse · ON → OFF</text>
+    <text class="delta" x="1376" y="846" text-anchor="end">Task −1.38% · overlap 1.306 → 1.205</text>
+    <text class="row" x="24" y="876">ON · key12 · Task 50.1</text>
+    <g class="on">
+      <rect class="mte2" x="310" y="859" width="459.7" height="22" />
+      <rect class="vec" x="769.7" y="859" width="59.6" height="22" />
+      <rect class="mte3" x="829.3" y="859" width="175.3" height="22" />
+    </g>
+    <line class="aiv" x1="886.2" y1="855" x2="886.2" y2="885" />
+    <line class="scalar" x1="396.7" y1="855" x2="396.7" y2="885" />
+    <text class="inside" x="539.8" y="875" text-anchor="middle">MTE2 37.9</text>
+    <text class="inside" x="917" y="875" text-anchor="middle">MTE3 14.4</text>
+    <text class="value" x="1014" y="875">Σ 57.2</text>
+
+    <text class="row" x="24" y="909">OFF · key9 · Task 50.8</text>
+    <g class="off">
+      <rect class="mte2" x="310" y="892" width="464.1" height="22" />
+      <rect class="vec" x="774.1" y="892" width="62.2" height="22" />
+      <rect class="mte3" x="836.3" y="892" width="240.3" height="22" />
+    </g>
+    <line class="aiv" x1="897.5" y1="888" x2="897.5" y2="918" />
+    <line class="scalar" x1="471.7" y1="888" x2="471.7" y2="918" />
+    <text class="inside" x="542" y="908" text-anchor="middle">MTE2 38.2</text>
+    <text class="inside" x="956.5" y="908" text-anchor="middle">MTE3 19.8</text>
+    <text class="value" x="1086" y="908">Σ 63.1</text>
+  </g>
+
+  <line class="divider" x1="24" y1="940" x2="1376" y2="940" />
+
+  <!-- Panel 4: other scalar, long run. -->
+  <g aria-label="Other scalar long run key 9 versus key 13">
+    <text class="panel-title" x="24" y="972">Other scalar · long run 3000 · key 9 → key 13</text>
+    <text class="axis" x="310" y="994">0</text>
+    <text class="axis" x="735" y="994" text-anchor="middle">35</text>
+    <text class="axis" x="1160" y="994" text-anchor="end">70 µs</text>
+    <line class="grid" x1="310" y1="1000" x2="310" y2="1196" />
+    <line class="grid" x1="735" y1="1000" x2="735" y2="1196" />
+    <line class="grid" x1="1160" y1="1000" x2="1160" y2="1196" />
+
+    <text class="group" x="24" y="1021">Forward · OFF → ON</text>
+    <text class="delta" x="1376" y="1021" text-anchor="end">Task 0.00% · overlap 1.313 → 1.213</text>
+    <text class="row" x="24" y="1051">OFF · key9 · Task 49.6</text>
+    <g class="off">
+      <rect class="mte2" x="310" y="1034" width="460.7" height="22" />
+      <rect class="vec" x="770.7" y="1034" width="62.2" height="22" />
+      <rect class="mte3" x="832.9" y="1034" width="234.6" height="22" />
+    </g>
+    <line class="aiv" x1="887.9" y1="1030" x2="887.9" y2="1060" />
+    <line class="scalar" x1="468.1" y1="1030" x2="468.1" y2="1060" />
+    <text class="inside" x="540.4" y="1050" text-anchor="middle">MTE2 37.9</text>
+    <text class="inside" x="950.2" y="1050" text-anchor="middle">MTE3 19.3</text>
+    <text class="value" x="1077" y="1050">Σ 62.4</text>
+
+    <text class="row" x="24" y="1084">ON · key13 · Task 49.6</text>
+    <g class="on">
+      <rect class="mte2" x="310" y="1067" width="455.3" height="22" />
+      <rect class="vec" x="765.3" y="1067" width="59.6" height="22" />
+      <rect class="mte3" x="824.9" y="1067" width="170.7" height="22" />
+    </g>
+    <line class="aiv" x1="876.9" y1="1063" x2="876.9" y2="1093" />
+    <line class="scalar" x1="396.7" y1="1063" x2="396.7" y2="1093" />
+    <text class="inside" x="537.7" y="1083" text-anchor="middle">MTE2 37.5</text>
+    <text class="inside" x="910.2" y="1083" text-anchor="middle">MTE3 14.1</text>
+    <text class="value" x="1005" y="1083">Σ 56.5</text>
+
+    <line class="divider" x1="24" y1="1104" x2="1376" y2="1104" />
+    <text class="group" x="24" y="1126">Reverse · ON → OFF</text>
+    <text class="delta" x="1376" y="1126" text-anchor="end">Task +10.55% · overlap 1.333 → 1.194</text>
+    <text class="row" x="24" y="1156">ON · key13 · Task 49.5</text>
+    <g class="on">
+      <rect class="mte2" x="310" y="1139" width="455.4" height="22" />
+      <rect class="vec" x="765.4" y="1139" width="59.6" height="22" />
+      <rect class="mte3" x="825" y="1139" width="163.3" height="22" />
+    </g>
+    <line class="aiv" x1="878.1" y1="1135" x2="878.1" y2="1165" />
+    <line class="scalar" x1="398.3" y1="1135" x2="398.3" y2="1165" />
+    <text class="inside" x="537.7" y="1155" text-anchor="middle">MTE2 37.5</text>
+    <text class="inside" x="906.6" y="1155" text-anchor="middle">MTE3 13.5</text>
+    <text class="value" x="998" y="1155">Σ 55.9</text>
+
+    <text class="row" x="24" y="1189">OFF · key9 · Task 44.7</text>
+    <g class="off">
+      <rect class="mte2" x="310" y="1172" width="412.3" height="22" />
+      <rect class="vec" x="722.3" y="1172" width="62.2" height="22" />
+      <rect class="mte3" x="784.5" y="1172" width="220.4" height="22" />
+    </g>
+    <line class="aiv" x1="829.1" y1="1168" x2="829.1" y2="1198" />
+    <line class="scalar" x1="467.5" y1="1168" x2="467.5" y2="1198" />
+    <text class="inside" x="516.2" y="1188" text-anchor="middle">MTE2 34.0</text>
+    <text class="inside" x="894.7" y="1188" text-anchor="middle">MTE3 18.2</text>
+    <text class="value" x="1014" y="1188">Σ 57.2</text>
+  </g>
+
+  <line class="divider" x1="24" y1="1220" x2="1376" y2="1220" />
+
+  <g aria-label="Order-balanced task summary">
+    <text class="summary-head" x="24" y="1250">Pattern</text>
+    <text class="summary-head" x="650" y="1250" text-anchor="end">Forward</text>
+    <text class="summary-head" x="810" y="1250" text-anchor="end">Reverse</text>
+    <text class="summary-head" x="980" y="1250" text-anchor="end">Balanced</text>
+    <text class="summary-head" x="1040" y="1250">Decision</text>
+    <line class="divider" x1="24" y1="1260" x2="1376" y2="1260" />
+
+    <text class="summary" x="24" y="1286">key12 · run 100</text>
+    <text class="summary" x="650" y="1286" text-anchor="end">−11.91%</text>
+    <text class="summary" x="810" y="1286" text-anchor="end">+1.72%</text>
+    <text class="summary" x="980" y="1286" text-anchor="end">−5.34%</text>
+    <text class="summary" x="1040" y="1286">Unstable · reject</text>
+
+    <text class="summary" x="24" y="1312">key13 · run 100</text>
+    <text class="summary" x="650" y="1312" text-anchor="end">+13.09%</text>
+    <text class="summary" x="810" y="1312" text-anchor="end">+3.36%</text>
+    <text class="summary" x="980" y="1312" text-anchor="end">+8.12%</text>
+    <text class="summary" x="1040" y="1312">Regresses · reject</text>
+
+    <text class="summary" x="24" y="1338">key12 / key13 · run 3000</text>
+    <text class="summary" x="650" y="1338" text-anchor="end">−0.76% / 0.00%</text>
+    <text class="summary" x="810" y="1338" text-anchor="end">−1.38% / +10.55%</text>
+    <text class="summary" x="980" y="1338" text-anchor="end">−1.07% / +5.14%</text>
+    <text class="summary" x="1040" y="1338">Neutral / regresses</text>
+
+    <text class="note" x="24" y="1365">Source: controllers 20260814T163839Z-p6601 and 20260815T032332Z-p24061 · 140 raw PipeUtilization.csv files · archive SHA256 6c9fdfed…24ff3e.</text>
+  </g>
+</svg>

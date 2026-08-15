@@ -50,8 +50,10 @@ fallback。INNER_RUN 的逐函数契约、真机门禁与当前待验证实验�
 
 最后一层有整数除法、取模和 scalar GM 访问，目标是覆盖未知 OJ case，并不是
 最终性能实现。不兼容的 shape、超过 8 维的输入以及未支持的 dtype 会由 host
-tiling 明确拒绝。key 12/13 scalar-row batching 仍是待 CANN 8.5.0/910B
-A/B 的实验路径，不能从本地模型或静态 UB 预算推断提速。
+tiling 明确拒绝。key 12/13 scalar-row batching 已完成 CANN 8.5.0/910B
+正反序 A/B：Scalar 工作稳定下降，但当前八行实现的 Task 门槛失败并保持
+默认 OFF；完整证据和流水解释见
+[`notes/scalar-row-batch-forward-reverse.md`](notes/scalar-row-batch-forward-reverse.md)。
 
 在上机前可先报告一个 shape pair 的规范化 stride 模式和拒绝原因：
 

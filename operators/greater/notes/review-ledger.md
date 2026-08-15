@@ -13,8 +13,10 @@ case 全正确，总耗时 `1214.14 us`。
 [`double-buffer-ab-f36b4b6.md`](double-buffer-ab-f36b4b6.md)。
 反序复验、四份固定 instruction trace 和 Case2 key 分流契约记录在
 [`double-buffer-reverse-trace-plan.md`](double-buffer-reverse-trace-plan.md)。
-scalar-row batching 的正序五次数据、证据身份、流水字段图和拒绝决定归档在
-[`scalar-row-batch-forward-3b52ccb.md`](scalar-row-batch-forward-3b52ccb.md)。
+scalar-row batching 的正序快照保存在
+[`scalar-row-batch-forward-3b52ccb.md`](scalar-row-batch-forward-3b52ccb.md)；
+完整正反序数据、140 份原始 Pipe 复核、流水图和最终拒绝决定归档在
+[`scalar-row-batch-forward-reverse.md`](scalar-row-batch-forward-reverse.md)。
 
 ## 当前结论
 
@@ -68,12 +70,12 @@ scalar-row batching 的正序五次数据、证据身份、流水字段图和拒
   MTE2 和二维 MTE3。`[2024,30,1]` vs `[1,30,100]` 的 Host 模型把每核
   估算 row queue lifecycle 从 `1518` 降到 `203`（计入 period 边界），
   静态 UB 为 `3648B`；
-  CANN 8.5.0 / 910B 正序 A/B 的两组完整 matrix 均为 `360/360`；四个候选
-  Scalar mean 全部下降约 `45%..60%`，说明批行机制确实减少了队列生命周期。
-  但 short-run key 12 Task 下降 `11.91%` 的同时，镜像 key 13 Task 回退
-  `13.09%`，其 MTE2 mean 上升 `14.26%` 且 stage overlap 变差；两个 long-run
-  Task 仅持平。因此自动规则拒绝组合候选，正式配置继续 `db1-rb0`。当前证据
-  只有 `OFF -> ON`，key 12 的收益仍须反序确认，不能提前进入提交包。
+  CANN 8.5.0 / 910B 正反序四个状态的完整 matrix 均为 `360/360`；四个候选
+  Scalar mean 在两个顺序中都下降约 `44%..60%`，说明批行机制确实减少了
+  队列生命周期。但所有候选的 stage overlap 也在两个顺序中下降。short-run
+  key 12 的 Task 正序 `-11.91%`、反序 `+1.72%`，收益不能复现；key 13 两轮
+  分别回退 `13.09%/3.36%`。两轮自动规则均拒绝组合候选，正式配置继续
+  `db1-rb0`；当前 r8 路径不得进入提交包。
 
 ## 第一轮：逐函数契约与审查
 
@@ -191,7 +193,7 @@ TQue 表达 MTE2 -> Vector 依赖。外层 step 为 0 时连续输入可跨多�
 `--cce-auto-sync` 生成的同步；必须从 save-temp/instruction trace 检查，不能
 仅凭源码推断已流水化。
 
-### Device / key 12/13 scalar-row batching（正序已拒绝，待反序诊断）
+### Device / key 12/13 scalar-row batching（正反序已拒绝）
 
 契约：只接受 FP16/FP32、单 segment、period 至少 4 行、每核至少 4 行，且
 effective row step 精确为 `scalar=1`、`contiguous=innerRunLength` 的模式。
@@ -204,13 +206,12 @@ mask/select 临时区，最后由已有 `CopyOutRows` 一次搬出多行。key 1
 同一个布尔模板实现对称方向，未复制两套调度循环。
 
 真机结果：二维 MTE2 能在 CANN 8.5.0 编译，尾批与五 dtype matrix 全部通过；
-候选 core spread 最大 `11.30%`。正序 key 12/13 的 Scalar mean 分别显著下降，
-但 key 13 short 的 MTE2 mean 上升 `14.26%`、overlap 从 `1.360` 降到
-`1.233`，使 Task 回退 `13.09%`；首个 key 9 control 也以 `1.000 us` 绝对差
-超过 3% 相对门槛。自动规则正确选择 feature OFF。代码上的首个待证假设是
-key 12 先提交 scalar-strip MTE2，而 key 13 先提交二维连续 MTE2，且对应的
-EnQue/DeQue 顺序相反；必须先做反序与同核 trace，不能仅凭 PipeUtilization
-直接改代码。
+正反序候选 core spread 最大 `11.30%`。四个候选在两个顺序中都显著减少
+Scalar mean，却也一致降低 `stage sum / AIV mean`；当前八行实现减少总工作
+但把依赖粗化为整批 MTE2 -> 整批 Vector -> 整批 MTE3。key 12 short 只有
+正序 MTE2 降幅足以覆盖 overlap 损失，反序 Task 回退 `1.72%`；key 13 两轮
+均回退。首要诊断从单独的 operand copy 顺序上移到 batch 粒度与 batch 级
+流水；先做同核 trace，再比较 r4/r8，不能直接增加新的双缓冲复杂度。
 
 ### Device / `ProcessBatchedMte3ScalarRows` 与 `CopyOutRows`
 
@@ -281,10 +282,10 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
    temp、RUN/安装文件 SHA256 和实际加载路径，等待官方 Case2--5 返回。
 5. 最终五个官方 case 都正确且总耗时低于 `1214.14 us` 才完成冲榜门禁；
    Case2 的实际 `Greater_<key>` 决定 trace 和下一条优化路径。
-6. scalar-row-batch 先按 `OFF -> ON` 独立 build/install、完整 `--large` 与
-   五次 profile，再按 `ON -> OFF` 反序。只有两轮均命中 `9 -> 12/13`，四个
-   候选 Task/Scalar mean 同降且 control 门槛通过，才进入 instruction trace
-   或 submission；否则保留 reporter 和 key 9 fallback，关闭新 feature。
+6. scalar-row-batch 已完成 `OFF -> ON` 与 `ON -> OFF`：两轮均正确命中
+   `9 -> 12/13` 且 Scalar mean 同降，但 Task 门槛失败，feature 保持 OFF。
+   下一步 trace 只用于解释 overlap 损失和决定是否测试 r4，不改变当前拒绝
+   结论；任何后续候选都必须重新通过完整正反序门禁才能进入 submission。
 
 ## 工具链与证据链
 
