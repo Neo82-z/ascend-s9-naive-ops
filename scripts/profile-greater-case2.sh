@@ -7,9 +7,14 @@ profile_suite="case2"
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 experiment_label="${ASCEND_S9_EXPERIMENT_LABEL:-default-${timestamp}-p$$}"
 profile_repeats="${ASCEND_S9_PROFILE_REPEATS:-5}"
+profile_warmup="${ASCEND_S9_PROFILE_WARMUP:-5}"
+profile_iterations=1
+profile_range="${ASCEND_S9_PROFILE_RANGE:-ascend_s9_timed}"
+profile_protocol="greater-msprof-mstx-v1"
+expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--suite case2|inner-run|pipeline|balance|core|mte3|double-buffer]" \
+  echo "usage: $0 --case-dir PATH [--suite smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer]" \
     >&2
 }
 
@@ -43,22 +48,238 @@ if [[ ! "${profile_repeats}" =~ ^[1-9][0-9]*$ || \
   echo "ASCEND_S9_PROFILE_REPEATS must be in [1, 20]" >&2
   exit 2
 fi
+if [[ ! "${profile_warmup}" =~ ^[1-9][0-9]*$ || \
+      "${profile_warmup}" -gt 100 ]]; then
+  echo "ASCEND_S9_PROFILE_WARMUP must be in [1, 100]" >&2
+  exit 2
+fi
+if [[ ! "${profile_range}" =~ ^[A-Za-z0-9_]+$ ]]; then
+  echo "ASCEND_S9_PROFILE_RANGE may contain only A-Z, a-z, 0-9, and _" >&2
+  exit 2
+fi
+if [[ -z "${expected_physical_soc}" ]]; then
+  echo "set ASCEND_S9_EXPECTED_PHYSICAL_SOC explicitly (for example Ascend910B4)" >&2
+  exit 2
+fi
 case "${profile_suite}" in
-  case2|inner-run|pipeline|balance|core|mte3|double-buffer) ;;
+  smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer) ;;
   *)
     usage
     exit 2
     ;;
 esac
 
+# shellcheck disable=SC1091
+source "${repo_root}/scripts/select-case-extension.sh" "${case_dir}"
+
+required_build_vars=(
+  ASCEND_S9_EXPERIMENT_LABEL
+  ASCEND_S9_EXPERIMENT_BUILD_DIR
+  ASCEND_S9_EXPERIMENT_RUN_FILE
+  ASCEND_S9_LOCAL_OPP_ROOT
+  ASCEND_S9_BUILD_IDENTITY
+  ASCEND_S9_BUILD_DEVICE_IDENTITY
+  ASCEND_S9_BUILD_COMMIT
+  ASCEND_S9_BUILD_INSTALLED_HASHES
+  ASCEND_S9_BUILD_IDENTITY_SHA256
+  ASCEND_S9_BUILD_DEVICE_IDENTITY_SHA256
+  ASCEND_S9_BUILD_INSTALLED_HASHES_SHA256
+  ASCEND_S9_EXPERIMENT_RUN_SHA256
+  ASCEND_S9_BUILD_INSTALLED_FILE_COUNT
+  ASCEND_S9_BUILD_INSTALLED_TREE_FINGERPRINT
+)
+for required_var in "${required_build_vars[@]}"; do
+  if [[ -z "${!required_var:-}" ]]; then
+    echo "${required_var} is missing; source a newly generated experiment.env" >&2
+    exit 1
+  fi
+done
+for required_file in \
+  "${ASCEND_S9_EXPERIMENT_RUN_FILE}" \
+  "${ASCEND_S9_BUILD_IDENTITY}" \
+  "${ASCEND_S9_BUILD_DEVICE_IDENTITY}" \
+  "${ASCEND_S9_BUILD_INSTALLED_HASHES}"; do
+  if [[ ! -f "${required_file}" ]]; then
+    echo "build provenance file is missing: ${required_file}" >&2
+    exit 1
+  fi
+done
+if [[ ! -d "${ASCEND_S9_EXPERIMENT_BUILD_DIR}" || \
+      ! -d "${ASCEND_S9_LOCAL_OPP_ROOT}" ]]; then
+  echo "experiment build or installed OPP directory is missing" >&2
+  exit 1
+fi
+python3 - \
+  "${ASCEND_S9_BUILD_IDENTITY}" \
+  "${ASCEND_S9_BUILD_IDENTITY_SHA256}" \
+  "${ASCEND_S9_BUILD_DEVICE_IDENTITY}" \
+  "${ASCEND_S9_BUILD_DEVICE_IDENTITY_SHA256}" \
+  "${ASCEND_S9_BUILD_INSTALLED_HASHES}" \
+  "${ASCEND_S9_BUILD_INSTALLED_HASHES_SHA256}" \
+  "${ASCEND_S9_EXPERIMENT_RUN_FILE}" \
+  "${ASCEND_S9_EXPERIMENT_RUN_SHA256}" <<'PY'
+import hashlib
+import re
+import sys
+from pathlib import Path
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+for path_value, expected in zip(sys.argv[1::2], sys.argv[2::2]):
+    if not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise SystemExit(f"invalid recorded SHA-256 for {path_value}: {expected!r}")
+    actual = sha256_file(Path(path_value))
+    if actual != expected:
+        raise SystemExit(
+            f"build provenance hash mismatch for {path_value}: "
+            f"{actual} != {expected}"
+        )
+print("build_provenance_hashes=match")
+PY
+expected_local_opp="${ASCEND_S9_EXPERIMENT_BUILD_DIR}/installed-opp"
+if [[ "$(realpath "${ASCEND_S9_LOCAL_OPP_ROOT}")" != \
+      "$(realpath "${expected_local_opp}")" ]]; then
+  echo "ASCEND_S9_LOCAL_OPP_ROOT is not the OPP installed by this build" >&2
+  exit 1
+fi
+current_commit="$(git -C "${repo_root}" rev-parse --verify HEAD 2>/dev/null || true)"
+if [[ -z "${current_commit}" || \
+      "${current_commit}" != "${ASCEND_S9_BUILD_COMMIT}" ]]; then
+  echo "current HEAD does not match the experiment build commit" >&2
+  exit 1
+fi
+if [[ -n "$(git -C "${repo_root}" status --porcelain --untracked-files=no)" ]]; then
+  echo "tracked worktree must be clean for a verified profile" >&2
+  exit 1
+fi
+if [[ -n "$(git -C "${repo_root}" status --porcelain --untracked-files=all -- \
+  CMakeLists.txt CMakePresets.json \
+  operators/greater/CMakeLists.txt \
+  operators/greater/op_host operators/greater/op_kernel)" ]]; then
+  echo "untracked Greater build inputs invalidate the build/profile binding" >&2
+  exit 1
+fi
+python3 - \
+  "${ASCEND_S9_BUILD_IDENTITY}" \
+  "${ASCEND_S9_BUILD_COMMIT}" \
+  "${ASCEND_S9_EXPERIMENT_LABEL}" \
+  "${ASCEND_S9_EXPERIMENT_BUILD_DIR}" \
+  "${ASCEND_S9_EXPERIMENT_RUN_FILE}" \
+  "${ASCEND_S9_LOCAL_OPP_ROOT}" \
+  "${ASCEND_S9_BUILD_DEVICE_IDENTITY}" \
+  "${ASCEND_S9_BUILD_INSTALLED_HASHES}" \
+  "${ASCEND_S9_EXPERIMENT_RUN_SHA256}" \
+  "${ASCEND_S9_BUILD_DEVICE_IDENTITY_SHA256}" \
+  "${ASCEND_S9_BUILD_INSTALLED_HASHES_SHA256}" \
+  "${ASCEND_S9_BUILD_INSTALLED_FILE_COUNT}" \
+  "${ASCEND_S9_BUILD_INSTALLED_TREE_FINGERPRINT}" <<'PY'
+import sys
+from pathlib import Path
+
+identity_path = Path(sys.argv[1])
+expected = {
+    "commit": sys.argv[2],
+    "experiment": sys.argv[3],
+    "build_dir": str(Path(sys.argv[4]).resolve()),
+    "run_file": str(Path(sys.argv[5]).resolve()),
+    "install_root": str(Path(sys.argv[6]).resolve()),
+    "device_identity": str(Path(sys.argv[7]).resolve()),
+    "installed_hashes": str(Path(sys.argv[8]).resolve()),
+    "run_file_sha256": sys.argv[9],
+    "device_identity_sha256": sys.argv[10],
+    "installed_hashes_sha256": sys.argv[11],
+    "installed_file_count": sys.argv[12],
+    "installed_tree_fingerprint": sys.argv[13],
+}
+values: dict[str, list[str]] = {}
+for line in identity_path.read_text(encoding="utf-8").splitlines():
+    if "=" not in line:
+        continue
+    key, value = line.split("=", 1)
+    values.setdefault(key, []).append(value)
+for key, expected_value in expected.items():
+    observed = values.get(key, [])
+    if len(observed) != 1:
+        raise SystemExit(
+            f"build identity must contain exactly one {key}: {observed}"
+        )
+    actual_value = observed[0]
+    if key in {
+        "build_dir",
+        "run_file",
+        "install_root",
+        "device_identity",
+        "installed_hashes",
+    }:
+        actual_value = str(Path(actual_value).resolve())
+    if actual_value != expected_value:
+        raise SystemExit(
+            f"build identity {key} mismatch: {actual_value!r} != {expected_value!r}"
+        )
+print("experiment_env_binding=match")
+PY
+
+selected_build_cann_root=$(python3 - \
+  "${ASCEND_S9_BUILD_DEVICE_IDENTITY}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+identity = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+print(identity["cann_root"])
+PY
+)
+# shellcheck disable=SC1091
+source "${repo_root}/scripts/select-strict-cann-environment.sh" \
+  "${selected_build_cann_root}"
 "${repo_root}/scripts/doctor.sh" --device
 
 if ! command -v msprof >/dev/null 2>&1; then
   echo "msprof was not found in PATH" >&2
   exit 1
 fi
+msprof_help="$(msprof op --help 2>&1 || true)"
+if ! grep -q -- '--mstx-include' <<< "${msprof_help}"; then
+  echo "this msprof op does not expose --mstx-include; refusing an ambiguous profile" >&2
+  exit 1
+fi
+if ! grep -q -- '--warm-up' <<< "${msprof_help}"; then
+  echo "this msprof op does not expose --warm-up; refusing a drifting protocol" >&2
+  exit 1
+fi
+python3 - <<'PY'
+import mstx
 
-local_opp_root="${ASCEND_S9_LOCAL_OPP_ROOT:-${repo_root}/.local-opp}"
+if not callable(getattr(mstx, "range_start", None)):
+    raise SystemExit("mstx.range_start is unavailable in this Python environment")
+if not callable(getattr(mstx, "range_end", None)):
+    raise SystemExit("mstx.range_end is unavailable in this Python environment")
+print("mstx_python_api=ready")
+PY
+
+local_opp_root="${ASCEND_S9_LOCAL_OPP_ROOT}"
+installed_inventory_output=$(python3 \
+  "${repo_root}/scripts/verify-installed-artifacts.py" verify \
+  "${local_opp_root}" "${ASCEND_S9_BUILD_INSTALLED_HASHES}")
+echo "${installed_inventory_output}"
+installed_file_count=$(sed -n 's/^installed_file_count=//p' \
+  <<< "${installed_inventory_output}")
+installed_tree_fingerprint=$(sed -n 's/^installed_tree_fingerprint=//p' \
+  <<< "${installed_inventory_output}")
+if [[ "${installed_file_count}" != \
+        "${ASCEND_S9_BUILD_INSTALLED_FILE_COUNT}" || \
+      "${installed_tree_fingerprint}" != \
+        "${ASCEND_S9_BUILD_INSTALLED_TREE_FINGERPRINT}" ]]; then
+  echo "installed OPP inventory summary does not match experiment.env" >&2
+  exit 1
+fi
 custom_opp_env="${local_opp_root}/vendors/customize/bin/set_env.bash"
 if [[ ! -f "${custom_opp_env}" ]]; then
   echo "Greater custom OPP is not installed: ${custom_opp_env}" >&2
@@ -84,25 +305,87 @@ source "${custom_opp_env}"
 set -u
 export ASCEND_CUSTOM_OPP_PATH="${local_opp_root}/vendors/customize"
 
-custom_opapi=$(find "${local_opp_root}" -type f \
-  -path '*/op_api/lib/libcust_opapi.so' -print -quit)
-if [[ -z "${custom_opapi}" ]]; then
-  echo "libcust_opapi.so not found under ${local_opp_root}" >&2
+mapfile -t custom_opapis < <(find "${local_opp_root}" -type f \
+  -path '*/op_api/lib/libcust_opapi.so' -print | LC_ALL=C sort)
+if [[ "${#custom_opapis[@]}" -ne 1 ]]; then
+  echo "expected exactly one libcust_opapi.so under ${local_opp_root}; " \
+    "found ${#custom_opapis[@]}" >&2
   exit 1
 fi
+custom_opapi="${custom_opapis[0]}"
 export ASCEND_S9_CUSTOM_OPAPI="${custom_opapi}"
+custom_opapi_sha256=$(python3 - "${custom_opapi}" <<'PY'
+import hashlib
+import sys
+from pathlib import Path
+
+artifact = Path(sys.argv[1]).resolve()
+digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+print(digest)
+PY
+)
 
 profile_root="${repo_root}/profiles/greater/review-input/${experiment_label}/${profile_suite}-${timestamp}"
 summary_csv="${profile_root}/profile-summary.csv"
+if [[ -e "${profile_root}" ]]; then
+  echo "refusing to reuse profile output directory: ${profile_root}" >&2
+  exit 1
+fi
 mkdir -p "${profile_root}"
 
-commit="$(git -C "${repo_root}" rev-parse --verify HEAD 2>/dev/null || echo uncommitted)"
+identity_args=(
+  --output-dir "${profile_root}"
+  --build-dir "${ASCEND_S9_EXPERIMENT_BUILD_DIR}"
+)
+python3 "${repo_root}/scripts/capture_ascend_identity.py" \
+  "${identity_args[@]}" | tee "${profile_root}/device-identity.log"
+# Generated by capture_ascend_identity.py from validated, shell-quoted values.
+# shellcheck disable=SC1091
+source "${profile_root}/device-identity.env"
+
+python3 - \
+    "${ASCEND_S9_BUILD_DEVICE_IDENTITY}" \
+    "${ASCEND_S9_CAPTURED_IDENTITY_JSON}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+build_path, profile_path = map(Path, sys.argv[1:])
+build = json.loads(build_path.read_text(encoding="utf-8"))
+profile = json.loads(profile_path.read_text(encoding="utf-8"))
+fields = (
+    "device_mapping_status",
+    "physical_soc",
+    "physical_chip_version",
+    "pcie_bus_id",
+    "compile_target",
+    "cann_root",
+    "cann_version",
+    "cann_install_info_sha256",
+    "ops_version",
+    "ops_package_name",
+    "ops_install_info_sha256",
+    "ascend_opp_path",
+    "ccec_realpath",
+    "msprof_realpath",
+    "cmake_cache_sha256",
+    "asc_cmake_dir",
+    "driver_version",
+    "hardware_fingerprint",
+    "toolchain_fingerprint",
+)
+differences = {
+    field: (build.get(field), profile.get(field))
+    for field in fields
+    if build.get(field) != profile.get(field)
+}
+if differences:
+    raise SystemExit(f"build/profile identity mismatch: {differences}")
+print("build_profile_identity=match")
+PY
+
+commit="${current_commit}"
 state="clean"
-# Profile/build artifacts and old logs may legitimately be untracked.  The
-# identity gate cares whether the tracked source tree differs from commit.
-if [[ -n "$(git -C "${repo_root}" status --porcelain --untracked-files=no)" ]]; then
-  state="dirty"
-fi
 
 git -C "${repo_root}" status --short --untracked-files=all \
   > "${profile_root}/git-status.txt"
@@ -118,27 +401,74 @@ env | LC_ALL=C sort | awk -F= '
   echo "experiment=${experiment_label}"
   echo "suite=${profile_suite}"
   echo "profile_repeats=${profile_repeats}"
+  echo "profile_protocol=${profile_protocol}"
+  echo "profile_scope=mstx"
+  echo "profile_range=${profile_range}"
+  echo "application_warmup=${profile_warmup}"
+  echo "application_iterations=${profile_iterations}"
+  echo "msprof_replay_mode=kernel"
+  echo "msprof_warmup=0"
+  echo "selected_op_count=1"
+  echo "physical_soc=${ASCEND_S9_CAPTURED_PHYSICAL_SOC}"
+  echo "physical_chip_version=${ASCEND_S9_CAPTURED_CHIP_VERSION}"
+  echo "pcie_bus_id=${ASCEND_S9_CAPTURED_PCIE_BUS_ID}"
+  echo "npu_device_id=${ASCEND_S9_CAPTURED_DEVICE_ID}"
+  echo "npu_chip_id=${ASCEND_S9_CAPTURED_CHIP_ID}"
+  echo "device_mapping_status=${ASCEND_S9_CAPTURED_DEVICE_MAPPING_STATUS}"
+  echo "compile_target=${ASCEND_S9_CAPTURED_COMPILE_TARGET}"
+  echo "simulator_target=none"
+  echo "cann_version=${ASCEND_S9_CAPTURED_CANN_VERSION}"
+  echo "ops_version=${ASCEND_S9_CAPTURED_OPS_VERSION}"
+  echo "ops_package_name=${ASCEND_S9_CAPTURED_OPS_PACKAGE}"
+  echo "cann_root=${ASCEND_S9_CAPTURED_CANN_ROOT}"
+  echo "ascend_opp_path=${ASCEND_S9_CAPTURED_OPP_PATH}"
+  echo "removed_stale_cann_paths=${ASCEND_S9_CAPTURED_REMOVED_CANN_PATHS}"
+  echo "cann_install_info_sha256=${ASCEND_S9_CAPTURED_CANN_INFO_SHA256}"
+  echo "ops_install_info_sha256=${ASCEND_S9_CAPTURED_OPS_INFO_SHA256}"
+  echo "ccec_realpath=${ASCEND_S9_CAPTURED_CCEC_REALPATH}"
+  echo "msprof_realpath=${ASCEND_S9_CAPTURED_MSPROF_REALPATH}"
+  echo "driver_version=${ASCEND_S9_CAPTURED_DRIVER_VERSION}"
+  echo "hardware_fingerprint=${ASCEND_S9_CAPTURED_HARDWARE_FINGERPRINT}"
+  echo "toolchain_fingerprint=${ASCEND_S9_CAPTURED_TOOLCHAIN_FINGERPRINT}"
+  echo "device_identity=${ASCEND_S9_CAPTURED_IDENTITY_JSON}"
   echo "local_opp_root=${local_opp_root}"
   echo "custom_opapi=${custom_opapi}"
+  echo "custom_opapi_sha256=${custom_opapi_sha256}"
+  echo "installed_file_count=${installed_file_count}"
+  echo "installed_tree_fingerprint=${installed_tree_fingerprint}"
+  echo "case_extension=${ASCEND_S9_CASE_EXTENSION}"
+  echo "case_extension_sha256=${ASCEND_S9_CASE_EXTENSION_SHA256}"
+  echo "case_source_fingerprint=${ASCEND_S9_CASE_SOURCE_FINGERPRINT}"
+  echo "case_source_file_count=${ASCEND_S9_CASE_SOURCE_FILE_COUNT}"
+  echo "build_commit=${ASCEND_S9_BUILD_COMMIT}"
+  echo "build_identity=${ASCEND_S9_BUILD_IDENTITY}"
+  echo "build_device_identity=${ASCEND_S9_BUILD_DEVICE_IDENTITY}"
+  echo "build_installed_hashes=${ASCEND_S9_BUILD_INSTALLED_HASHES}"
+  echo "build_identity_sha256=${ASCEND_S9_BUILD_IDENTITY_SHA256}"
+  echo "build_device_identity_sha256=${ASCEND_S9_BUILD_DEVICE_IDENTITY_SHA256}"
+  echo "build_installed_hashes_sha256=${ASCEND_S9_BUILD_INSTALLED_HASHES_SHA256}"
+  echo "experiment_run_sha256=${ASCEND_S9_EXPERIMENT_RUN_SHA256}"
   echo "ASCEND_CUSTOM_OPP_PATH=${ASCEND_CUSTOM_OPP_PATH}"
 } > "${profile_root}/profile-identity.txt"
-if command -v sha256sum >/dev/null 2>&1; then
-  sha256sum "${custom_opapi}" > "${profile_root}/custom-opapi.sha256"
-fi
-if command -v npu-smi >/dev/null 2>&1; then
-  npu-smi info > "${profile_root}/npu-smi-info.txt" 2>&1 || true
-  npu-smi info -t common -i "${ASCEND_S9_DEVICE_ID:-0}" \
-    > "${profile_root}/npu-smi-common.txt" 2>&1 || true
-  npu-smi info -t board -i "${ASCEND_S9_DEVICE_ID:-0}" \
-    > "${profile_root}/npu-smi-board.txt" 2>&1 || true
-fi
-
+printf '%s  %s\n' "${custom_opapi_sha256}" "${custom_opapi}" \
+  > "${profile_root}/custom-opapi.sha256"
+mkdir -p "${profile_root}/build-provenance"
+cp "${ASCEND_S9_BUILD_IDENTITY}" \
+  "${profile_root}/build-provenance/build-identity.txt"
+cp "${ASCEND_S9_BUILD_DEVICE_IDENTITY}" \
+  "${profile_root}/build-provenance/device-identity.json"
+cp "${ASCEND_S9_BUILD_INSTALLED_HASHES}" \
+  "${profile_root}/build-provenance/installed-files.sha256"
 specs=(
   "fp16-row-3000-candidate|row-2024x3000|float16"
   "fp16-row-3008-flat|row-aligned-2024x3008|float16"
   "int32-same-3000|same-2024x3000|int32"
 )
-if [[ "${profile_suite}" == "inner-run" ]]; then
+if [[ "${profile_suite}" == "smoke" ]]; then
+  specs=(
+    "fp16-profile-gate-smoke|two-sided-40x3072|float16"
+  )
+elif [[ "${profile_suite}" == "inner-run" ]]; then
   specs=(
     "fp16-self-scalar-3000|two-sided-2024x3000|float16"
     "fp16-other-scalar-3000|reverse-two-sided-2024x3000|float16"
@@ -203,7 +533,11 @@ fi
 
 for spec in "${specs[@]}"; do
   IFS='|' read -r label benchmark_case dtype <<<"${spec}"
-  application="python3 ${repo_root}/operators/greater/tests/benchmark_large_shapes.py --case ${benchmark_case} --dtype ${dtype} --warmup 0 --iterations 1"
+  application="python3 ${repo_root}/operators/greater/tests/benchmark_large_shapes.py"
+  application+=" --case ${benchmark_case} --dtype ${dtype}"
+  application+=" --warmup ${profile_warmup}"
+  application+=" --iterations ${profile_iterations}"
+  application+=" --profile-range ${profile_range}"
 
   for repeat in $(seq 1 "${profile_repeats}"); do
     profile_out="${profile_root}/${label}/repeat-${repeat}"
@@ -214,8 +548,12 @@ for spec in "${specs[@]}"; do
       cd "${case_dir}"
       msprof op \
         --application="${application}" \
+        --mstx=on \
+        --mstx-include="${profile_range}" \
         --kernel-name=Greater \
         --launch-count=1 \
+        --replay-mode=kernel \
+        --warm-up=0 \
         --aic-metrics=PipeUtilization \
         --output="${profile_out}"
     ) 2>&1 | tee "${profile_log}"
@@ -227,17 +565,116 @@ for spec in "${specs[@]}"; do
       echo "profile loaded an unexpected custom op-api: ${loaded_opapi:-missing}" >&2
       exit 1
     fi
+    case_extension_count=$(grep -Ec '^custom_ops_lib=' "${profile_log}" || true)
+    loaded_case_extension=$(sed -n 's/^custom_ops_lib=//p' "${profile_log}")
+    if [[ "${case_extension_count}" -ne 1 || \
+          -z "${loaded_case_extension}" ]]; then
+      echo "profile loaded an unexpected case extension: ${loaded_case_extension:-missing}" >&2
+      exit 1
+    fi
+    if [[ "$(realpath "${loaded_case_extension}")" != \
+          "${ASCEND_S9_CASE_EXTENSION}" ]]; then
+      echo "profile loaded an unexpected case extension: ${loaded_case_extension}" >&2
+      exit 1
+    fi
+    loaded_case_extension_sha256=$(python3 - \
+      "${loaded_case_extension}" <<'PY'
+import hashlib
+import sys
+from pathlib import Path
 
-  task_duration=$(awk -F': *' \
+print(hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest())
+PY
+    )
+    if [[ "${loaded_case_extension_sha256}" != \
+          "${ASCEND_S9_CASE_EXTENSION_SHA256}" ]]; then
+      echo "case extension changed during profiling" >&2
+      exit 1
+    fi
+
+    protocol_count=$(grep -Ec \
+      "warmup=${profile_warmup} iterations=${profile_iterations} profile_scope=mstx profile_range=${profile_range} .*accuracy=pass$" \
+      "${profile_log}" || true)
+    task_duration_count=$(grep -Ec \
+      '^[[:space:]]*Task Duration\(us\):' "${profile_log}" || true)
+    op_name_count=$(grep -Ec \
+      '^[[:space:]]*Op Name:' "${profile_log}" || true)
+    block_dim_count=$(grep -Ec \
+      '^[[:space:]]*Block Dim:' "${profile_log}" || true)
+    output_elements_count=$(grep -Ec \
+      'case=.*output_elements=' "${profile_log}" || true)
+    runtime_identity_count=$(grep -Ec \
+      '^runtime_identity=' "${profile_log}" || true)
+    if [[ "${protocol_count}" -ne 1 || \
+          "${task_duration_count}" -ne 1 || \
+          "${op_name_count}" -ne 1 || \
+          "${block_dim_count}" -ne 1 || \
+          "${output_elements_count}" -ne 1 || \
+          "${runtime_identity_count}" -ne 1 ]]; then
+      echo "profile launch identity is ambiguous for ${label}: " \
+        "protocol=${protocol_count} task=${task_duration_count} " \
+        "op=${op_name_count} block=${block_dim_count} " \
+        "output=${output_elements_count} runtime=${runtime_identity_count}" >&2
+      exit 1
+    fi
+
+    runtime_identity=$(sed -n 's/^runtime_identity=//p' \
+      "${profile_log}" | tail -n 1)
+    mapfile -t runtime_fields < <(python3 - \
+      "${runtime_identity}" "${ASCEND_S9_CAPTURED_PHYSICAL_SOC}" <<'PY'
+import json
+import re
+import sys
+
+runtime = json.loads(sys.argv[1])
+device_name = str(runtime.get("device_name", ""))
+normalized_name = re.sub(r"\s+", "", device_name).lower()
+if "ascend910b" not in normalized_name:
+    raise SystemExit(
+        f"ACL device is outside the Ascend 910B family: {device_name!r}; "
+        f"the physical subtype remains authoritative from {sys.argv[2]!r}"
+    )
+logical_id = runtime.get("logical_device_id")
+device_count = runtime.get("device_count")
+if not isinstance(logical_id, int) or not isinstance(device_count, int):
+    raise SystemExit(f"invalid runtime identity: {runtime}")
+if device_count != 1 or logical_id != 0:
+    raise SystemExit(
+        "verified hardware profiles require exactly one ACL-visible NPU "
+        f"with logical id 0; got count={device_count}, id={logical_id}. "
+        "Isolate the intended card before profiling."
+    )
+torch_version = str(runtime.get("torch_version", ""))
+torch_npu_version = str(runtime.get("torch_npu_version", ""))
+if not torch_version or not torch_npu_version or torch_npu_version == "unknown":
+    raise SystemExit(f"incomplete PyTorch runtime identity: {runtime}")
+print(logical_id)
+print(device_count)
+print(device_name)
+print(torch_version)
+print(torch_npu_version)
+PY
+    )
+    if [[ "${#runtime_fields[@]}" -ne 5 ]]; then
+      echo "runtime identity parser returned incomplete data" >&2
+      exit 1
+    fi
+    runtime_device_id="${runtime_fields[0]}"
+    runtime_device_count="${runtime_fields[1]}"
+    runtime_device_name="${runtime_fields[2]}"
+    torch_version="${runtime_fields[3]}"
+    torch_npu_version="${runtime_fields[4]}"
+
+    task_duration=$(awk -F': *' \
     '/^[[:space:]]*Task Duration\(us\):/ {value=$2} END {print value}' \
     "${profile_log}")
-  block_dim=$(awk -F': *' \
+    block_dim=$(awk -F': *' \
     '/^[[:space:]]*Block Dim:/ {value=$2} END {print value}' \
     "${profile_log}")
-  kernel_name=$(awk -F': *' \
+    kernel_name=$(awk -F': *' \
     '/^[[:space:]]*Op Name:/ {value=$2} END {print value}' \
     "${profile_log}")
-  output_elements=$(awk '
+    output_elements=$(awk '
     /case=.*output_elements=/ {
       for (i = 1; i <= NF; ++i) {
         if ($i ~ /^output_elements=/) {
@@ -247,27 +684,92 @@ for spec in "${specs[@]}"; do
     }
     END {print value}
   ' "${profile_log}")
-  tiling_key=""
-  if [[ "${kernel_name}" =~ _([0-9]+)$ ]]; then
-    tiling_key="${BASH_REMATCH[1]}"
-  fi
-  pipe_csv=$(find "${profile_out}" -type f \
-    -iname 'PipeUtilization.csv' -print -quit)
+    logged_case=$(awk '
+      /^case=/ {
+        for (i = 1; i <= NF; ++i) {
+          if ($i ~ /^case=/) {split($i, pair, "="); value=pair[2]}
+        }
+      }
+      END {print value}
+    ' "${profile_log}")
+    logged_dtype=$(awk '
+      /^case=/ {
+        for (i = 1; i <= NF; ++i) {
+          if ($i ~ /^dtype=/) {split($i, pair, "="); value=pair[2]}
+        }
+      }
+      END {print value}
+    ' "${profile_log}")
+    if [[ "${logged_case}" != "${benchmark_case}" || \
+          "${logged_dtype}" != "torch.${dtype}" ]]; then
+      echo "profile application identity mismatch: case=${logged_case:-missing} " \
+        "dtype=${logged_dtype:-missing}" >&2
+      exit 1
+    fi
+    if [[ ! "${kernel_name}" =~ ^Greater ]]; then
+      echo "profile selected a non-Greater kernel: ${kernel_name}" >&2
+      exit 1
+    fi
+    tiling_key=""
+    if [[ "${kernel_name}" =~ _([0-9]+)$ ]]; then
+      tiling_key="${BASH_REMATCH[1]}"
+    fi
+    mapfile -t pipe_csvs < <(find "${profile_out}" -type f \
+      -iname 'PipeUtilization.csv' -print | LC_ALL=C sort)
+    mapfile -t basic_csvs < <(find "${profile_out}" -type f \
+      -iname 'OpBasicInfo.csv' -print | LC_ALL=C sort)
+    if [[ "${#pipe_csvs[@]}" -ne 1 || "${#basic_csvs[@]}" -ne 1 ]]; then
+      echo "expected exactly one selected operator result for ${label}; " \
+        "PipeUtilization=${#pipe_csvs[@]} OpBasicInfo=${#basic_csvs[@]}" >&2
+      exit 1
+    fi
+    pipe_csv="${pipe_csvs[0]}"
+    basic_csv="${basic_csvs[0]}"
+    basic_row_count=$(python3 - "${basic_csv}" <<'PY'
+import csv
+import sys
 
-  if [[ -z "${task_duration}" || -z "${block_dim}" || \
-        -z "${kernel_name}" || -z "${output_elements}" || \
-        -z "${pipe_csv}" ]]; then
-    echo "profile output is incomplete for ${label}; see ${profile_log}" >&2
-    exit 1
-  fi
+with open(sys.argv[1], newline="", encoding="utf-8-sig") as file:
+    print(sum(1 for _ in csv.DictReader(file)))
+PY
+    )
+    if [[ "${basic_row_count}" -ne 1 ]]; then
+      echo "expected one OpBasicInfo row for ${label}, got ${basic_row_count}" >&2
+      exit 1
+    fi
+
+    if [[ -z "${task_duration}" || -z "${block_dim}" || \
+          -z "${kernel_name}" || -z "${output_elements}" || \
+          -z "${pipe_csv}" || -z "${basic_csv}" ]]; then
+      echo "profile output is incomplete for ${label}; see ${profile_log}" >&2
+      exit 1
+    fi
 
     python3 - \
     "${pipe_csv}" "${summary_csv}" "${label}" "${benchmark_case}" \
     "${dtype}" "${task_duration}" "${block_dim}" "${timestamp}" \
     "${commit}" "${state}" "${experiment_label}" \
     "${kernel_name}" "${tiling_key}" \
-    "${output_elements}" "${repeat}" <<'PY'
+    "${output_elements}" "${repeat}" \
+    "${profile_protocol}" "${profile_range}" "${profile_warmup}" \
+    "${profile_iterations}" "${ASCEND_S9_CAPTURED_PHYSICAL_SOC}" \
+    "${ASCEND_S9_CAPTURED_CHIP_VERSION}" \
+    "${ASCEND_S9_CAPTURED_PCIE_BUS_ID}" \
+    "${ASCEND_S9_CAPTURED_DEVICE_ID}" "${ASCEND_S9_CAPTURED_CHIP_ID}" \
+    "${ASCEND_S9_CAPTURED_COMPILE_TARGET}" \
+    "${ASCEND_S9_CAPTURED_CANN_VERSION}" \
+    "${ASCEND_S9_CAPTURED_OPS_VERSION}" \
+    "${ASCEND_S9_CAPTURED_OPP_PATH}" \
+    "${ASCEND_S9_CAPTURED_DRIVER_VERSION}" \
+    "${ASCEND_S9_CAPTURED_HARDWARE_FINGERPRINT}" \
+    "${ASCEND_S9_CAPTURED_TOOLCHAIN_FINGERPRINT}" \
+    "${runtime_device_id}" "${runtime_device_count}" \
+    "${runtime_device_name}" "${torch_version}" "${torch_npu_version}" \
+    "${ASCEND_S9_BUILD_COMMIT}" "${custom_opapi_sha256}" \
+    "${basic_csv}" <<'PY'
 import csv
+import math
+import re
 import statistics
 import sys
 from pathlib import Path
@@ -288,10 +790,140 @@ from pathlib import Path
     tiling_key,
     output_elements,
     repeat,
+    profile_protocol,
+    profile_range,
+    application_warmup,
+    application_iterations,
+    physical_soc,
+    physical_chip_version,
+    pcie_bus_id,
+    npu_device_id,
+    npu_chip_id,
+    compile_target,
+    cann_version,
+    ops_version,
+    ascend_opp_path,
+    driver_version,
+    hardware_fingerprint,
+    toolchain_fingerprint,
+    runtime_device_id,
+    runtime_device_count,
+    runtime_device_name,
+    torch_version,
+    torch_npu_version,
+    build_commit,
+    custom_opapi_sha256,
+    basic_csv,
 ) = sys.argv[1:]
 
 with Path(pipe_path).open(newline="", encoding="utf-8-sig") as file:
     rows = list(csv.DictReader(file))
+with Path(basic_csv).open(newline="", encoding="utf-8-sig") as file:
+    basic_rows = list(csv.DictReader(file))
+
+if Path(pipe_path).resolve().parent != Path(basic_csv).resolve().parent:
+    raise ValueError(
+        "PipeUtilization.csv and OpBasicInfo.csv are from different result roots"
+    )
+
+if len(basic_rows) != 1:
+    raise ValueError(f"expected one OpBasicInfo row, got {len(basic_rows)}")
+try:
+    block_dim_value = int(block_dim)
+except ValueError as error:
+    raise ValueError(f"invalid log block dim: {block_dim!r}") from error
+if block_dim_value <= 0:
+    raise ValueError(f"non-positive log block dim: {block_dim_value}")
+if len(rows) != block_dim_value:
+    raise ValueError(
+        f"PipeUtilization row count {len(rows)} != block_dim {block_dim}"
+    )
+
+basic = basic_rows[0]
+
+
+def normalized_basic_field(*accepted: str) -> str:
+    for field, value in basic.items():
+        normalized = re.sub(r"[^a-z0-9]", "", field.lower())
+        if normalized in accepted:
+            return (value or "").strip()
+    raise ValueError(
+        f"OpBasicInfo has no field matching {accepted}: {list(basic)}"
+    )
+
+
+basic_kernel = normalized_basic_field("opname", "name")
+basic_block_dim = normalized_basic_field("blockdim")
+basic_task_duration = normalized_basic_field("taskdurationus", "durationus")
+if basic_kernel != kernel_name:
+    raise ValueError(
+        f"OpBasicInfo kernel {basic_kernel!r} != log kernel {kernel_name!r}"
+    )
+if int(float(basic_block_dim)) != block_dim_value:
+    raise ValueError(
+        f"OpBasicInfo block dim {basic_block_dim} != log block dim {block_dim}"
+    )
+basic_task_duration_value = float(basic_task_duration)
+task_duration_value = float(task_duration)
+if not math.isfinite(basic_task_duration_value) or basic_task_duration_value <= 0:
+    raise ValueError(f"invalid OpBasicInfo task duration: {basic_task_duration!r}")
+if not math.isfinite(task_duration_value) or task_duration_value <= 0:
+    raise ValueError(f"invalid log task duration: {task_duration!r}")
+if not math.isclose(
+    basic_task_duration_value, task_duration_value, rel_tol=1e-6, abs_tol=1e-3
+):
+    raise ValueError(
+        "OpBasicInfo task duration "
+        f"{basic_task_duration} != log task duration {task_duration}"
+    )
+
+required_pipe_fields = {
+    "block_id",
+    "sub_block_id",
+    "aiv_time(us)",
+    "aiv_scalar_time(us)",
+    "aiv_scalar_ratio",
+    "aiv_mte2_time(us)",
+    "aiv_mte2_ratio",
+    "aiv_mte2_active_bw(GB/s)",
+    "aiv_vec_time(us)",
+    "aiv_vec_ratio",
+    "aiv_mte3_time(us)",
+    "aiv_mte3_ratio",
+}
+missing_pipe_fields = required_pipe_fields - set(rows[0])
+if missing_pipe_fields:
+    raise ValueError(
+        f"PipeUtilization is missing fields: {sorted(missing_pipe_fields)}"
+    )
+core_keys = [
+    ((row["block_id"] or "").strip(), (row["sub_block_id"] or "").strip())
+    for row in rows
+]
+if any(not block or not sub_block for block, sub_block in core_keys):
+    raise ValueError(f"PipeUtilization has empty core ids: {core_keys}")
+if len(set(core_keys)) != len(core_keys):
+    raise ValueError(f"PipeUtilization has duplicate core rows: {core_keys}")
+numeric_pipe_fields = required_pipe_fields - {"block_id", "sub_block_id"}
+for index, row in enumerate(rows):
+    parsed_values = {}
+    for field in numeric_pipe_fields:
+        value = row[field]
+        try:
+            parsed_values[field] = float(value)
+        except (TypeError, ValueError) as error:
+            raise ValueError(
+                f"PipeUtilization row {index} has invalid {field}: {value!r}"
+            ) from error
+        if not math.isfinite(parsed_values[field]):
+            raise ValueError(
+                f"PipeUtilization row {index} has non-finite {field}: {value!r}"
+            )
+    if parsed_values["aiv_time(us)"] <= 0:
+        raise ValueError(
+            "PipeUtilization row "
+            f"{index} has non-positive aiv_time(us): {row['aiv_time(us)']!r}"
+        )
 
 
 def numbers(field: str) -> list[float]:
@@ -319,8 +951,9 @@ mte2_mean = numeric_mean("aiv_mte2_time(us)")
 vector_mean = numeric_mean("aiv_vec_time(us)")
 mte3_mean = numeric_mean("aiv_mte3_time(us)")
 aiv_mean = statistics.mean(aiv_times) if aiv_times else None
-task_duration_value = float(task_duration)
 output_element_count = int(output_elements)
+if output_element_count <= 0:
+    raise ValueError(f"non-positive output element count: {output_element_count}")
 task_ns_per_element = (
     task_duration_value * 1_000.0 / output_element_count
     if output_element_count
@@ -336,6 +969,32 @@ fieldnames = [
     "commit",
     "worktree",
     "experiment",
+    "profile_protocol",
+    "profile_scope",
+    "profile_range",
+    "application_warmup",
+    "application_iterations",
+    "selected_op_count",
+    "physical_soc",
+    "physical_chip_version",
+    "pcie_bus_id",
+    "npu_device_id",
+    "npu_chip_id",
+    "compile_target",
+    "simulator_target",
+    "cann_version",
+    "ops_version",
+    "ascend_opp_path",
+    "driver_version",
+    "hardware_fingerprint",
+    "toolchain_fingerprint",
+    "runtime_device_id",
+    "runtime_device_count",
+    "runtime_device_name",
+    "torch_version",
+    "torch_npu_version",
+    "build_commit",
+    "custom_opapi_sha256",
     "repeat",
     "label",
     "case",
@@ -363,10 +1022,14 @@ fieldnames = [
     "aiv_mte3_ratio_mean",
     "data_stage_sum_mean_us",
     "data_stage_sum_over_aiv_mean",
+    "basic_csv",
     "pipe_csv",
 ]
 
 summary = Path(summary_path)
+summary_root = summary.resolve().parent
+relative_basic_csv = str(Path(basic_csv).resolve().relative_to(summary_root))
+relative_pipe_csv = str(Path(pipe_path).resolve().relative_to(summary_root))
 write_header = not summary.exists()
 with summary.open("a", newline="", encoding="utf-8") as file:
     writer = csv.DictWriter(file, fieldnames=fieldnames)
@@ -378,6 +1041,32 @@ with summary.open("a", newline="", encoding="utf-8") as file:
             "commit": commit,
             "worktree": state,
             "experiment": experiment,
+            "profile_protocol": profile_protocol,
+            "profile_scope": "mstx",
+            "profile_range": profile_range,
+            "application_warmup": application_warmup,
+            "application_iterations": application_iterations,
+            "selected_op_count": "1",
+            "physical_soc": physical_soc,
+            "physical_chip_version": physical_chip_version,
+            "pcie_bus_id": pcie_bus_id,
+            "npu_device_id": npu_device_id,
+            "npu_chip_id": npu_chip_id,
+            "compile_target": compile_target,
+            "simulator_target": "none",
+            "cann_version": cann_version,
+            "ops_version": ops_version,
+            "ascend_opp_path": ascend_opp_path,
+            "driver_version": driver_version,
+            "hardware_fingerprint": hardware_fingerprint,
+            "toolchain_fingerprint": toolchain_fingerprint,
+            "runtime_device_id": runtime_device_id,
+            "runtime_device_count": runtime_device_count,
+            "runtime_device_name": runtime_device_name,
+            "torch_version": torch_version,
+            "torch_npu_version": torch_npu_version,
+            "build_commit": build_commit,
+            "custom_opapi_sha256": custom_opapi_sha256,
             "repeat": repeat,
             "label": label,
             "case": benchmark_case,
@@ -433,16 +1122,121 @@ with summary.open("a", newline="", encoding="utf-8") as file:
                 if data_stage_sum is not None and aiv_mean
                 else ""
             ),
-            "pipe_csv": pipe_path,
+            "basic_csv": relative_basic_csv,
+            "pipe_csv": relative_pipe_csv,
         }
     )
 PY
   done
 done
 
+final_inventory_output=$(python3 \
+  "${repo_root}/scripts/verify-installed-artifacts.py" verify \
+  "${local_opp_root}" "${ASCEND_S9_BUILD_INSTALLED_HASHES}")
+final_installed_file_count=$(sed -n 's/^installed_file_count=//p' \
+  <<< "${final_inventory_output}")
+final_installed_tree_fingerprint=$(sed -n \
+  's/^installed_tree_fingerprint=//p' <<< "${final_inventory_output}")
+if [[ "${final_installed_file_count}" != "${installed_file_count}" || \
+      "${final_installed_tree_fingerprint}" != \
+        "${installed_tree_fingerprint}" ]]; then
+  echo "installed OPP changed during profile collection" >&2
+  exit 1
+fi
+echo "installed_opp_post_profile=match"
+
 median_summary_csv="${profile_root}/profile-summary-medians.csv"
 python3 "${repo_root}/scripts/summarize-greater-repeats.py" \
   "${summary_csv}" "${median_summary_csv}" "${profile_repeats}"
+
+python3 - \
+  "${profile_root}" "${summary_csv}" "${median_summary_csv}" \
+  "${ASCEND_S9_CAPTURED_IDENTITY_JSON}" "${profile_protocol}" \
+  "${profile_range}" "${profile_warmup}" "${profile_iterations}" \
+  "${profile_repeats}" "${commit}" "${state}" "${profile_suite}" <<'PY'
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+(
+    root,
+    raw_summary,
+    median_summary,
+    device_identity,
+    protocol,
+    profile_range,
+    warmup,
+    iterations,
+    repeats,
+    commit,
+    worktree,
+    suite,
+) = sys.argv[1:]
+device = json.loads(Path(device_identity).read_text(encoding="utf-8"))
+manifest = {
+    "schema_version": 3,
+    "operator": "Greater",
+    "suite": suite,
+    "commit": commit,
+    "worktree": worktree,
+    "environment": device,
+    "measurement": {
+        "backend": "hardware",
+        "metric": "PipeUtilization",
+        "launch_protocol": {
+            "name": protocol,
+            "scope": "mstx",
+            "range": profile_range,
+            "correctness_launches_before_range": 1,
+            "warmup_launches_before_range": int(warmup),
+            "target_launches_in_range": int(iterations),
+            "msprof_launch_count": 1,
+            "msprof_replay_mode": "kernel",
+            "msprof_warmup_launches": 0,
+            "selected_op_count_per_repeat": 1,
+            "selection_status": "verified",
+        },
+        "repeats": int(repeats),
+    },
+    "build_provenance": {
+        "commit": commit,
+        "binding_status": "verified",
+        "worktree": worktree,
+        "identity": "build-provenance/build-identity.txt",
+        "device_identity": "build-provenance/device-identity.json",
+        "installed_file_hashes": "build-provenance/installed-files.sha256",
+    },
+    "case_wrapper": {
+        "extension": os.environ["ASCEND_S9_CASE_EXTENSION"],
+        "extension_sha256": os.environ["ASCEND_S9_CASE_EXTENSION_SHA256"],
+        "source_fingerprint": os.environ["ASCEND_S9_CASE_SOURCE_FINGERPRINT"],
+        "source_file_count": int(os.environ["ASCEND_S9_CASE_SOURCE_FILE_COUNT"]),
+    },
+    "artifacts": {
+        "raw_summary": Path(raw_summary).name,
+        "median_summary": Path(median_summary).name,
+        "profile_identity": "profile-identity.txt",
+    },
+}
+for key, relative_path in {
+    "raw_summary_sha256": manifest["artifacts"]["raw_summary"],
+    "median_summary_sha256": manifest["artifacts"]["median_summary"],
+    "build_identity_sha256": manifest["build_provenance"]["identity"],
+    "build_device_identity_sha256": manifest["build_provenance"]["device_identity"],
+    "installed_file_hashes_sha256": manifest["build_provenance"]["installed_file_hashes"],
+    "profile_identity_sha256": manifest["artifacts"]["profile_identity"],
+}.items():
+    manifest.setdefault("sha256", {})[key] = hashlib.sha256(
+        (Path(root) / relative_path).read_bytes()
+    ).hexdigest()
+path = Path(root) / "profile-manifest.json"
+path.write_text(
+    json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+)
+print(f"profile_manifest={path}")
+PY
 
 echo
 echo "${profile_suite} raw profile summary: ${summary_csv}"

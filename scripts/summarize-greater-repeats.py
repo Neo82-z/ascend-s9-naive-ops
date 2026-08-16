@@ -30,7 +30,38 @@ STATIC_FIELDS = (
     "block_dim",
     "profiled_core_count",
 )
-NON_NUMERIC_FIELDS = set(STATIC_FIELDS) | {"repeat", "pipe_csv"}
+OPTIONAL_STATIC_FIELDS = (
+    "profile_protocol",
+    "profile_scope",
+    "profile_range",
+    "application_warmup",
+    "application_iterations",
+    "selected_op_count",
+    "physical_soc",
+    "physical_chip_version",
+    "pcie_bus_id",
+    "npu_device_id",
+    "npu_chip_id",
+    "compile_target",
+    "simulator_target",
+    "cann_version",
+    "ops_version",
+    "ascend_opp_path",
+    "driver_version",
+    "hardware_fingerprint",
+    "toolchain_fingerprint",
+    "runtime_device_id",
+    "runtime_device_count",
+    "runtime_device_name",
+    "torch_version",
+    "torch_npu_version",
+    "build_commit",
+    "custom_opapi_sha256",
+)
+PATH_FIELDS = {"basic_csv", "pipe_csv"}
+NON_NUMERIC_FIELDS = (
+    set(STATIC_FIELDS) | set(OPTIONAL_STATIC_FIELDS) | {"repeat"} | PATH_FIELDS
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -78,14 +109,18 @@ def main() -> int:
             raise ValueError(
                 f"expected {args.expected_repeats} repeats for {key}, got {len(group)}"
             )
-        for field in STATIC_FIELDS:
+        for field in (*STATIC_FIELDS, *OPTIONAL_STATIC_FIELDS):
+            if field not in fieldnames:
+                continue
             values = {row[field] for row in group}
             if len(values) != 1:
                 raise ValueError(f"{field} changed across repeats for {key}: {values}")
 
         reduced = dict(group[0])
         reduced["repeat"] = f"median({len(group)})"
-        reduced["pipe_csv"] = ";".join(row["pipe_csv"] for row in group)
+        for field in PATH_FIELDS:
+            if field in fieldnames:
+                reduced[field] = ";".join(row[field] for row in group)
         for field in fieldnames:
             if field not in NON_NUMERIC_FIELDS:
                 reduced[field] = median_text([row[field] for row in group])

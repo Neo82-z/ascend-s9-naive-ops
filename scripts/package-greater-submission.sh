@@ -12,6 +12,7 @@ commit_ref="HEAD"
 destination_root="${repo_root}/submissions"
 official_cases="auto"
 keep_worktree=0
+expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
 usage() {
   cat >&2 <<'EOF'
@@ -65,6 +66,10 @@ done
 if [[ -z "${case_dir}" || ! -f "${case_dir}/setup.py" || \
       ! -f "${case_dir}/run.sh" || ! -f "${case_dir}/test_op.py" ]]; then
   echo "Greater official case directory is invalid: ${case_dir:-missing}" >&2
+  exit 2
+fi
+if [[ -z "${expected_physical_soc}" ]]; then
+  echo "set ASCEND_S9_EXPECTED_PHYSICAL_SOC explicitly (for example Ascend910B4)" >&2
   exit 2
 fi
 if [[ "${official_cases}" != "auto" && \

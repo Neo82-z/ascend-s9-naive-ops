@@ -26,6 +26,31 @@
 - 容器中显示的 192 核和 1.5 TiB 内存可能是宿主机视图，不应直接当作
   Notebook 的实际 CPU/内存配额。
 
+性能证据入口要求显式声明预期的物理型号，避免把 simulator target 当成真机：
+
+```bash
+export ASCEND_S9_EXPECTED_PHYSICAL_SOC=Ascend910B4
+```
+
+正式 profile/trace 还必须先由干净 commit 构建并加载唯一的产物环境：
+
+```bash
+source /home/ma-user/Ascend/cann-8.5.0/set_env.sh
+export ASCEND_S9_EXPECTED_PHYSICAL_SOC=Ascend910B4
+./scripts/build-greater-experiment.sh 0 8 ON
+# source 构建输出最后一行给出的 build/.../experiment.env
+```
+
+门禁会把物理卡、PCIe、CANN Toolkit/Ops、`ASCEND_OPP_PATH`、CMakeCache、
+Git commit、完整 installed-OPP 文件树和 case wrapper SHA256 绑定到同一证据
+目录。脚本会先剔除并记录 PATH/LD_LIBRARY_PATH 中残留的旧 CANN package
+条目，再验证实际工具与环境根；旧版 `experiment.env`、脏 build input 或多个
+npu-smi/ACL 可见设备都会直接失败。
+
+脚本随后分别记录并校验：物理 `Ascend910B4`、正式包的通用 compute unit
+`ascend910b`，以及仅在 trace 中出现的 simulator target（当前为
+`Ascend910B1`）。这三个字段含义不同，不要求字符串相等。
+
 ## 原始检查输出
 
 <details>

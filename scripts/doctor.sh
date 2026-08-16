@@ -79,6 +79,7 @@ if [[ "${device_mode}" -eq 1 ]]; then
   cann_root="${ASCEND_CANN_PACKAGE_PATH:-${ASCEND_HOME_PATH:-${ASCEND_TOOLKIT_HOME:-}}}"
   if [[ -z "${cann_root}" ]]; then
     for candidate in \
+      /home/ma-user/Ascend/cann-8.5.0 \
       /usr/local/Ascend/ascend-toolkit/latest \
       /usr/local/Ascend/cann \
       /usr/local/Ascend/latest; do
@@ -110,6 +111,27 @@ if [[ "${device_mode}" -eq 1 ]]; then
       else
         fail "CANN 8.5.0 is required; found ${cann_version:-unknown}"
       fi
+    fi
+    ops_info=$(find "${cann_root}" -type f \
+      -name ascend_ops_install.info -print -quit 2>/dev/null || true)
+    if [[ -z "${ops_info}" ]]; then
+      fail "ascend_ops_install.info not found under ${cann_root}"
+    else
+      ops_version=$(sed -n 's/^version=//p' "${ops_info}" | head -n 1)
+      ops_package=$(sed -n 's/^package_name=//p' "${ops_info}" | head -n 1)
+      if [[ "${ops_version}" == "8.5.0" && \
+            "${ops_package}" == "Ascend-cann-910b-ops" ]]; then
+        pass "CANN ops: ${ops_package} ${ops_version}"
+      else
+        fail "Ascend-cann-910b-ops 8.5.0 is required; found ${ops_package:-unknown} ${ops_version:-unknown}"
+      fi
+    fi
+    if [[ -z "${ASCEND_OPP_PATH:-}" ]]; then
+      fail "ASCEND_OPP_PATH is unset; source the CANN 8.5.0 set_env.sh"
+    elif [[ ! -d "${ASCEND_OPP_PATH}" ]]; then
+      fail "ASCEND_OPP_PATH is not a directory: ${ASCEND_OPP_PATH}"
+    else
+      pass "ASCEND_OPP_PATH: ${ASCEND_OPP_PATH}"
     fi
   fi
 else

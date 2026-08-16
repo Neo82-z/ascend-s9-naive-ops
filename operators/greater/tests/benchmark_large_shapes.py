@@ -11,15 +11,18 @@ from __future__ import annotations
 import argparse
 import ctypes
 import importlib
+import importlib.metadata
+import json
 import math
 import os
 import sys
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import torch
-import torch_npu  # noqa: F401 - registers the NPU backend
+import torch_npu  # registers the NPU backend and supplies runtime version
+
+from profile_protocol import run_validated_timed_launches
 
 
 @dataclass(frozen=True)
@@ -282,6 +285,28 @@ def load_custom_opapi() -> ctypes.CDLL:
 
 def load_case_extension():
     case_dir = Path.cwd()
+    configured = os.environ.get("ASCEND_S9_CASE_EXTENSION", "")
+    if configured:
+        extension_path = Path(configured).resolve()
+        if not extension_path.is_file():
+            raise RuntimeError(
+                f"configured case extension is missing: {extension_path}"
+            )
+        try:
+            extension_path.relative_to(case_dir.resolve())
+        except ValueError as error:
+            raise RuntimeError(
+                f"configured case extension is outside {case_dir}: {extension_path}"
+            ) from error
+        sys.path.insert(0, str(extension_path.parent))
+        module = importlib.import_module("custom_ops_lib")
+        loaded = Path(getattr(module, "__file__", "")).resolve()
+        if loaded != extension_path:
+            raise RuntimeError(
+                f"loaded case extension {loaded} != configured {extension_path}"
+            )
+        return module
+
     candidates = list(case_dir.glob("custom_ops_lib*.so"))
     build_dir = case_dir / "build"
     if build_dir.is_dir():
@@ -313,40 +338,56 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--warmup", type=int, default=5)
     parser.add_argument("--iterations", type=int, default=30)
+    parser.add_argument(
+        "--profile-range",
+        help=(
+            "wrap only the timed launches in this MSTX range; intended for "
+            "msprof op --mstx-include"
+        ),
+    )
     return parser.parse_args()
 
 
-def run_case(custom_ops_lib, case: BenchmarkCase, dtype: torch.dtype, warmup: int, iterations: int):
+def run_case(
+    custom_ops_lib,
+    case: BenchmarkCase,
+    dtype: torch.dtype,
+    warmup: int,
+    iterations: int,
+    profile_range: str | None = None,
+):
     self_cpu = make_tensor(case.self_shape, dtype, seed=17)
     other_cpu = make_tensor(case.other_shape, dtype, seed=29)
     expected = torch.gt(self_cpu, other_cpu)
     self_npu = self_cpu.npu()
     other_npu = other_cpu.npu()
 
-    actual_npu = custom_ops_lib.custom_op(self_npu, other_npu)
-    torch.npu.synchronize()
-    actual = actual_npu.cpu()
-    if not torch.equal(actual, expected):
-        mismatch = int(torch.count_nonzero(actual != expected))
-        raise AssertionError(f"{case.name}: correctness failed, mismatches={mismatch}")
+    def validate(actual_npu) -> None:
+        actual = actual_npu.cpu()
+        if not torch.equal(actual, expected):
+            mismatch = int(torch.count_nonzero(actual != expected))
+            raise AssertionError(
+                f"{case.name}: correctness failed, mismatches={mismatch}"
+            )
 
-    for _ in range(warmup):
-        custom_ops_lib.custom_op(self_npu, other_npu)
-    torch.npu.synchronize()
+    actual_npu, elapsed_us = run_validated_timed_launches(
+        lambda: custom_ops_lib.custom_op(self_npu, other_npu),
+        torch.npu.synchronize,
+        validate,
+        warmup,
+        iterations,
+        profile_range=profile_range,
+    )
 
-    start_ns = time.perf_counter_ns()
-    for _ in range(iterations):
-        custom_ops_lib.custom_op(self_npu, other_npu)
-    torch.npu.synchronize()
-    elapsed_us = (time.perf_counter_ns() - start_ns) / 1_000.0
-
-    output_elements = math.prod(actual.shape)
+    output_elements = math.prod(actual_npu.shape)
     print(
         f"case={case.name} self_shape={case.self_shape} "
         f"other_shape={case.other_shape} dtype={dtype} "
         f"expected_path={case.expected_path} "
         f"output_elements={output_elements} "
         f"warmup={warmup} iterations={iterations} "
+        f"profile_scope={'mstx' if profile_range else 'none'} "
+        f"profile_range={profile_range or 'none'} "
         f"batched_wall_mean_us={elapsed_us / iterations:.6f} accuracy=pass"
     )
 
@@ -355,11 +396,35 @@ def main() -> int:
     args = parse_args()
     if args.warmup < 0 or args.iterations <= 0:
         raise ValueError("warmup must be >= 0 and iterations must be > 0")
+    if args.profile_range and not args.profile_range.replace("_", "").isalnum():
+        raise ValueError("profile_range may contain only A-Z, a-z, 0-9, and _")
 
     custom_opapi = load_custom_opapi()
     custom_ops_lib = load_case_extension()
     print(f"custom_opapi={custom_opapi._name}")
     print(f"custom_ops_lib={getattr(custom_ops_lib, '__file__', 'unknown')}")
+    torch_npu_version = str(getattr(torch_npu, "__version__", ""))
+    if not torch_npu_version:
+        for distribution in ("torch-npu", "torch_npu"):
+            try:
+                torch_npu_version = importlib.metadata.version(distribution)
+                break
+            except importlib.metadata.PackageNotFoundError:
+                continue
+    if not torch_npu_version:
+        torch_npu_version = "unknown"
+    runtime_device_id = int(torch.npu.current_device())
+    runtime_identity = {
+        "device_count": int(torch.npu.device_count()),
+        "logical_device_id": runtime_device_id,
+        "device_name": str(torch.npu.get_device_name(runtime_device_id)),
+        "torch_version": str(torch.__version__),
+        "torch_npu_version": torch_npu_version,
+    }
+    print(
+        "runtime_identity="
+        + json.dumps(runtime_identity, separators=(",", ":"), sort_keys=True)
+    )
 
     if args.case == "all":
         selected_cases = tuple(CASES.values())
@@ -385,6 +450,7 @@ def main() -> int:
                 DTYPES[dtype_name],
                 args.warmup,
                 args.iterations,
+                args.profile_range,
             )
     return 0
 

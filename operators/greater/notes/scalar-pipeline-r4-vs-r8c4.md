@@ -15,7 +15,10 @@ scalar-row-batch OFF / key 9。
 
 ## 实验身份与证据边界
 
-- CANN 8.5.0、Ascend 910B1、40 AIV、FP16；每个 state/probe 独立 profile 5 次；
+- CANN 8.5.0、物理 Ascend 910B4 V1、通用 package compile target
+  `ascend910b`、simulator target `Ascend910B1`、40 AIV、FP16；每个
+  state/probe 独立 profile 5 次。旧记录曾把 simulator target 误写成物理型号，
+  现已按同期 `npu-smi`、[`env.md`](../../../env.md) 和 v0 环境记录拆开；
 - forward：`mono-r4 -> pipe-r8c4`；reverse：`pipe-r8c4 -> mono-r4`；
 - controller commit：`a97d0ff024fe3640f74474233a1f6ceb18e3b7aa`，tracked
   worktree 为 clean；归档工具 commit：`f163117d31f3459b4782cc2c89c7099edcbb2575`；
@@ -36,6 +39,13 @@ scalar-row-batch OFF / key 9。
 本次提交保存可复盘的最小数据，而不把重复 profiler dump、RUN、安装树或
 595KiB 分析归档放进 Git。图中的曲线来自 80 个原始 `OpBasicInfo.csv` Task
 值；表中的 balanced 值是 forward/reverse 中位数的几何平均。
+
+> 数据门禁补记（2026-08-16）：本轮历史 profiler application 在同一进程中先
+> 发 correctness launch，且当时使用 `warmup=0 / launch-count=1`，没有 MSTX
+> 范围证明被选中的是 warmup 后的 measurement launch。因此这些结果仍可复盘
+> 已拒绝候选的正反序相对行为，但标记为 `legacy-unverified`，不直接进入新的
+> cost-model 标定集。当前脚本已改为 correctness -> 5 次 warmup -> MSTX 内
+> 1 次 measurement，并强制唯一 `OpBasicInfo.csv`/`PipeUtilization.csv`。
 
 ## Task 结果
 

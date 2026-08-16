@@ -72,6 +72,7 @@ copies but spend its compute window on Scalar rather than Vector.
 The repository provides a fixed three-profile probe for this step:
 
 ```bash
+export ASCEND_S9_EXPECTED_PHYSICAL_SOC=Ascend910B4
 ./scripts/profile-greater-case2.sh --case-dir "$case_dir"
 ```
 

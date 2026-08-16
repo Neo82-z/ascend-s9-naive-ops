@@ -51,6 +51,7 @@ shape probe 的实际 `BlockDim` 和 profiled core count 均为 40。r1/r4 继�
 构建脚本会把每个变体安装到独立目录，不覆盖正式 `.local-opp`：
 
 ```bash
+export ASCEND_S9_EXPECTED_PHYSICAL_SOC=Ascend910B4
 ./scripts/build-greater-experiment.sh 40 1
 
 # 原样执行构建结束时打印的唯一 source 命令，例如：
@@ -65,9 +66,9 @@ case_dir="$PWD/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater
 `ASCEND_S9_EXPERIMENT_LABEL=v7-baseline ./scripts/build-greater-experiment.sh 0 1`
 给基线设置可读前缀。脚本会继续附加 UTC 时间和进程号，因此不同
 构建不会重复实验 ID，也不会复用 build/install 目录。
-如果不加载 `experiment.env`，profile、trace、correctness 和官方五 case
-脚本也会为 `default/manual` 后缀自动添加 UTC 时间与进程号；但正式 A/B
-必须加载对应构建生成的环境文件，才能让证据与实际 OPP 一一对应。
+profile 和 trace 现在强制加载对应构建生成的新版 `experiment.env`；缺失、
+过期或被改写的环境文件会直接失败，不再用默认 `.local-opp` 生成未绑定的
+性能证据。correctness 与官方五 case 也应复用同一环境，确保实际 OPP 一致。
 
 每个 profile 点默认独立采集 5 次并生成 `profile-summary-medians.csv`。
 多个变体跑完后用以下脚本固化判定，参数是各变体的 median CSV：

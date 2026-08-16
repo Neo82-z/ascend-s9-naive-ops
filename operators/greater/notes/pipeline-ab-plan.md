@@ -24,6 +24,9 @@ case_dir=$(find "$repo_root/third_party/official-s9" \
   -type d -path '*/case_910b/Greater' -print -quit)
 
 cd "$repo_root"
+export ASCEND_S9_EXPECTED_PHYSICAL_SOC=Ascend910B4
+./scripts/build-greater-experiment.sh 0 8 ON
+# source 上一条命令最后打印的 build/.../experiment.env
 ./scripts/profile-greater-case2.sh \
   --case-dir "$case_dir" \
   --suite pipeline

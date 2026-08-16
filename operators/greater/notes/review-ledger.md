@@ -384,7 +384,14 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
   频率查询）、compiler temp；
 - `scripts/test-greater-matrix.sh`：完整 correctness 及实际加载 op-api 路径；
 - `scripts/profile-greater-case2.sh`：5 次 raw profile、中位数 summary、实际
-  op-api 与 kernel 名；
+  op-api 与 kernel 名；当前协议将 correctness 与应用侧 5 次 warmup 保持在
+  MSTX 外，显式设置 `msprof --warm-up=0`，只采 `ascend_s9_timed` 范围内
+  唯一一次 Greater，并拒绝零份/多份或行数、核标识、Task/Block 不一致的
+  `OpBasicInfo.csv`/`PipeUtilization.csv`；
+- `scripts/capture_ascend_identity.py`：从 `npu-smi` 强制解析物理 SoC/芯片版本，
+  同时独立记录 package compile target、CANN Toolkit/Ops、`ASCEND_OPP_PATH`
+  和 driver；物理 910B4、通用 `ascend910b` 与 simulator `Ascend910B1`
+  不再混为一个 device 字段；
 - `scripts/report-greater-pattern.py`：无需 NPU 的 stride signature、合并轴、
   tiling/run/period/核负载与 fast-path 拒绝原因报告；
 - `scripts/trace-greater-experiment.sh`：关键候选的 simulator instruction trace。
@@ -403,6 +410,22 @@ candidate vendor 路径；Python 明确 `ctypes.CDLL` 该 candidate 的
 证明 kernel 对应源码，所以 RUN、安装文件、dirty patch 和 compiler temp
 必须一起保留。安装后若 package 暴露 source，构建脚本会做 basename+byte
 comparison；没有暴露 source 时只标记证据缺口，不能据此宣称内嵌源码已匹配。
+
+2026-08-16 审计发现，旧 profile application 的第一次 Greater 是 correctness
+launch，而旧协议为 `warmup=0 / launch-count=1`，没有证明采到后续 timed
+launch。旧数据保留为 `legacy-unverified`，可用于复盘历史决策，但不得直接
+进入新的 cost-model 标定集。新 profile summary 的静态身份包含
+`physical_soc / compile_target / simulator_target / CANN / driver` 以及
+`profile_protocol / MSTX range / warmup / selected_op_count`；任一字段在 repeats
+间变化都会使 reducer 失败。
+
+新数据门禁还要求先 `source` 本次干净 commit 构建生成的 `experiment.env`：
+当前 HEAD、CMakeCache、物理卡/PCIe、Toolkit/Ops/OPP、driver、安装目录与
+完整 installed-OPP 文件集合/SHA256 任一不一致都会终止；实际加载的 case
+wrapper 也固定路径与 SHA。执行前会清理并记录旧 CANN 7.0 package 路径。
+硬件 profile 只接受 npu-smi 与 ACL 两侧都单设备可见的 910B 家族环境；
+物理 B4 子型号仍以 `npu-smi` 为权威。旧版或未绑定构建的 `experiment.env`
+不再降级为 verified 数据。
 
 ## 回退实验、异常与猜想
 
