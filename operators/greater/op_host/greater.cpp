@@ -24,18 +24,10 @@ constexpr uint32_t FALLBACK_BLOCK_DIM = 1;
 constexpr uint32_t VECTOR_BYTES = 256;
 constexpr uint32_t DATA_COPY_ALIGN_BYTES = 32;
 constexpr uint32_t MAX_INPUT_TILE_BYTES = 16 * 1024;
-constexpr uint64_t GENERAL_TILING_KEY = 0;
-constexpr uint64_t ALIGNED_ONE_TILE_TILING_KEY = 1;
-constexpr uint64_t SELF_SCALAR_BROADCAST_TILING_KEY = 2;
-constexpr uint64_t OTHER_SCALAR_BROADCAST_TILING_KEY = 3;
-constexpr uint64_t GENERAL_BROADCAST_TILING_KEY = 4;
-constexpr uint64_t SELF_FLAT_REPEAT_TILING_KEY = 5;
-constexpr uint64_t OTHER_FLAT_REPEAT_TILING_KEY = 6;
-constexpr uint64_t SELF_UNALIGNED_REPEAT_TILING_KEY = 7;
-constexpr uint64_t OTHER_UNALIGNED_REPEAT_TILING_KEY = 8;
-constexpr uint64_t INNER_RUN_BROADCAST_TILING_KEY = 9;
-constexpr uint64_t INNER_RUN_REUSED_SELF_DOUBLE_BUFFER_TILING_KEY = 10;
-constexpr uint64_t INNER_RUN_REUSED_OTHER_DOUBLE_BUFFER_TILING_KEY = 11;
+constexpr uint64_t KeyValue(GreaterTilingKey key)
+{
+    return static_cast<uint64_t>(key);
+}
 
 constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
@@ -553,26 +545,26 @@ uint64_t GetTilingKey(
     // pattern 与 device 侧 Process* 方法一一对应。
     switch (pattern) {
         case BroadcastPattern::SAME_SHAPE:
-            return useAlignedOneTile
-                ? ALIGNED_ONE_TILE_TILING_KEY
-                : GENERAL_TILING_KEY;
+            return KeyValue(useAlignedOneTile
+                ? GreaterTilingKey::ALIGNED_ONE_TILE
+                : GreaterTilingKey::CONTIGUOUS);
         case BroadcastPattern::SELF_SCALAR:
-            return SELF_SCALAR_BROADCAST_TILING_KEY;
+            return KeyValue(GreaterTilingKey::SELF_SCALAR);
         case BroadcastPattern::OTHER_SCALAR:
-            return OTHER_SCALAR_BROADCAST_TILING_KEY;
+            return KeyValue(GreaterTilingKey::OTHER_SCALAR);
         case BroadcastPattern::SELF_FLAT_REPEAT:
-            return SELF_FLAT_REPEAT_TILING_KEY;
+            return KeyValue(GreaterTilingKey::SELF_FLAT_REPEAT);
         case BroadcastPattern::OTHER_FLAT_REPEAT:
-            return OTHER_FLAT_REPEAT_TILING_KEY;
+            return KeyValue(GreaterTilingKey::OTHER_FLAT_REPEAT);
         case BroadcastPattern::SELF_UNALIGNED_REPEAT:
-            return SELF_UNALIGNED_REPEAT_TILING_KEY;
+            return KeyValue(GreaterTilingKey::SELF_UNALIGNED_REPEAT);
         case BroadcastPattern::OTHER_UNALIGNED_REPEAT:
-            return OTHER_UNALIGNED_REPEAT_TILING_KEY;
+            return KeyValue(GreaterTilingKey::OTHER_UNALIGNED_REPEAT);
         case BroadcastPattern::INNER_RUN:
-            return INNER_RUN_BROADCAST_TILING_KEY;
+            return KeyValue(GreaterTilingKey::INNER_RUN);
         case BroadcastPattern::GENERAL:
         default:
-            return GENERAL_BROADCAST_TILING_KEY;
+            return KeyValue(GreaterTilingKey::GENERAL_BROADCAST);
     }
 }
 
@@ -632,7 +624,7 @@ uint64_t GetInnerRunTilingKey(
         tiling.selfInnerRunMode != INNER_RUN_CONTIGUOUS ||
         tiling.otherInnerRunMode != INNER_RUN_CONTIGUOUS ||
         (dataType != ge::DT_FLOAT16 && dataType != ge::DT_FLOAT)) {
-        return INNER_RUN_BROADCAST_TILING_KEY;
+        return KeyValue(GreaterTilingKey::INNER_RUN);
     }
 
     // 只有一侧跨 period 行保持不变时，才能用一个常驻输入 slot 配合另一侧
@@ -643,7 +635,7 @@ uint64_t GetInnerRunTilingKey(
     const bool reuseOther = tiling.otherPeriodRowStep == 0 &&
         tiling.selfPeriodRowStep != 0;
     if (reuseSelf == reuseOther) {
-        return INNER_RUN_BROADCAST_TILING_KEY;
+        return KeyValue(GreaterTilingKey::INNER_RUN);
     }
 
     // 预热和排空会吞掉短循环的收益。period 本身和每核总行数都至少为 4
@@ -653,12 +645,12 @@ uint64_t GetInnerRunTilingKey(
         minRowsPerCore < INNER_RUN_FAST_PATH_MIN_ROWS ||
         EstimateInnerRunDoubleBufferUbBytes(tiling, TypeSize(dataType)) >
             INNER_RUN_FAST_PATH_UB_LIMIT) {
-        return INNER_RUN_BROADCAST_TILING_KEY;
+        return KeyValue(GreaterTilingKey::INNER_RUN);
     }
 
-    return reuseSelf
-        ? INNER_RUN_REUSED_SELF_DOUBLE_BUFFER_TILING_KEY
-        : INNER_RUN_REUSED_OTHER_DOUBLE_BUFFER_TILING_KEY;
+    return KeyValue(reuseSelf
+        ? GreaterTilingKey::INNER_RUN_REUSED_SELF_PIPELINE
+        : GreaterTilingKey::INNER_RUN_REUSED_OTHER_PIPELINE);
 }
 
 }  // namespace

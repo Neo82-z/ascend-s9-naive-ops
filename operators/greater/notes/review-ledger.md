@@ -1,6 +1,6 @@
 # Greater 两阶段结对审查台账
 
-最后更新：2026-08-15；本轮审查起点为 `c2c4150`，本文件随实验
+最后更新：2026-08-16；本轮审查起点为 `c2c4150`，本文件随实验
 提交一起保存，不在文档中嵌入会因 amend 改变的“当前提交哈希”。
 
 本文件只记录可复盘的契约、证据、决定和未决风险。原始构建、正确性、
@@ -93,6 +93,41 @@ scalar-row batching 的正序快照保存在
   `blockDim=40, batch_rows=8, pipeline_rows=4`，不再用会自动降为 r4 的
   `(32,8,1) x (1,8,17)` 代替 2x4 分支覆盖。实验结束后 pipeline-row ABI
   与专用评估器一并删除，compile probe 再次与稳定 `Init` 签名一致。
+
+## 第二轮代码债务清理（不改变算法）
+
+本轮只重排 C++ 职责与编译期映射，不改变 Host 分类、tiling 数值、核分工、
+DMA 长度、Vector count、queue 操作顺序或 public ABI。结构决定如下：
+
+- `OperandSide` 是唯一的 self/other 方向参数。scalar、flat repeat、unaligned
+  repeat、inner-run input、scalar segment、reused segment 和 pipelined reused
+  segment 的十组镜像实现已经合并；方向判断均为 `if constexpr`，热循环不
+  新增运行时分支。
+- `InputTransport`、`GreaterCompute`、`OutputTransport` 分别独占 MTE2 输入
+  queue/GM、Vector TBuf/五 dtype 语义、MTE3 输出 queue/GM；`KernelGreater`
+  只保留 metadata、路径循环和阶段编排。广播地址生成和行分区另由无状态的
+  `DenseBroadcastAddressing`、`InnerRunScheduler` 管理。
+- 对外只保留一个 `Init<KernelMetadata>`。BASIC/BROADCAST/INNER_RUN 的字段
+  装载通过编译期 metadata tag 完成，旧的三段式 public Init 和调用顺序依赖
+  已删除；compile probe 直接构造正式 `GreaterTilingData`。
+- key 9 的运行时 strategy 只在 `ProcessInnerRunSegment` 选择一次，所有叶子
+  executor 不再反向路由。key 10/11 使用完整的 `if constexpr ... else`，
+  编译期丢弃 key 9 fallback 树，并继续保留 `rowCount==1` 的逐行行为。
+- `InnerRunPipeline` 是 queue 配置的唯一上游；`QueueConfiguration` 集中映射
+  NONE=`1/1/1`、REUSED_SELF=`1/2/2`、REUSED_OTHER=`2/1/2`，并以
+  `static_assert` 固定契约。queue depth 模板只留在真正拥有 UB queue 的
+  transport 内，不再作为整个 God class 的三个自由配置参数。
+- `GreaterTilingKey` 成为 Host/Device 共用枚举；`RunGreaterKey` 集中维护
+  key -> metadata/pipeline/handler 映射。生产入口仍须列出十二个
+  `TILING_KEY_IS(<literal>)`，这是 CANN 宏要求，但分支中不再手写 Init 与
+  Process 组合。
+
+本地门禁：21 个 INNER_RUN 模型与 3 个 trace 比较测试通过；临时 C++17
+AscendC 接口桩已强制实例化 12 key × 5 dtype，模板/名称解析通过；
+`git diff --check` 通过。接口桩不等于 CANN 证明，合入或打包前仍必须在
+CANN 8.5.0 / 910B 依次运行五 dtype compile probe 和完整 correctness matrix。
+本轮没有新性能结论；即使全部函数 `inline`，正式二进制仍需比较 compiler
+temp/反汇编，不能预设重构后性能完全相同。
 
 ## 第一轮：逐函数契约与审查
 
@@ -230,12 +265,12 @@ Scalar mean，却也一致降低 `stage sum / AIV mean`；当前八行实现减�
 均回退。首要诊断从单独的 operand copy 顺序上移到 batch 粒度与 batch 级
 流水；先做同核 trace，再比较 r4/r8，不能直接增加新的双缓冲复杂度。
 
-### Device / `ProcessBatchedMte3ScalarRows` 与 `CopyOutRows`
+### Device / `ProcessBatchedMte3ScalarRows` 与 `OutputTransport::CopyRows`
 
 契约：`CanUseBatchedMte3FastPath` 只在 batch row count 大于 1、单 segment、
 且 `validLength==innerRunLength` 时放行。每批最多 8 行，结果写入同一 VECOUT
 tensor 的 `tileLength` 字节 row slot，EnQue 后一次二维 MTE3 写到紧密连续
-GM；任一条件不满足都立即回到单行 `CopyOut` 稳定路径。
+GM；任一条件不满足都立即回到单行 `OutputTransport::Copy` 稳定路径。
 
 已核对：3000B 非对齐行由 MTE3 从 UB 读取 3008B，再跳 2 个 32B block 到
 下一 3072B slot；GM 侧 `dstStride=0`，自动丢弃每行 padding。batch 4/8
@@ -257,8 +292,6 @@ GM；任一条件不满足都立即回到单行 `CopyOut` 稳定路径。
 | 9 | 最大 scalar/contiguous inner suffix | row 分核、period chunk、全 segment |
 | 10 | INNER_RUN self 跨行复用 | self 单 slot，other/output 双缓冲实验 |
 | 11 | INNER_RUN other 跨行复用 | other 单 slot，self/output 双缓冲实验 |
-| 12 | self scalar strip × other 连续行 | 4/8 行 MTE2/Vector/MTE3 批处理实验 |
-| 13 | self 连续行 × other scalar strip | key 12 对称实验 |
 
 公共接口仍为 `Greater(self, other) -> bool`；支持 FP16、FP32、BF16、INT32、
 INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上限 8。

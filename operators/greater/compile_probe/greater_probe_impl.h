@@ -14,18 +14,18 @@ __aicore__ inline void RunGreaterCompileProbe(
     uint32_t totalCount)
 {
     constexpr uint32_t tileLength = 4096;
+    GreaterTilingData tilingData{};
+    tilingData.selfLength = totalCount;
+    tilingData.otherLength = totalCount;
+    tilingData.totalLength = totalCount;
+    tilingData.blockLength = tileLength;
+    tilingData.tileLength = tileLength;
+    tilingData.selfInnerRunMode = greater_kernel::INNER_RUN_CONTIGUOUS;
+    tilingData.otherInnerRunMode = greater_kernel::INNER_RUN_CONTIGUOUS;
+    tilingData.innerRunOutputBatchRowCount = 1;
+
     greater_kernel::KernelGreater<T> op;
-    op.Init(
-        x,
-        other,
-        out,
-        totalCount,
-        totalCount,
-        totalCount,
-        tileLength,
-        tileLength,
-        greater_kernel::INNER_RUN_CONTIGUOUS,
-        greater_kernel::INNER_RUN_CONTIGUOUS,
-        1);
+    op.template Init<greater_kernel::KernelMetadata::BASIC>(
+        x, other, out, tilingData);
     op.Process();
 }

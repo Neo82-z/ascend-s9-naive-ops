@@ -6,6 +6,21 @@
 constexpr uint32_t GREATER_MAX_DIMS = 8;
 constexpr uint32_t GREATER_MAX_INNER_RUN_OUTPUT_BATCH_ROWS = 8;
 
+enum class GreaterTilingKey : uint64_t {
+    CONTIGUOUS = 0,
+    ALIGNED_ONE_TILE = 1,
+    SELF_SCALAR = 2,
+    OTHER_SCALAR = 3,
+    GENERAL_BROADCAST = 4,
+    SELF_FLAT_REPEAT = 5,
+    OTHER_FLAT_REPEAT = 6,
+    SELF_UNALIGNED_REPEAT = 7,
+    OTHER_UNALIGNED_REPEAT = 8,
+    INNER_RUN = 9,
+    INNER_RUN_REUSED_SELF_PIPELINE = 10,
+    INNER_RUN_REUSED_OTHER_PIPELINE = 11,
+};
+
 struct GreaterTilingData {
     uint64_t totalLength;
     uint64_t selfLength;
@@ -18,8 +33,8 @@ struct GreaterTilingData {
     // （字段也可能参与 Init、UB 分配或 fast-path 循环边界）
     // BuildInnerRunMetadata:
     //   innerRunLength              ->    period/segment 输出寻址
-    //   innerRunRowCount            ->    GetCoreRowRange
-    //   innerRunPeriodRowCount      ->    GetPeriodChunkRowCount
+    //   innerRunRowCount            ->    InnerRunScheduler::CoreRows
+    //   innerRunPeriodRowCount      ->    InnerRunScheduler::PeriodChunkRows
     //   self/otherPeriodRowStep     ->    segment 内逐行输入基址递增
     // TilingFunc:
     //   innerRunSegmentCount        ->    ProcessInnerRunPeriodChunk

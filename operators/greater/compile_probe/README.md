@@ -1,9 +1,11 @@
 # Greater kernel compile probe
 
-This target compiles and instantiates the author's current `KernelGreater`
-generic path for FP16, FP32, BF16, INT32, and INT8 without requiring `op_host/greater.cpp` or
-`op_host/greater_tiling.h`. It is a compiler diagnostic target, not a runnable
-operator and not a submission artifact.
+This target compiles and instantiates the current `KernelGreater` generic path
+for FP16, FP32, BF16, INT32, and INT8. It does not compile
+`op_host/greater.cpp`, but it intentionally includes the shared
+`op_host/greater_tiling.h` contract and initializes the kernel through the same
+`GreaterTilingData` type as production. It is a compiler diagnostic target,
+not a runnable operator or submission artifact.
 
 On the verified 910B2C machine:
 
@@ -40,4 +42,5 @@ The smallest manual upload preserving include paths contains:
 scripts/build-kernel-probe.sh
 operators/greater/compile_probe/
 operators/greater/op_kernel/greater.cpp
+operators/greater/op_host/greater_tiling.h
 ```
