@@ -34,7 +34,8 @@ struct GreaterTilingData {
     // BuildInnerRunMetadata:
     //   innerRunLength              ->    period/segment 输出寻址
     //   innerRunRowCount            ->    InnerRunScheduler::CoreRows
-    //   innerRunPeriodRowCount      ->    InnerRunScheduler::PeriodChunkRows
+    //   innerRunPeriodRowCount      ->    period chunk 边界
+    //   innerRunPeriodAxis          ->    InnerRunBroadcastCursor 高维进位
     //   self/otherPeriodRowStep     ->    segment 内逐行输入基址递增
     // TilingFunc:
     //   innerRunSegmentCount        ->    ProcessInnerRunPeriodChunk
@@ -44,13 +45,17 @@ struct GreaterTilingData {
     // 1. totalLength = innerRunLength * innerRunRowCount；
     // 2. innerRunPeriodRowCount > 0，且整除 innerRunRowCount；
     // 3. 一个 core row range 的所有 period chunk 和 segment 均由同一核完成；
-    // 4. period chunk 不跨 period 边界；其左上角只做一次 ND 寻址；
+    // 4. period chunk 不跨 period 边界；每核起点只做一次 ND 坐标解码；
     // 5. step=0 表示该输入可在 chunk 的多行之间复用。
+    // 6. 稳态 chunk 循环通过加法推进；跨 period 时按 outputShape 和
+    //    effective stride 做混合进位。每核启动时的 CoreRows 分工和坐标
+    //    初始化仍分别包含 quotient/remainder 与逐维除法/取模。
     uint64_t innerRunLength;
     uint64_t innerRunRowCount;
     uint64_t innerRunPeriodRowCount;
     uint64_t selfPeriodRowStep;
     uint64_t otherPeriodRowStep;
+    uint32_t innerRunPeriodAxis;
     uint32_t tileLength;
     uint32_t rank;
     uint32_t innerRunSegmentCount;

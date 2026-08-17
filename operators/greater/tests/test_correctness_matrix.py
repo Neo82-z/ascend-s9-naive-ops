@@ -126,6 +126,15 @@ BROADCAST_CASES = (
     MatrixCase("rank-mismatch", (2, 3, 1), (1, 4)),
     MatrixCase("two-sided", (1, 3, 1), (2, 1, 5)),
     MatrixCase("alternating", (2, 1, 4), (1, 3, 1)),
+    # Mixed-radix INNER_RUN cursor regressions.  A single fixed period carry
+    # fails when the immediately higher axis has extent 1 or when a farther
+    # axis wraps after several periods; the first failure can read past self GM.
+    MatrixCase(
+        "inner-run-cursor-size1-carry", (1, 1, 3, 4), (2, 1, 1, 4)
+    ),
+    MatrixCase(
+        "inner-run-cursor-multilevel-carry", (2, 1, 3, 4), (1, 5, 1, 4)
+    ),
     MatrixCase(
         "rank-8-alternating",
         (2, 1, 2, 1, 2, 1, 2, 1),
@@ -177,7 +186,6 @@ LARGE_CASES = (
     # FP16/FP32 with the DB feature ON select key 11/10 respectively.  The
     # shape is intentionally small but has period=8 and at least four rows per
     # core under both dtype tile alignments, so correctness exercises the real
-    # pipelined FIFO rather than the short-loop key-9 fallback.
     MatrixCase(
         "double-buffer-reuse-other", (32, 8, 17), (32, 1, 17)
     ),
@@ -312,6 +320,11 @@ def selected_cases(quick: bool, large: bool) -> Iterable[MatrixCase]:
             "multi-period-long-inner-run", (3, 1, 9001), (1, 100, 1)
         )
         yield MatrixCase("two-sided", (1, 3, 1), (2, 1, 5))
+        yield MatrixCase(
+            "inner-run-cursor-size1-carry",
+            (1, 1, 3, 4),
+            (2, 1, 1, 4),
+        )
         yield MatrixCase("fp32-tile-tail", (4097,), (4097,))
         yield MatrixCase("fp16-tile-tail", (8193,), (8193,))
         if large:

@@ -404,8 +404,8 @@ bool IsFlatRepeatPattern(
 bool BuildInnerRunMetadata(GreaterTilingData &tiling)
 {
     // 从尾维向前寻找最大的 suffix，使每个输入在这个 suffix 内要么完全
-    // 连续，要么始终指向同一个标量。这样每个 run 只需计算一次 ND 基址，
-    // run 内可以使用 DataCopy 或 Duplicate，不再逐元素反解坐标。
+    // 连续，要么始终指向同一个标量。这样每个 run 的基址可由核内游标
+    // 递增得到，run 内可使用 DataCopy 或 Duplicate，不再逐元素反解坐标。
     if (tiling.rank == 0 || tiling.totalLength == 0) {
         return false;
     }
@@ -467,8 +467,8 @@ bool BuildInnerRunMetadata(GreaterTilingData &tiling)
     tiling.otherInnerRunMode = bestOtherMode;
 
     // suffix 外紧邻的第一个非 1 轴是二维 tile 的“行轴”。
-    // 它的完整长度构成一个 period；跨过 period 边界时更高维
-    // 坐标可能进位，Device 才需要重新做一次 ND 基址计算。
+    // 它的完整长度构成一个 period。Host 把轴号交给 Device；Device
+    // 每核初始化一次坐标，随后在跨 period 时按更高维坐标混合进位。
     int32_t outerAxis = static_cast<int32_t>(bestSuffixBegin) - 1;
     while (outerAxis >= 0 &&
            tiling.outputShape[static_cast<uint32_t>(outerAxis)] <= 1) {
@@ -478,11 +478,13 @@ bool BuildInnerRunMetadata(GreaterTilingData &tiling)
         tiling.innerRunPeriodRowCount = 1;
         tiling.selfPeriodRowStep = 0;
         tiling.otherPeriodRowStep = 0;
+        tiling.innerRunPeriodAxis = GREATER_MAX_DIMS;
     } else {
         const uint32_t outerIndex = static_cast<uint32_t>(outerAxis);
         tiling.innerRunPeriodRowCount = tiling.outputShape[outerIndex];
         tiling.selfPeriodRowStep = tiling.selfStride[outerIndex];
         tiling.otherPeriodRowStep = tiling.otherStride[outerIndex];
+        tiling.innerRunPeriodAxis = outerIndex;
     }
     if (tiling.innerRunPeriodRowCount == 0 ||
         tiling.innerRunRowCount % tiling.innerRunPeriodRowCount != 0) {
@@ -627,9 +629,9 @@ uint64_t GetInnerRunTilingKey(
         return KeyValue(GreaterTilingKey::INNER_RUN);
     }
 
-    // 只有一侧跨 period 行保持不变时，才能用一个常驻输入 slot 配合另一侧
-    // 的 ping-pong 输入。两侧都变化会增加 UB；两侧都不变则没有 MTE2
-    // steady state，均继续走稳定的 key 9。
+    // 只有一侧在 period 内跨行保持不变时，才能用一个常驻输入 slot
+    // 配合另一侧的 ping-pong 输入。两侧都变化会增加 UB；两侧都不变
+    // 则没有 MTE2 steady state，均继续走稳定的 key 9。
     const bool reuseSelf = tiling.selfPeriodRowStep == 0 &&
         tiling.otherPeriodRowStep != 0;
     const bool reuseOther = tiling.otherPeriodRowStep == 0 &&
@@ -684,6 +686,7 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     tiling->innerRunPeriodRowCount = 0;
     tiling->selfPeriodRowStep = 0;
     tiling->otherPeriodRowStep = 0;
+    tiling->innerRunPeriodAxis = GREATER_MAX_DIMS;
     tiling->innerRunSegmentCount = 0;
     tiling->selfInnerRunMode = INNER_RUN_CONTIGUOUS;
     tiling->otherInnerRunMode = INNER_RUN_CONTIGUOUS;

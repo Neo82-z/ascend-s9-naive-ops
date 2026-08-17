@@ -80,6 +80,93 @@ struct DenseBroadcastAddressing {
     }
 };
 
+// INNER_RUN 的每核广播游标。Init 同时解码两侧输入的起始地址，避免对
+// 同一个 output offset 做两遍 ND 除法/取模；后续 chunk 只做线性推进。
+// period 结束时不能使用单个固定 carry，因为动态 N-D 广播的高维进位是
+// mixed-radix 的：某一维回绕后还可能继续向更高维进位。
+struct InnerRunBroadcastCursor {
+    __aicore__ inline void Init(
+        uint64_t initialOutputOffset,
+        uint32_t rank,
+        const uint64_t *outputShape,
+        const uint64_t *selfStride,
+        const uint64_t *otherStride)
+    {
+        outputOffset = initialOutputOffset;
+        selfOffset = 0;
+        otherOffset = 0;
+
+        uint64_t remaining = initialOutputOffset;
+        for (uint32_t dimension = rank; dimension > 0; --dimension) {
+            const uint32_t index = dimension - 1;
+            const uint64_t coordinate = remaining % outputShape[index];
+            remaining /= outputShape[index];
+            coordinates[index] = coordinate;
+            selfOffset += coordinate * selfStride[index];
+            otherOffset += coordinate * otherStride[index];
+        }
+    }
+
+    __aicore__ inline uint64_t RowInPeriod(uint32_t periodAxis) const
+    {
+        return periodAxis < GREATER_MAX_DIMS
+            ? coordinates[periodAxis]
+            : 0;
+    }
+
+    __aicore__ inline void AdvanceRows(
+        uint64_t rowCount,
+        uint64_t runLength,
+        uint32_t periodAxis,
+        const uint64_t *outputShape,
+        const uint64_t *selfStride,
+        const uint64_t *otherStride,
+        uint64_t selfRowStep,
+        uint64_t otherRowStep)
+    {
+        outputOffset += rowCount * runLength;
+        selfOffset += rowCount * selfRowStep;
+        otherOffset += rowCount * otherRowStep;
+
+        // outerAxis 不存在时 runCount=1，正常调度不会请求下一 chunk。
+        // 保留防御分支，避免用哨兵下标访问 coordinates。
+        if (periodAxis >= GREATER_MAX_DIMS) {
+            return;
+        }
+
+        coordinates[periodAxis] += rowCount;
+        if (coordinates[periodAxis] < outputShape[periodAxis]) {
+            return;
+        }
+
+        // 当前 chunk 保证不跨 period，所以这里只会恰好走到行轴末尾。
+        // 先回绕行轴，再把进位逐级传播到更高维；size-1 维会自然继续
+        // 进位，stride=0 的广播维不会改变对应输入地址。
+        coordinates[periodAxis] = 0;
+        selfOffset -= outputShape[periodAxis] * selfRowStep;
+        otherOffset -= outputShape[periodAxis] * otherRowStep;
+        for (uint32_t dimension = periodAxis; dimension > 0; --dimension) {
+            const uint32_t index = dimension - 1;
+            const uint64_t nextCoordinate = coordinates[index] + 1;
+            if (nextCoordinate < outputShape[index]) {
+                coordinates[index] = nextCoordinate;
+                selfOffset += selfStride[index];
+                otherOffset += otherStride[index];
+                return;
+            }
+
+            selfOffset -= coordinates[index] * selfStride[index];
+            otherOffset -= coordinates[index] * otherStride[index];
+            coordinates[index] = 0;
+        }
+    }
+
+    uint64_t outputOffset = 0;
+    uint64_t selfOffset = 0;
+    uint64_t otherOffset = 0;
+    uint64_t coordinates[GREATER_MAX_DIMS] = {};
+};
+
 struct InnerRunScheduler {
     __aicore__ static inline RowRange CoreRows(uint64_t rowCount)
     {
@@ -95,19 +182,6 @@ struct InnerRunScheduler {
         const uint64_t rows =
             rowsPerBlock + static_cast<uint64_t>(blockIndex < extraRows);
         return {begin, begin + rows};
-    }
-
-    __aicore__ static inline uint64_t PeriodChunkRows(
-        uint64_t rowBegin,
-        uint64_t rowEnd,
-        uint64_t periodRowCount)
-    {
-        const uint64_t rowInPeriod = rowBegin % periodRowCount;
-        const uint64_t rowsUntilPeriodEnd = periodRowCount - rowInPeriod;
-        const uint64_t remainingCoreRows = rowEnd - rowBegin;
-        return remainingCoreRows < rowsUntilPeriodEnd
-            ? remainingCoreRows
-            : rowsUntilPeriodEnd;
     }
 };
 
@@ -1109,46 +1183,63 @@ public:
         // segment 策略由 ProcessInnerRunSegment 的单一路由点决定。
         RowRange coreRows = InnerRunScheduler::CoreRows(innerRunRowCount);
 
+        // 每核起点做一次联合 ND 坐标解码；稳态 chunk 循环不再做除法或
+        // 取模。这里的“稳态无除法”不包含上面的 CoreRows 分工和这次
+        // 坐标初始化。
+        InnerRunBroadcastCursor cursor;
+        cursor.Init(
+            coreRows.begin * innerRunLength,
+            rank,
+            outputShape,
+            selfStride,
+            otherStride);
+
         while (coreRows.begin < coreRows.end) {
+            const uint64_t remainingCoreRows = coreRows.end - coreRows.begin;
+            const uint64_t rowInPeriod =
+                cursor.RowInPeriod(innerRunPeriodAxis);
+            const uint64_t rowsUntilPeriodEnd =
+                innerRunPeriodRowCount - rowInPeriod;
             const uint64_t periodChunkRowCount =
-                InnerRunScheduler::PeriodChunkRows(
-                    coreRows.begin,
-                    coreRows.end,
-                    innerRunPeriodRowCount);
+                remainingCoreRows < rowsUntilPeriodEnd
+                ? remainingCoreRows
+                : rowsUntilPeriodEnd;
+
             ProcessInnerRunPeriodChunk(
-                coreRows.begin, periodChunkRowCount);
+                cursor.selfOffset, cursor.otherOffset, cursor.outputOffset,
+                periodChunkRowCount);
+
             coreRows.begin += periodChunkRowCount;
+            if (coreRows.begin < coreRows.end) {
+                cursor.AdvanceRows(
+                    periodChunkRowCount,
+                    innerRunLength,
+                    innerRunPeriodAxis,
+                    outputShape,
+                    selfStride,
+                    otherStride,
+                    selfPeriodRowStep,
+                    otherPeriodRowStep);
+            }
         }
     }
 
     __aicore__ inline void ProcessInnerRunPeriodChunk(
-        uint64_t periodChunkRowBegin,
+        uint64_t selfBase,
+        uint64_t otherBase,
+        uint64_t outputOffset,
         uint64_t periodChunkRowCount)
     {
-        // chunk 左上角只做一次 ND 寻址；segment 内后续行通过
-        // self/otherPeriodRowStep 递增，step=0 时允许复用输入 UB。
-        const uint64_t periodChunkOutputOffset =
-            periodChunkRowBegin * innerRunLength;
-        const uint64_t periodChunkSelfBase =
-            DenseBroadcastAddressing::Offset(
-                periodChunkOutputOffset,
-                rank,
-                outputShape,
-                selfStride);
-        const uint64_t periodChunkOtherBase =
-            DenseBroadcastAddressing::Offset(
-                periodChunkOutputOffset,
-                rank,
-                outputShape,
-                otherStride);
+        // chunk 左上角不再反解 ND 地址；调用方已用 N-D 游标维护好。
+        // 这里直接使用 selfBase/otherBase 作为 GM 基址。
 
         for (uint32_t segmentIndex = 0;
              segmentIndex < innerRunSegmentCount;
              ++segmentIndex) {
             ProcessInnerRunSegment(
-                periodChunkSelfBase,
-                periodChunkOtherBase,
-                periodChunkOutputOffset,
+                selfBase,
+                otherBase,
+                outputOffset,
                 periodChunkRowCount,
                 segmentIndex);
         }
@@ -1491,8 +1582,8 @@ private:
     __aicore__ inline void LoadBroadcastMetadata(
         const GreaterTilingData &tiling)
     {
-        // GENERAL 用完整 ND 元数据逐元素寻址；INNER_RUN 只在每个二维
-        // tile 左上角求一次基址。stride=0 表示对应输出轴复用输入地址。
+        // GENERAL 用完整 ND 元数据逐元素寻址；INNER_RUN 每核初始化一次
+        // N-D 游标，并在 period 边界按坐标进位。stride=0 表示广播复用。
         rank = tiling.rank;
         for (uint32_t i = 0; i < GREATER_MAX_DIMS; ++i) {
             outputShape[i] = tiling.outputShape[i];
@@ -1509,6 +1600,7 @@ private:
         innerRunPeriodRowCount = tiling.innerRunPeriodRowCount;
         selfPeriodRowStep = tiling.selfPeriodRowStep;
         otherPeriodRowStep = tiling.otherPeriodRowStep;
+        innerRunPeriodAxis = tiling.innerRunPeriodAxis;
         innerRunSegmentCount = tiling.innerRunSegmentCount;
         selfInnerRunMode = tiling.selfInnerRunMode;
         otherInnerRunMode = tiling.otherInnerRunMode;
@@ -1781,6 +1873,7 @@ private:
     uint64_t otherPeriodRowStep = 0;
     uint32_t tileLength = 0;
     uint32_t rank = 0;
+    uint32_t innerRunPeriodAxis = GREATER_MAX_DIMS;
     uint32_t innerRunSegmentCount = 0;
     uint32_t selfInnerRunMode = INNER_RUN_CONTIGUOUS;
     uint32_t otherInnerRunMode = INNER_RUN_CONTIGUOUS;

@@ -144,11 +144,11 @@ temp/反汇编，不能预设重构后性能完全相同。
 - `innerRunRowCount = totalLength / innerRunLength`；
 - `innerRunPeriodRowCount > 0` 且整除 `innerRunRowCount`；
 - suffix 内地址等于 `runBase + innerOffset`（连续）或 `runBase`（标量）；
-- period 内第 `r` 行地址等于 `periodBase + r * step`，跨 period 必须重新做
-  ND offset。
+- period 内第 `r` 行地址等于 `periodBase + r * step`；跨 period 必须按
+  output 坐标逐维进位，不能用固定线性 carry 代替 N-D 回绕。
 
-证据：host 模型对 rank 0..4 小 shape 穷举 period 地址，对 rank-8 和固定
-seed 随机广播检查覆盖；`periodCount>1 x segments>1` 有独立回归。
+证据：host 模型对 rank 0..4 小 shape 穷举状态化游标地址，对 rank 5..8
+固定 seed 随机广播检查多级进位；`periodCount>1 x segments>1` 有独立回归。
 
 决定：保留“最大连续/标量 suffix”的思想；它等价于 TensorIterator 一类
 stride 分析，但不复制外部硬件 API。无扩张的一一映射在进入此函数前归为
@@ -199,8 +199,10 @@ A/B。大 shape 两探针 Task Duration 中位数之和最快者为基准，3% �
 
 - `GetCoreRowRange`：以 `innerRunRowCount` 对 block 数做 quotient/remainder
   分割，每个 block 得到连续且不重叠的 `[rowBegin, rowEnd)`；
-- `GetPeriodChunkRowCount` / `ProcessInnerRunPeriodChunk`：在 period 边界切
-  chunk，每个 chunk 只做一次两侧 ND offset，并在核内处理全部 segment；
+- `InnerRunBroadcastCursor` / `ProcessInnerRunPeriodChunk`：每核起点联合解码
+  一次 ND 坐标，period 边界按高维坐标混合进位；chunk 内处理全部
+  segment。稳态 chunk 推进不含除法/取模，但每核的 `CoreRows` 分工和
+  起点坐标初始化仍分别包含 quotient/remainder 与按-rank 解码；
 - `ProcessInnerRunSegment`：只选择 CompareScalar、输入复用或逐行队列策略，
   不再参与核分工与 period 切分。
 

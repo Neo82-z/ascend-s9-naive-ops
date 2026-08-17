@@ -30,6 +30,7 @@ from operators.greater.pattern_model import (
     core_row_range,
     derive_inner_run,
     double_buffer_ub_bytes as inner_run_double_buffer_ub_bytes,
+    inner_run_cursor_chunks,
 )
 
 INNER_RUN_REUSED_OTHER_DOUBLE_BUFFER_TILING_KEY = (
@@ -316,6 +317,60 @@ def broadcast_offset(
     return result
 
 
+def assert_cursor_range_matches_general_broadcast(
+    testcase: unittest.TestCase,
+    metadata: RunMetadata,
+    row_begin: int,
+    row_end: int,
+) -> None:
+    chunks = inner_run_cursor_chunks(metadata, row_begin, row_end)
+    testcase.assertEqual(
+        [(chunk.row_begin, chunk.row_count) for chunk in chunks],
+        period_chunks(row_begin, row_end, metadata.period_rows),
+    )
+    for chunk in chunks:
+        testcase.assertEqual(
+            chunk.output_offset,
+            chunk.row_begin * metadata.run_length,
+        )
+        testcase.assertEqual(
+            chunk.self_offset,
+            broadcast_offset(
+                chunk.output_offset,
+                metadata.output_shape,
+                metadata.self_stride,
+            ),
+        )
+        testcase.assertEqual(
+            chunk.other_offset,
+            broadcast_offset(
+                chunk.output_offset,
+                metadata.output_shape,
+                metadata.other_stride,
+            ),
+        )
+        for row in range(chunk.row_count):
+            output_offset = (
+                chunk.output_offset + row * metadata.run_length
+            )
+            testcase.assertEqual(
+                chunk.self_offset + row * metadata.self_step,
+                broadcast_offset(
+                    output_offset,
+                    metadata.output_shape,
+                    metadata.self_stride,
+                ),
+            )
+            testcase.assertEqual(
+                chunk.other_offset + row * metadata.other_step,
+                broadcast_offset(
+                    output_offset,
+                    metadata.output_shape,
+                    metadata.other_stride,
+                ),
+            )
+
+
 class InnerRunModelTest(unittest.TestCase):
     def assert_run(
         self,
@@ -443,6 +498,14 @@ class InnerRunModelTest(unittest.TestCase):
         self.assertEqual(report["inner_run"]["run_length"], 100)
         self.assertEqual(report["inner_run"]["period_rows"], 30)
         self.assertEqual(report["inner_run"]["period_count"], 2024)
+        self.assertEqual(report["nd_base_decodes_per_core_min"], 1)
+        self.assertEqual(report["nd_base_decodes_per_core_max"], 1)
+        self.assertEqual(
+            report["nd_decode_dimensions_per_nonempty_core"], 3
+        )
+        self.assertEqual(report["core_range_divmod_pairs_per_core"], 1)
+        self.assertEqual(report["steady_state_period_divmods_per_core"], 0)
+        self.assertGreater(report["period_carries_per_core_max"], 0)
         self.assertEqual(
             report["inner_run"]["self_row_step_kind"],
             "scalar-strip",
@@ -881,8 +944,14 @@ class InnerRunModelTest(unittest.TestCase):
                 self.assertEqual(actual_self, expected_self)
                 self.assertEqual(actual_other, expected_other)
 
-    def test_period_base_plus_step_matches_general_broadcast(self) -> None:
+    def test_stateful_cursor_matches_general_broadcast(self) -> None:
+        # The first two shapes are regressions for the invalid fixed-carry
+        # implementation.  Their period-base deltas change when a higher
+        # dimension wraps; the first also has a size-1 axis immediately above
+        # the period axis, so using stride[period_axis - 1] reads past self GM.
         shapes = (
+            ((1, 1, 3, 4), (2, 1, 1, 4)),
+            ((2, 1, 3, 4), (1, 5, 1, 4)),
             ((2024, 1), (1, 3000)),
             ((2, 1, 4), (1, 3, 1)),
             ((5,), (2, 3, 1)),
@@ -892,37 +961,45 @@ class InnerRunModelTest(unittest.TestCase):
             metadata = derive_inner_run(self_shape, other_shape)
             self.assertIsNotNone(metadata)
             assert metadata is not None
-            for period in range(metadata.period_count):
-                first_run = period * metadata.period_rows
-                output_base = first_run * metadata.run_length
-                self_base = broadcast_offset(
-                    output_base,
-                    metadata.output_shape,
-                    metadata.self_stride,
+            block_count = min(metadata.run_count, 7)
+            for block_index in range(block_count):
+                row_begin, row_end = core_row_range(
+                    metadata.run_count, block_count, block_index
                 )
-                other_base = broadcast_offset(
-                    output_base,
-                    metadata.output_shape,
-                    metadata.other_stride,
+                assert_cursor_range_matches_general_broadcast(
+                    self, metadata, row_begin, row_end
                 )
-                for row in range(metadata.period_rows):
-                    output_offset = (first_run + row) * metadata.run_length
-                    self.assertEqual(
-                        self_base + row * metadata.self_step,
-                        broadcast_offset(
-                            output_offset,
-                            metadata.output_shape,
-                            metadata.self_stride,
-                        ),
+
+        # High-rank deterministic cases exercise multiple carry levels without
+        # turning the regression into an unbounded random-shape benchmark.
+        rng = random.Random(20260817)
+        checked = 0
+        for rank in range(5, 9):
+            for _ in range(50):
+                output = tuple(rng.randint(1, 3) for _ in range(rank - 1)) + (
+                    rng.randint(2, 5),
+                )
+                self_shape = tuple(
+                    dimension if rng.randrange(2) else 1
+                    for dimension in output
+                )
+                other_shape = tuple(
+                    dimension if rng.randrange(2) else 1
+                    for dimension in output
+                )
+                metadata = derive_inner_run(self_shape, other_shape)
+                if metadata is None:
+                    continue
+                block_count = min(metadata.run_count, 7)
+                for block_index in range(block_count):
+                    row_begin, row_end = core_row_range(
+                        metadata.run_count, block_count, block_index
                     )
-                    self.assertEqual(
-                        other_base + row * metadata.other_step,
-                        broadcast_offset(
-                            output_offset,
-                            metadata.output_shape,
-                            metadata.other_stride,
-                        ),
+                    assert_cursor_range_matches_general_broadcast(
+                        self, metadata, row_begin, row_end
                     )
+                checked += 1
+        self.assertGreater(checked, 100)
 
     def test_core_ranges_split_at_period_boundaries(self) -> None:
         # Model the three scheduling layers exactly when a core range starts
@@ -998,6 +1075,9 @@ class InnerRunModelTest(unittest.TestCase):
                 if metadata is None:
                     continue
                 total = math.prod(metadata.output_shape)
+                assert_cursor_range_matches_general_broadcast(
+                    self, metadata, 0, metadata.run_count
+                )
                 for period in range(metadata.period_count):
                     first_run = period * metadata.period_rows
                     output_base = first_run * metadata.run_length

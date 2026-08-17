@@ -45,8 +45,18 @@ class RunMetadata:
     other_mode: int
     period_rows: int
     period_count: int
+    period_axis: int | None
     self_step: int
     other_step: int
+
+
+@dataclass(frozen=True)
+class InnerRunCursorChunk:
+    row_begin: int
+    row_count: int
+    output_offset: int
+    self_offset: int
+    other_offset: int
 
 
 def contiguous_strides(shape: tuple[int, ...]) -> tuple[int, ...]:
@@ -149,17 +159,18 @@ def derive_inner_run(
     other_step = other_stride[outer_axis] if outer_axis is not None else 0
     run_count = total // best[0]
     return RunMetadata(
-        output,
-        self_stride,
-        other_stride,
-        best[0],
-        run_count,
-        best[1],
-        best[2],
-        period_rows,
-        run_count // period_rows,
-        self_step,
-        other_step,
+        output_shape=output,
+        self_stride=self_stride,
+        other_stride=other_stride,
+        run_length=best[0],
+        run_count=run_count,
+        self_mode=best[1],
+        other_mode=best[2],
+        period_rows=period_rows,
+        period_count=run_count // period_rows,
+        period_axis=outer_axis,
+        self_step=self_step,
+        other_step=other_step,
     )
 
 
@@ -226,6 +237,90 @@ def core_row_range(
     row_begin = block_index * rows_per_block + min(block_index, extra)
     rows = rows_per_block + int(block_index < extra)
     return row_begin, row_begin + rows
+
+
+def inner_run_cursor_chunks(
+    metadata: RunMetadata,
+    row_begin: int,
+    row_end: int,
+) -> tuple[InnerRunCursorChunk, ...]:
+    """Mirror the Device mixed-radix INNER_RUN cursor for one core.
+
+    Initial coordinate decoding uses division/modulo once for the core start.
+    Chunk-to-chunk advancement uses additions and mixed-radix carry only.
+    """
+    if not 0 <= row_begin <= row_end <= metadata.run_count:
+        raise ValueError("invalid INNER_RUN row range")
+    if row_begin == row_end:
+        return ()
+
+    output_offset = row_begin * metadata.run_length
+    remaining = output_offset
+    coordinates = [0] * len(metadata.output_shape)
+    self_offset = 0
+    other_offset = 0
+    for index in range(len(metadata.output_shape) - 1, -1, -1):
+        coordinate = remaining % metadata.output_shape[index]
+        remaining //= metadata.output_shape[index]
+        coordinates[index] = coordinate
+        self_offset += coordinate * metadata.self_stride[index]
+        other_offset += coordinate * metadata.other_stride[index]
+
+    chunks: list[InnerRunCursorChunk] = []
+    current_row = row_begin
+    while current_row < row_end:
+        row_in_period = (
+            coordinates[metadata.period_axis]
+            if metadata.period_axis is not None
+            else 0
+        )
+        row_count = min(
+            row_end - current_row,
+            metadata.period_rows - row_in_period,
+        )
+        chunks.append(
+            InnerRunCursorChunk(
+                row_begin=current_row,
+                row_count=row_count,
+                output_offset=output_offset,
+                self_offset=self_offset,
+                other_offset=other_offset,
+            )
+        )
+        current_row += row_count
+        if current_row >= row_end:
+            break
+
+        output_offset += row_count * metadata.run_length
+        self_offset += row_count * metadata.self_step
+        other_offset += row_count * metadata.other_step
+
+        if metadata.period_axis is None:
+            raise AssertionError("multiple chunks require a period axis")
+        period_axis = metadata.period_axis
+        coordinates[period_axis] += row_count
+        if coordinates[period_axis] < metadata.output_shape[period_axis]:
+            continue
+
+        coordinates[period_axis] = 0
+        self_offset -= (
+            metadata.output_shape[period_axis] * metadata.self_step
+        )
+        other_offset -= (
+            metadata.output_shape[period_axis] * metadata.other_step
+        )
+        for index in range(period_axis - 1, -1, -1):
+            next_coordinate = coordinates[index] + 1
+            if next_coordinate < metadata.output_shape[index]:
+                coordinates[index] = next_coordinate
+                self_offset += metadata.self_stride[index]
+                other_offset += metadata.other_stride[index]
+                break
+            self_offset -= coordinates[index] * metadata.self_stride[index]
+            other_offset -= coordinates[index] * metadata.other_stride[index]
+            coordinates[index] = 0
+
+    return tuple(chunks)
 
 
 def period_chunk_count(
@@ -493,10 +588,16 @@ def build_pattern_report(
             core_row_range(metadata.run_count, block_count, block)
             for block in range(block_count)
         ]
-        nd_decodes = [
+        period_chunks = [
             period_chunk_count(begin, end, metadata.period_rows)
             for begin, end in core_rows
         ]
+        # Device jointly decodes self/other coordinates once at each non-empty
+        # core start.  Period transitions are mixed-radix carries, not another
+        # ND decode; source-level initialization still has one div/mod step per
+        # output dimension (the compiler may simplify constant extents).
+        nd_decodes = [int(begin < end) for begin, end in core_rows]
+        period_carries = [max(chunks - 1, 0) for chunks in period_chunks]
         queue_lifetimes = [
             batched_period_chunk_count(
                 begin,
@@ -528,6 +629,11 @@ def build_pattern_report(
                 "rows_per_core_max": max(rows),
                 "nd_base_decodes_per_core_min": min(nd_decodes),
                 "nd_base_decodes_per_core_max": max(nd_decodes),
+                "nd_decode_dimensions_per_nonempty_core": len(output),
+                "core_range_divmod_pairs_per_core": 1,
+                "steady_state_period_divmods_per_core": 0,
+                "period_carries_per_core_min": min(period_carries),
+                "period_carries_per_core_max": max(period_carries),
                 "estimated_row_queue_lifetimes_per_core_max": max(
                     queue_lifetimes
                 ),
