@@ -20,12 +20,35 @@ __aicore__ inline void RunGreaterCompileProbe(
     tilingData.totalLength = totalCount;
     tilingData.blockLength = tileLength;
     tilingData.tileLength = tileLength;
+    tilingData.rank = 1;
+    tilingData.outputShape[0] = totalCount;
+    tilingData.selfStride[0] = 1;
+    tilingData.otherStride[0] = 1;
+    tilingData.innerRunLength = tileLength;
+    tilingData.innerRunRowCount = 1;
+    tilingData.innerRunPeriodRowCount = 1;
+    tilingData.innerRunPeriodAxis = GREATER_MAX_DIMS;
+    tilingData.innerRunSegmentCount = 1;
     tilingData.selfInnerRunMode = greater_kernel::INNER_RUN_CONTIGUOUS;
     tilingData.otherInnerRunMode = greater_kernel::INNER_RUN_CONTIGUOUS;
     tilingData.innerRunOutputBatchRowCount = 1;
 
     greater_kernel::KernelGreater<T> op;
-    op.template Init<greater_kernel::KernelMetadata::BASIC>(
+    op.template Init<greater_kernel::KernelMetadata::INNER_RUN>(
         x, other, out, tilingData);
+
+    // This kernel is compile-only.  Exercise every single-buffer public
+    // handler so template/name/address-space errors in keys 0-9 cannot hide
+    // behind the ordinary contiguous path.  The production package build
+    // remains the authoritative compilation gate for pipeline keys 10/11.
     op.Process();
+    op.ProcessAlignedOneTile();
+    op.template ProcessScalarBroadcast<greater_kernel::OperandSide::SELF>();
+    op.template ProcessScalarBroadcast<greater_kernel::OperandSide::OTHER>();
+    op.template ProcessFlatRepeat<greater_kernel::OperandSide::SELF>();
+    op.template ProcessFlatRepeat<greater_kernel::OperandSide::OTHER>();
+    op.template ProcessUnalignedRepeat<greater_kernel::OperandSide::SELF>();
+    op.template ProcessUnalignedRepeat<greater_kernel::OperandSide::OTHER>();
+    op.ProcessGeneralBroadcast();
+    op.ProcessInnerRunBroadcast();
 }

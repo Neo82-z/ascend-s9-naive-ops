@@ -19,12 +19,14 @@ enum class OperandSide : uint8_t {
 };
 
 template <OperandSide Side>
-constexpr OperandSide OppositeSide()
-{
-    return Side == OperandSide::SELF
-        ? OperandSide::OTHER
-        : OperandSide::SELF;
-}
+constexpr OperandSide OPPOSITE_SIDE = Side == OperandSide::SELF
+    ? OperandSide::OTHER
+    : OperandSide::SELF;
+
+static_assert(
+    OPPOSITE_SIDE<OperandSide::SELF> == OperandSide::OTHER &&
+    OPPOSITE_SIDE<OperandSide::OTHER> == OperandSide::SELF,
+    "operand-side mapping must remain symmetric");
 
 template <OperandSide Side>
 __aicore__ inline uint64_t SelectOperandValue(
@@ -1098,7 +1100,7 @@ public:
     template <OperandSide ScalarSide>
     __aicore__ inline void ProcessScalarBroadcast()
     {
-        constexpr OperandSide ContiguousSide = OppositeSide<ScalarSide>();
+        constexpr OperandSide ContiguousSide = OPPOSITE_SIDE<ScalarSide>;
         using Policy = ComparePolicy<T>;
         if constexpr (Policy::USE_COMPARE_SCALAR) {
             // FP16/FP32：标量只读一次，另一侧连续搬入；CompareScalar
@@ -1385,7 +1387,7 @@ public:
         uint64_t segmentOffset,
         uint32_t validLength)
     {
-        constexpr OperandSide ChangingSide = OppositeSide<ReusedSide>();
+        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
         const uint64_t reusedBase = SelectOperandValue<ReusedSide>(
             selfRunBase, otherRunBase);
         uint64_t changingBase = SelectOperandValue<ChangingSide>(
@@ -1435,7 +1437,7 @@ public:
         // key 10/11 共用这一实现：复用侧常驻单 slot，变化侧和 output
         // 使用 ping-pong slot。先预取 row 0，再在计算当前行前发出下一行
         // MTE2；模板 side 只决定输入顺序，不改变依赖时序。
-        constexpr OperandSide ChangingSide = OppositeSide<ReusedSide>();
+        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
         const uint64_t reusedBase = SelectOperandValue<ReusedSide>(
             selfRunBase, otherRunBase);
         uint64_t changingBase = SelectOperandValue<ChangingSide>(
@@ -1662,7 +1664,7 @@ private:
         uint64_t segmentOffset,
         uint32_t validLength)
     {
-        constexpr OperandSide ContiguousSide = OppositeSide<ScalarSide>();
+        constexpr OperandSide ContiguousSide = OPPOSITE_SIDE<ScalarSide>;
         uint64_t scalarBase = SelectOperandValue<ScalarSide>(
             selfRunBase, otherRunBase);
         uint64_t contiguousBase = SelectOperandValue<ContiguousSide>(

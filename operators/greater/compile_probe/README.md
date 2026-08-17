@@ -1,11 +1,16 @@
 # Greater kernel compile probe
 
-This target compiles and instantiates the current `KernelGreater` generic path
-for FP16, FP32, BF16, INT32, and INT8. It does not compile
+This target compiles and instantiates all single-buffer `KernelGreater`
+handlers used by keys 0-9 for FP16, FP32, BF16, INT32, and INT8. This prevents
+side-specific or INNER_RUN template errors from hiding behind a successful
+contiguous-path probe. It does not compile
 `op_host/greater.cpp`, but it intentionally includes the shared
 `op_host/greater_tiling.h` contract and initializes the kernel through the same
 `GreaterTilingData` type as production. It is a compiler diagnostic target,
 not a runnable operator or submission artifact.
+
+Pipeline specializations for keys 10/11 are still validated by the production
+package build, whose generated tiling-key compilation remains authoritative.
 
 On the verified 910B2C machine:
 
