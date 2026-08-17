@@ -6,7 +6,8 @@ case_dir=""
 benchmark_case="two-sided-2024x3000"
 dtype="float16"
 simulator_soc="${ASCEND_S9_SIMULATOR_SOC:-${ASCENDC_NPU_SOC:-Ascend910B1}}"
-profile_range="${ASCEND_S9_PROFILE_RANGE:-ascend_s9_timed}"
+profile_range="none"
+profile_protocol="greater-msprof-single-launch-v2"
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 experiment_label="${ASCEND_S9_EXPERIMENT_LABEL:-manual-${timestamp}-p$$}"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
@@ -32,10 +33,6 @@ if [[ -z "${case_dir}" || ! -f "${case_dir}/setup.py" ]]; then
 fi
 if [[ ! "${experiment_label}" =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "ASCEND_S9_EXPERIMENT_LABEL contains unsafe path characters" >&2
-  exit 2
-fi
-if [[ ! "${profile_range}" =~ ^[A-Za-z0-9_]+$ ]]; then
-  echo "ASCEND_S9_PROFILE_RANGE may contain only A-Z, a-z, 0-9, and _" >&2
   exit 2
 fi
 if [[ -z "${expected_physical_soc}" ]]; then
@@ -134,21 +131,26 @@ if ! git -C "${repo_root}" cat-file -e "${build_commit}^{commit}" 2>/dev/null; t
   echo "ASCEND_S9_BUILD_COMMIT is not a commit in this repository: ${build_commit}" >&2
   exit 1
 fi
-if [[ "${current_commit}" != "${build_commit}" ]]; then
-  echo "checkout/build commit mismatch: current=${current_commit} build=${build_commit}" >&2
-  exit 1
-fi
 if [[ -n "$(git -C "${repo_root}" status --porcelain --untracked-files=no)" ]]; then
   echo "tracked worktree is dirty; refusing to label this trace as verified evidence" >&2
   exit 1
 fi
+if ! git -C "${repo_root}" diff --quiet \
+    "${build_commit}" "${current_commit}" -- \
+    CMakeLists.txt CMakePresets.json cmake \
+    operators/greater/CMakeLists.txt \
+    operators/greater/op_host operators/greater/op_kernel; then
+  echo "Greater build inputs differ from the experiment build commit" >&2
+  exit 1
+fi
 if [[ -n "$(git -C "${repo_root}" status --porcelain --untracked-files=all -- \
-  CMakeLists.txt CMakePresets.json \
+  CMakeLists.txt CMakePresets.json cmake \
   operators/greater/CMakeLists.txt \
   operators/greater/op_host operators/greater/op_kernel)" ]]; then
   echo "untracked Greater build inputs invalidate the build/trace binding" >&2
   exit 1
 fi
+echo "build_source_binding=match"
 
 python3 - \
   "${build_identity}" "${build_commit}" "${experiment_label}" \
@@ -222,21 +224,6 @@ if ! command -v msprof >/dev/null 2>&1; then
   echo "msprof was not found in PATH" >&2
   exit 1
 fi
-msprof_help="$(msprof op simulator --help 2>&1 || true)"
-if ! grep -q -- '--mstx-include' <<< "${msprof_help}"; then
-  echo "this msprof simulator does not expose --mstx-include" >&2
-  exit 1
-fi
-python3 - <<'PY'
-import mstx
-
-if not callable(getattr(mstx, "range_start", None)):
-    raise SystemExit("mstx.range_start is unavailable in this Python environment")
-if not callable(getattr(mstx, "range_end", None)):
-    raise SystemExit("mstx.range_end is unavailable in this Python environment")
-print("mstx_python_api=ready")
-PY
-
 custom_opp_env="${local_opp_root}/vendors/customize/bin/set_env.bash"
 installed_inventory_output=$(python3 \
   "${repo_root}/scripts/verify-installed-artifacts.py" verify \
@@ -349,7 +336,7 @@ PY
 
 application="python3 ${repo_root}/operators/greater/tests/benchmark_large_shapes.py"
 application+=" --case ${benchmark_case} --dtype ${dtype}"
-application+=" --warmup 0 --iterations 1 --profile-range ${profile_range}"
+application+=" --warmup 0 --iterations 1 --single-launch-profile"
 tooling_commit="$(git -C "${repo_root}" rev-parse --verify HEAD 2>/dev/null || echo uncommitted)"
 {
   echo "experiment=${experiment_label}"
@@ -372,8 +359,8 @@ tooling_commit="$(git -C "${repo_root}" rev-parse --verify HEAD 2>/dev/null || e
   echo "removed_stale_cann_paths=${ASCEND_S9_CAPTURED_REMOVED_CANN_PATHS}"
   echo "hardware_fingerprint=${ASCEND_S9_CAPTURED_HARDWARE_FINGERPRINT}"
   echo "toolchain_fingerprint=${ASCEND_S9_CAPTURED_TOOLCHAIN_FINGERPRINT}"
-  echo "profile_protocol=greater-msprof-mstx-v1"
-  echo "profile_scope=mstx"
+  echo "profile_protocol=${profile_protocol}"
+  echo "profile_scope=single-launch"
   echo "profile_range=${profile_range}"
   echo "application_warmup=0"
   echo "application_iterations=1"
@@ -406,8 +393,6 @@ git -C "${repo_root}" diff --binary HEAD > "${trace_root}/dirty.patch"
   cd "${case_dir}"
   msprof op simulator \
     --application="${application}" \
-    --mstx=on \
-    --mstx-include="${profile_range}" \
     --kernel-name=Greater \
     --launch-count=1 \
     --soc-version="${simulator_soc}" \
@@ -466,7 +451,7 @@ if [[ "${loaded_case_extension_sha256}" != \
 fi
 
 protocol_count=$(grep -Ec \
-  "warmup=0 iterations=1 profile_scope=mstx profile_range=${profile_range} .*accuracy=pass$" \
+  "warmup=0 iterations=1 profile_scope=single-launch profile_range=${profile_range} .*accuracy=pass$" \
   "${trace_root}/trace.log" || true)
 op_name_count=$(grep -Ec \
   '^[[:space:]]*Op Name:' "${trace_root}/trace.log" || true)

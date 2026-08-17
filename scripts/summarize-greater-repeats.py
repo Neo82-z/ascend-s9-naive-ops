@@ -36,6 +36,7 @@ OPTIONAL_STATIC_FIELDS = (
     "profile_range",
     "application_warmup",
     "application_iterations",
+    "msprof_warmup",
     "selected_op_count",
     "physical_soc",
     "physical_chip_version",

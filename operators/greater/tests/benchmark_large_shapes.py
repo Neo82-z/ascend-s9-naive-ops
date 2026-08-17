@@ -22,7 +22,10 @@ from pathlib import Path
 import torch
 import torch_npu  # registers the NPU backend and supplies runtime version
 
-from profile_protocol import run_validated_timed_launches
+from profile_protocol import (
+    run_validated_single_launch,
+    run_validated_timed_launches,
+)
 
 
 @dataclass(frozen=True)
@@ -339,10 +342,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--warmup", type=int, default=5)
     parser.add_argument("--iterations", type=int, default=30)
     parser.add_argument(
-        "--profile-range",
+        "--single-launch-profile",
+        action="store_true",
         help=(
-            "wrap only the timed launches in this MSTX range; intended for "
-            "msprof op --mstx-include"
+            "launch Greater exactly once and validate that result; msprof "
+            "must provide any required device warmup"
         ),
     )
     return parser.parse_args()
@@ -354,7 +358,7 @@ def run_case(
     dtype: torch.dtype,
     warmup: int,
     iterations: int,
-    profile_range: str | None = None,
+    single_launch_profile: bool = False,
 ):
     self_cpu = make_tensor(case.self_shape, dtype, seed=17)
     other_cpu = make_tensor(case.other_shape, dtype, seed=29)
@@ -370,14 +374,26 @@ def run_case(
                 f"{case.name}: correctness failed, mismatches={mismatch}"
             )
 
-    actual_npu, elapsed_us = run_validated_timed_launches(
-        lambda: custom_ops_lib.custom_op(self_npu, other_npu),
-        torch.npu.synchronize,
-        validate,
-        warmup,
-        iterations,
-        profile_range=profile_range,
-    )
+    if single_launch_profile:
+        actual_npu, elapsed_us = run_validated_single_launch(
+            lambda: custom_ops_lib.custom_op(self_npu, other_npu),
+            torch.npu.synchronize,
+            validate,
+        )
+        reported_warmup = 0
+        reported_iterations = 1
+        profile_scope = "single-launch"
+    else:
+        actual_npu, elapsed_us = run_validated_timed_launches(
+            lambda: custom_ops_lib.custom_op(self_npu, other_npu),
+            torch.npu.synchronize,
+            validate,
+            warmup,
+            iterations,
+        )
+        reported_warmup = warmup
+        reported_iterations = iterations
+        profile_scope = "none"
 
     output_elements = math.prod(actual_npu.shape)
     print(
@@ -385,10 +401,10 @@ def run_case(
         f"other_shape={case.other_shape} dtype={dtype} "
         f"expected_path={case.expected_path} "
         f"output_elements={output_elements} "
-        f"warmup={warmup} iterations={iterations} "
-        f"profile_scope={'mstx' if profile_range else 'none'} "
-        f"profile_range={profile_range or 'none'} "
-        f"batched_wall_mean_us={elapsed_us / iterations:.6f} accuracy=pass"
+        f"warmup={reported_warmup} iterations={reported_iterations} "
+        f"profile_scope={profile_scope} profile_range=none "
+        f"batched_wall_mean_us={elapsed_us / reported_iterations:.6f} "
+        "accuracy=pass"
     )
 
 
@@ -396,8 +412,10 @@ def main() -> int:
     args = parse_args()
     if args.warmup < 0 or args.iterations <= 0:
         raise ValueError("warmup must be >= 0 and iterations must be > 0")
-    if args.profile_range and not args.profile_range.replace("_", "").isalnum():
-        raise ValueError("profile_range may contain only A-Z, a-z, 0-9, and _")
+    if args.single_launch_profile and (args.warmup != 0 or args.iterations != 1):
+        raise ValueError(
+            "--single-launch-profile requires --warmup 0 --iterations 1"
+        )
 
     custom_opapi = load_custom_opapi()
     custom_ops_lib = load_case_extension()
@@ -450,7 +468,7 @@ def main() -> int:
                 DTYPES[dtype_name],
                 args.warmup,
                 args.iterations,
-                args.profile_range,
+                args.single_launch_profile,
             )
     return 0
 

@@ -8,9 +8,10 @@ timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 experiment_label="${ASCEND_S9_EXPERIMENT_LABEL:-default-${timestamp}-p$$}"
 profile_repeats="${ASCEND_S9_PROFILE_REPEATS:-5}"
 profile_warmup="${ASCEND_S9_PROFILE_WARMUP:-5}"
+application_warmup=0
 profile_iterations=1
-profile_range="${ASCEND_S9_PROFILE_RANGE:-ascend_s9_timed}"
-profile_protocol="greater-msprof-mstx-v1"
+profile_range="none"
+profile_protocol="greater-msprof-single-launch-v2"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
 usage() {
@@ -51,10 +52,6 @@ fi
 if [[ ! "${profile_warmup}" =~ ^[1-9][0-9]*$ || \
       "${profile_warmup}" -gt 100 ]]; then
   echo "ASCEND_S9_PROFILE_WARMUP must be in [1, 100]" >&2
-  exit 2
-fi
-if [[ ! "${profile_range}" =~ ^[A-Za-z0-9_]+$ ]]; then
-  echo "ASCEND_S9_PROFILE_RANGE may contain only A-Z, a-z, 0-9, and _" >&2
   exit 2
 fi
 if [[ -z "${expected_physical_soc}" ]]; then
@@ -150,22 +147,31 @@ if [[ "$(realpath "${ASCEND_S9_LOCAL_OPP_ROOT}")" != \
   exit 1
 fi
 current_commit="$(git -C "${repo_root}" rev-parse --verify HEAD 2>/dev/null || true)"
-if [[ -z "${current_commit}" || \
-      "${current_commit}" != "${ASCEND_S9_BUILD_COMMIT}" ]]; then
-  echo "current HEAD does not match the experiment build commit" >&2
+if [[ -z "${current_commit}" ]] || ! git -C "${repo_root}" cat-file -e \
+    "${ASCEND_S9_BUILD_COMMIT}^{commit}" 2>/dev/null; then
+  echo "current or experiment build commit is unavailable" >&2
   exit 1
 fi
 if [[ -n "$(git -C "${repo_root}" status --porcelain --untracked-files=no)" ]]; then
   echo "tracked worktree must be clean for a verified profile" >&2
   exit 1
 fi
+if ! git -C "${repo_root}" diff --quiet \
+    "${ASCEND_S9_BUILD_COMMIT}" "${current_commit}" -- \
+    CMakeLists.txt CMakePresets.json cmake \
+    operators/greater/CMakeLists.txt \
+    operators/greater/op_host operators/greater/op_kernel; then
+  echo "Greater build inputs differ from the experiment build commit" >&2
+  exit 1
+fi
 if [[ -n "$(git -C "${repo_root}" status --porcelain --untracked-files=all -- \
-  CMakeLists.txt CMakePresets.json \
+  CMakeLists.txt CMakePresets.json cmake \
   operators/greater/CMakeLists.txt \
   operators/greater/op_host operators/greater/op_kernel)" ]]; then
   echo "untracked Greater build inputs invalidate the build/profile binding" >&2
   exit 1
 fi
+echo "build_source_binding=match"
 python3 - \
   "${ASCEND_S9_BUILD_IDENTITY}" \
   "${ASCEND_S9_BUILD_COMMIT}" \
@@ -246,23 +252,10 @@ if ! command -v msprof >/dev/null 2>&1; then
   exit 1
 fi
 msprof_help="$(msprof op --help 2>&1 || true)"
-if ! grep -q -- '--mstx-include' <<< "${msprof_help}"; then
-  echo "this msprof op does not expose --mstx-include; refusing an ambiguous profile" >&2
-  exit 1
-fi
 if ! grep -q -- '--warm-up' <<< "${msprof_help}"; then
   echo "this msprof op does not expose --warm-up; refusing a drifting protocol" >&2
   exit 1
 fi
-python3 - <<'PY'
-import mstx
-
-if not callable(getattr(mstx, "range_start", None)):
-    raise SystemExit("mstx.range_start is unavailable in this Python environment")
-if not callable(getattr(mstx, "range_end", None)):
-    raise SystemExit("mstx.range_end is unavailable in this Python environment")
-print("mstx_python_api=ready")
-PY
 
 local_opp_root="${ASCEND_S9_LOCAL_OPP_ROOT}"
 installed_inventory_output=$(python3 \
@@ -402,12 +395,12 @@ env | LC_ALL=C sort | awk -F= '
   echo "suite=${profile_suite}"
   echo "profile_repeats=${profile_repeats}"
   echo "profile_protocol=${profile_protocol}"
-  echo "profile_scope=mstx"
+  echo "profile_scope=single-launch"
   echo "profile_range=${profile_range}"
-  echo "application_warmup=${profile_warmup}"
+  echo "application_warmup=${application_warmup}"
   echo "application_iterations=${profile_iterations}"
   echo "msprof_replay_mode=kernel"
-  echo "msprof_warmup=0"
+  echo "msprof_warmup=${profile_warmup}"
   echo "selected_op_count=1"
   echo "physical_soc=${ASCEND_S9_CAPTURED_PHYSICAL_SOC}"
   echo "physical_chip_version=${ASCEND_S9_CAPTURED_CHIP_VERSION}"
@@ -535,9 +528,9 @@ for spec in "${specs[@]}"; do
   IFS='|' read -r label benchmark_case dtype <<<"${spec}"
   application="python3 ${repo_root}/operators/greater/tests/benchmark_large_shapes.py"
   application+=" --case ${benchmark_case} --dtype ${dtype}"
-  application+=" --warmup ${profile_warmup}"
+  application+=" --warmup ${application_warmup}"
   application+=" --iterations ${profile_iterations}"
-  application+=" --profile-range ${profile_range}"
+  application+=" --single-launch-profile"
 
   for repeat in $(seq 1 "${profile_repeats}"); do
     profile_out="${profile_root}/${label}/repeat-${repeat}"
@@ -548,12 +541,10 @@ for spec in "${specs[@]}"; do
       cd "${case_dir}"
       msprof op \
         --application="${application}" \
-        --mstx=on \
-        --mstx-include="${profile_range}" \
         --kernel-name=Greater \
         --launch-count=1 \
         --replay-mode=kernel \
-        --warm-up=0 \
+        --warm-up="${profile_warmup}" \
         --aic-metrics=PipeUtilization \
         --output="${profile_out}"
     ) 2>&1 | tee "${profile_log}"
@@ -593,7 +584,7 @@ PY
     fi
 
     protocol_count=$(grep -Ec \
-      "warmup=${profile_warmup} iterations=${profile_iterations} profile_scope=mstx profile_range=${profile_range} .*accuracy=pass$" \
+      "warmup=${application_warmup} iterations=${profile_iterations} profile_scope=single-launch profile_range=${profile_range} .*accuracy=pass$" \
       "${profile_log}" || true)
     task_duration_count=$(grep -Ec \
       '^[[:space:]]*Task Duration\(us\):' "${profile_log}" || true)
@@ -751,8 +742,9 @@ PY
     "${commit}" "${state}" "${experiment_label}" \
     "${kernel_name}" "${tiling_key}" \
     "${output_elements}" "${repeat}" \
-    "${profile_protocol}" "${profile_range}" "${profile_warmup}" \
-    "${profile_iterations}" "${ASCEND_S9_CAPTURED_PHYSICAL_SOC}" \
+    "${profile_protocol}" "${profile_range}" "${application_warmup}" \
+    "${profile_iterations}" "${profile_warmup}" \
+    "${ASCEND_S9_CAPTURED_PHYSICAL_SOC}" \
     "${ASCEND_S9_CAPTURED_CHIP_VERSION}" \
     "${ASCEND_S9_CAPTURED_PCIE_BUS_ID}" \
     "${ASCEND_S9_CAPTURED_DEVICE_ID}" "${ASCEND_S9_CAPTURED_CHIP_ID}" \
@@ -794,6 +786,7 @@ from pathlib import Path
     profile_range,
     application_warmup,
     application_iterations,
+    msprof_warmup,
     physical_soc,
     physical_chip_version,
     pcie_bus_id,
@@ -974,6 +967,7 @@ fieldnames = [
     "profile_range",
     "application_warmup",
     "application_iterations",
+    "msprof_warmup",
     "selected_op_count",
     "physical_soc",
     "physical_chip_version",
@@ -1042,10 +1036,11 @@ with summary.open("a", newline="", encoding="utf-8") as file:
             "worktree": state,
             "experiment": experiment,
             "profile_protocol": profile_protocol,
-            "profile_scope": "mstx",
+            "profile_scope": "single-launch",
             "profile_range": profile_range,
             "application_warmup": application_warmup,
             "application_iterations": application_iterations,
+            "msprof_warmup": msprof_warmup,
             "selected_op_count": "1",
             "physical_soc": physical_soc,
             "physical_chip_version": physical_chip_version,
@@ -1176,7 +1171,7 @@ from pathlib import Path
 ) = sys.argv[1:]
 device = json.loads(Path(device_identity).read_text(encoding="utf-8"))
 manifest = {
-    "schema_version": 3,
+    "schema_version": 4,
     "operator": "Greater",
     "suite": suite,
     "commit": commit,
@@ -1187,21 +1182,22 @@ manifest = {
         "metric": "PipeUtilization",
         "launch_protocol": {
             "name": protocol,
-            "scope": "mstx",
+            "scope": "single-launch",
             "range": profile_range,
-            "correctness_launches_before_range": 1,
-            "warmup_launches_before_range": int(warmup),
-            "target_launches_in_range": int(iterations),
+            "application_greater_launches": int(iterations),
+            "application_warmup_launches": 0,
+            "profiled_launch_is_correctness_checked": True,
             "msprof_launch_count": 1,
             "msprof_replay_mode": "kernel",
-            "msprof_warmup_launches": 0,
+            "msprof_warmup_launches": int(warmup),
             "selected_op_count_per_repeat": 1,
             "selection_status": "verified",
         },
         "repeats": int(repeats),
     },
     "build_provenance": {
-        "commit": commit,
+        "commit": os.environ["ASCEND_S9_BUILD_COMMIT"],
+        "tooling_commit": commit,
         "binding_status": "verified",
         "worktree": worktree,
         "identity": "build-provenance/build-identity.txt",

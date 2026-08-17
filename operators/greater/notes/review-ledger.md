@@ -386,10 +386,10 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
   频率查询）、compiler temp；
 - `scripts/test-greater-matrix.sh`：完整 correctness 及实际加载 op-api 路径；
 - `scripts/profile-greater-case2.sh`：5 次 raw profile、中位数 summary、实际
-  op-api 与 kernel 名；当前协议将 correctness 与应用侧 5 次 warmup 保持在
-  MSTX 外，显式设置 `msprof --warm-up=0`，只采 `ascend_s9_timed` 范围内
-  唯一一次 Greater，并拒绝零份/多份或行数、核标识、Task/Block 不一致的
-  `OpBasicInfo.csv`/`PipeUtilization.csv`；
+  op-api 与 kernel 名；当前协议让 application 只发射一次 Greater，并在同一
+  输出上做 correctness，频率预热交给 `msprof --warm-up`，从而无需 MSTX 或
+  launch-skip 即可唯一选择目标。脚本拒绝零份/多份或行数、核标识、
+  Task/Block 不一致的 `OpBasicInfo.csv`/`PipeUtilization.csv`；
 - `scripts/capture_ascend_identity.py`：从 `npu-smi` 强制解析物理 SoC/芯片版本，
   同时独立记录 package compile target、CANN Toolkit/Ops、`ASCEND_OPP_PATH`
   和 driver；物理 910B4、通用 `ascend910b` 与 simulator `Ascend910B1`
@@ -418,11 +418,22 @@ launch，而旧协议为 `warmup=0 / launch-count=1`，没有证明采到后续 
 launch。旧数据保留为 `legacy-unverified`，可用于复盘历史决策，但不得直接
 进入新的 cost-model 标定集。新 profile summary 的静态身份包含
 `physical_soc / compile_target / simulator_target / CANN / driver` 以及
-`profile_protocol / MSTX range / warmup / selected_op_count`；任一字段在 repeats
-间变化都会使 reducer 失败。
+`profile_protocol / single-launch scope / warmup / selected_op_count`；任一字段在
+repeats 间变化都会使 reducer 失败。
 
-新数据门禁还要求先 `source` 本次干净 commit 构建生成的 `experiment.env`：
-当前 HEAD、CMakeCache、物理卡/PCIe、Toolkit/Ops/OPP、driver、安装目录与
+2026-08-17 在 CANN 8.5.0 / 物理 910B4 上对 MSTX 做了三次最小探针：独立
+`mstx.so` 的 `--application` 与 positional 启动、以及
+`torch_npu.npu.mstx + current_stream` 均返回 `range_id=0`。因此 MSTX backend
+在该服务器环境不可用；这不是 Greater kernel 失败。`msprof op` 在子进程失败时
+仍返回状态 0，故退出码也不能作为成功证据。`greater-msprof-mstx-v1` 未产生任何
+verified 数据，已由 `greater-msprof-single-launch-v2` 替代。没有采用
+`launch-skip-before-match`，因为 CANN 8.5 文档明确其计数发生在 kernel-name
+过滤之前，框架初始化算子会使序号脆弱。
+
+新数据门禁还要求先 `source` 干净构建生成的 `experiment.env`：Greater 的
+实际 CMake/host/kernel 构建输入必须与 build commit 一致；测试与证据脚本可在
+tooling commit 中独立修复，避免无意义重编译。CMakeCache、物理卡/PCIe、
+Toolkit/Ops/OPP、driver、安装目录与
 完整 installed-OPP 文件集合/SHA256 任一不一致都会终止；实际加载的 case
 wrapper 也固定路径与 SHA。执行前会清理并记录旧 CANN 7.0 package 路径。
 硬件 profile 只接受 npu-smi 与 ACL 两侧都单设备可见的 910B 家族环境；

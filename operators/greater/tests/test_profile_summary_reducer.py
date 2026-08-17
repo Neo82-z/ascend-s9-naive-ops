@@ -67,9 +67,10 @@ class ProfileSummaryReducerTest(unittest.TestCase):
         for row in rows:
             row.update(
                 {
-                    "profile_protocol": "greater-msprof-mstx-v1",
+                    "profile_protocol": "greater-msprof-single-launch-v2",
                     "physical_soc": "Ascend910B4",
-                    "application_warmup": "5",
+                    "application_warmup": "0",
+                    "msprof_warmup": "5",
                     "selected_op_count": "1",
                     "basic_csv": f"repeat-{row['repeat']}/OpBasicInfo.csv",
                 }
