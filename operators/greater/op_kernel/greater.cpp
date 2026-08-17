@@ -51,14 +51,6 @@ enum class InnerRunPipeline : uint8_t {
     REUSED_OTHER,
 };
 
-enum class InnerRunStrategy : uint8_t {
-    SELF_SCALAR,
-    OTHER_SCALAR,
-    REUSED_SELF,
-    REUSED_OTHER,
-    PER_ROW,
-};
-
 struct RowRange {
     uint64_t begin;
     uint64_t end;
@@ -1303,10 +1295,14 @@ public:
                     validLength);
             }
         } else {
-            // 普通 key 9 只在这里选择一次 segment strategy；下游函数
-            // 都是叶子执行器，不再同时承担路由职责。
-            switch (SelectInnerRunStrategy(rowCount)) {
-                case InnerRunStrategy::SELF_SCALAR:
+            // CompareScalar 只对支持它的 dtype 实例化。仅在运行时保证
+            // BF16/INT8/INT32 不会选择 scalar strategy 还不够：C++ 仍会
+            // 实例化 switch 的所有叶子，并让 Bisheng 看到非法的
+            // CompareScalar<T>。因此 dtype gate 必须位于调用点外层。
+            using Policy = ComparePolicy<T>;
+            if constexpr (Policy::USE_COMPARE_SCALAR) {
+                if (selfInnerRunMode == INNER_RUN_SCALAR &&
+                    otherInnerRunMode == INNER_RUN_CONTIGUOUS) {
                     ProcessScalarInnerRunSegment<OperandSide::SELF>(
                         groupSelfBase,
                         groupOtherBase,
@@ -1315,7 +1311,9 @@ public:
                         segmentOffset,
                         validLength);
                     return;
-                case InnerRunStrategy::OTHER_SCALAR:
+                }
+                if (selfInnerRunMode == INNER_RUN_CONTIGUOUS &&
+                    otherInnerRunMode == INNER_RUN_SCALAR) {
                     ProcessScalarInnerRunSegment<OperandSide::OTHER>(
                         groupSelfBase,
                         groupOtherBase,
@@ -1324,58 +1322,53 @@ public:
                         segmentOffset,
                         validLength);
                     return;
-                case InnerRunStrategy::REUSED_SELF:
-                    ProcessReusedInnerRunSegment<OperandSide::SELF>(
-                        groupSelfBase,
-                        groupOtherBase,
-                        segmentOutputOffset,
-                        rowCount,
-                        segmentOffset,
-                        validLength);
-                    return;
-                case InnerRunStrategy::REUSED_OTHER:
-                    ProcessReusedInnerRunSegment<OperandSide::OTHER>(
-                        groupSelfBase,
-                        groupOtherBase,
-                        segmentOutputOffset,
-                        rowCount,
-                        segmentOffset,
-                        validLength);
-                    return;
-                case InnerRunStrategy::PER_ROW:
-                    ProcessPerRowInnerRunSegment(
-                        groupSelfBase,
-                        groupOtherBase,
-                        segmentOutputOffset,
-                        rowCount,
-                        segmentOffset,
-                        validLength);
-                    return;
+                }
             }
+            ProcessMaterializedInnerRunSegment(
+                groupSelfBase,
+                groupOtherBase,
+                segmentOutputOffset,
+                rowCount,
+                segmentOffset,
+                validLength);
         }
     }
 
-    __aicore__ inline InnerRunStrategy SelectInnerRunStrategy(
-        uint64_t rowCount) const
+    __aicore__ inline void ProcessMaterializedInnerRunSegment(
+        uint64_t selfRunBase,
+        uint64_t otherRunBase,
+        uint64_t segmentOutputOffset,
+        uint64_t rowCount,
+        uint64_t segmentOffset,
+        uint32_t validLength)
     {
-        using Policy = ComparePolicy<T>;
-        if constexpr (Policy::USE_COMPARE_SCALAR) {
-            if (selfInnerRunMode == INNER_RUN_SCALAR &&
-                otherInnerRunMode == INNER_RUN_CONTIGUOUS) {
-                return InnerRunStrategy::SELF_SCALAR;
-            }
-            if (selfInnerRunMode == INNER_RUN_CONTIGUOUS &&
-                otherInnerRunMode == INNER_RUN_SCALAR) {
-                return InnerRunStrategy::OTHER_SCALAR;
-            }
-        }
         if (selfPeriodRowStep == 0 && rowCount > 1) {
-            return InnerRunStrategy::REUSED_SELF;
+            ProcessReusedInnerRunSegment<OperandSide::SELF>(
+                selfRunBase,
+                otherRunBase,
+                segmentOutputOffset,
+                rowCount,
+                segmentOffset,
+                validLength);
+            return;
         }
         if (otherPeriodRowStep == 0 && rowCount > 1) {
-            return InnerRunStrategy::REUSED_OTHER;
+            ProcessReusedInnerRunSegment<OperandSide::OTHER>(
+                selfRunBase,
+                otherRunBase,
+                segmentOutputOffset,
+                rowCount,
+                segmentOffset,
+                validLength);
+            return;
         }
-        return InnerRunStrategy::PER_ROW;
+        ProcessPerRowInnerRunSegment(
+            selfRunBase,
+            otherRunBase,
+            segmentOutputOffset,
+            rowCount,
+            segmentOffset,
+            validLength);
     }
 
     template <OperandSide ReusedSide>
