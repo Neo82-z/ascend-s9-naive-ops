@@ -33,17 +33,19 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr uint32_t INNER_RUN_CORE_CAP =
     ASCEND_S9_GREATER_INNER_RUN_CORE_CAP;
-constexpr uint32_t INNER_RUN_OUTPUT_BATCH_ROWS =
+// 保留已有 CMake 参数名以便历史 r1/r4/r8 实验可复现；它现在同时限制
+// scalar key 9 的 MTE3 batch 和 key 10/11 的完整 period tile 行数。
+constexpr uint32_t INNER_RUN_BATCH_ROWS =
     ASCEND_S9_GREATER_MTE3_BATCH_ROWS;
 constexpr bool INNER_RUN_DOUBLE_BUFFER_ENABLED =
     ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER != 0;
 constexpr uint64_t INNER_RUN_FAST_PATH_UB_LIMIT = 128 * 1024;
 constexpr uint64_t INNER_RUN_FAST_PATH_MIN_ROWS = 4;
 static_assert(
-    INNER_RUN_OUTPUT_BATCH_ROWS >= 1 &&
-        INNER_RUN_OUTPUT_BATCH_ROWS <=
-            GREATER_MAX_INNER_RUN_OUTPUT_BATCH_ROWS,
-    "INNER_RUN output batch rows exceed the kernel UB allocation");
+    INNER_RUN_BATCH_ROWS >= 1 &&
+        INNER_RUN_BATCH_ROWS <=
+            GREATER_MAX_INNER_RUN_BATCH_ROWS,
+    "INNER_RUN batch rows exceed the supported period-tile cap");
 
 // Host 侧先按广播形态分类，再通过 tiling key 让 device 侧只执行对应路径。
 // 这样常见形态不必全部退化到逐元素地址计算的 GENERAL 路径。
@@ -572,11 +574,12 @@ uint64_t GetTilingKey(
 
 uint64_t EstimateInnerRunDoubleBufferUbBytes(
     const GreaterTilingData &tiling,
-    uint32_t typeSize)
+    uint32_t typeSize,
+    uint32_t batchRows)
 {
-    // 专用流水只给跨行变化的一侧两个 VECIN slot，复用侧保持一个；
-    // VECOUT 使用两个 slot。FP16/FP32 共用的 mask/ones/select TBuf
-    // 仍各保留一份，因为单条 Vector pipe 本身按顺序消费它们。
+    // period tile 让跨行变化的一侧和输出各持有两个 batchRows slot；
+    // 复用侧只保留一个 row slot。FP16/FP32 共用的 mask/ones/select
+    // TBuf 仍各保留一份，因为每个 tile 内的 Vector 行顺序执行。
     const uint64_t inputBytes =
         static_cast<uint64_t>(tiling.tileLength) * typeSize;
     const uint64_t outputBytes =
@@ -585,7 +588,9 @@ uint64_t EstimateInnerRunDoubleBufferUbBytes(
         CeilDiv(tiling.tileLength, 8), DATA_COPY_ALIGN_BYTES);
     const uint64_t selectBytes =
         static_cast<uint64_t>(tiling.tileLength) * sizeof(uint16_t);
-    return 3 * inputBytes + 2 * outputBytes + maskBytes + 2 * selectBytes;
+    return (1 + 2 * static_cast<uint64_t>(batchRows)) * inputBytes +
+        2 * static_cast<uint64_t>(batchRows) * outputBytes +
+        maskBytes + 2 * selectBytes;
 }
 
 void ConfigureScalarInnerRunOutputBatching(
@@ -610,8 +615,42 @@ void ConfigureScalarInnerRunOutputBatching(
     // Device 初始化分别猜测相同条件。
     if ((selfScalar && tiling.otherPeriodRowStep == 0) ||
         (otherScalar && tiling.selfPeriodRowStep == 0)) {
-        tiling.innerRunOutputBatchRowCount = INNER_RUN_OUTPUT_BATCH_ROWS;
+        tiling.innerRunBatchRowCount = INNER_RUN_BATCH_ROWS;
     }
+}
+
+uint32_t ChoosePipelinedInnerRunBatchRows(
+    const GreaterTilingData &tiling,
+    uint32_t typeSize,
+    uint32_t blockDim,
+    uint64_t changingRowStep)
+{
+    // DataCopyPad 的 GM stride 以字节计且在 dav-c220 上是 uint32_t。
+    // period-tile executor 要求相邻变化行不重叠；更大的正 gap 可由二维
+    // MTE2 的 srcStride 表达。任何不满足项都保留 row executor。
+    if (changingRowStep < tiling.innerRunLength || typeSize == 0) {
+        return 1;
+    }
+    const uint64_t sourceGapElements =
+        changingRowStep - tiling.innerRunLength;
+    if (sourceGapElements >
+        std::numeric_limits<uint32_t>::max() / typeSize) {
+        return 1;
+    }
+
+    const uint64_t minRowsPerCore = tiling.innerRunRowCount / blockDim;
+    uint32_t batchRows = static_cast<uint32_t>(std::min<uint64_t>(
+        std::min<uint64_t>(
+            INNER_RUN_BATCH_ROWS, tiling.innerRunPeriodRowCount),
+        minRowsPerCore));
+    batchRows = std::max<uint32_t>(batchRows, 1);
+    while (batchRows > 1 &&
+           EstimateInnerRunDoubleBufferUbBytes(
+               tiling, typeSize, batchRows) >
+               INNER_RUN_FAST_PATH_UB_LIMIT) {
+        --batchRows;
+    }
+    return batchRows;
 }
 
 uint64_t GetInnerRunTilingKey(
@@ -645,10 +684,16 @@ uint64_t GetInnerRunTilingKey(
     const uint64_t minRowsPerCore = tiling.innerRunRowCount / blockDim;
     if (tiling.innerRunPeriodRowCount < INNER_RUN_FAST_PATH_MIN_ROWS ||
         minRowsPerCore < INNER_RUN_FAST_PATH_MIN_ROWS ||
-        EstimateInnerRunDoubleBufferUbBytes(tiling, TypeSize(dataType)) >
+        EstimateInnerRunDoubleBufferUbBytes(tiling, TypeSize(dataType), 1) >
             INNER_RUN_FAST_PATH_UB_LIMIT) {
         return KeyValue(GreaterTilingKey::INNER_RUN);
     }
+
+    const uint64_t changingRowStep = reuseSelf
+        ? tiling.otherPeriodRowStep
+        : tiling.selfPeriodRowStep;
+    tiling.innerRunBatchRowCount = ChoosePipelinedInnerRunBatchRows(
+        tiling, TypeSize(dataType), blockDim, changingRowStep);
 
     return KeyValue(reuseSelf
         ? GreaterTilingKey::INNER_RUN_REUSED_SELF_PIPELINE
@@ -690,9 +735,9 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     tiling->innerRunSegmentCount = 0;
     tiling->selfInnerRunMode = INNER_RUN_CONTIGUOUS;
     tiling->otherInnerRunMode = INNER_RUN_CONTIGUOUS;
-    // 先保持单行输出；只有能够复用连续输入、且整个 inner run 只有一个
-    // segment 的 FP16/FP32 路径，后面才会打开二维 MTE3 批量搬出。
-    tiling->innerRunOutputBatchRowCount = 1;
+    // 先保持单行；后续 key 选择只为满足 dtype、单 segment、复用和 UB
+    // 契约的路径打开 scalar MTE3 batch 或完整 period tile。
+    tiling->innerRunBatchRowCount = 1;
     if (!BuildBroadcastMetadata(selfShape, otherShape, *tiling)) {
         return ge::GRAPH_FAILED;
     }

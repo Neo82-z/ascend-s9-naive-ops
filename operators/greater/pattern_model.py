@@ -349,12 +349,48 @@ def batched_period_chunk_count(
     return batches
 
 
-def double_buffer_ub_bytes(tile_length: int, type_size: int) -> int:
+def double_buffer_ub_bytes(
+    tile_length: int, type_size: int, batch_rows: int = 1
+) -> int:
     input_bytes = tile_length * type_size
     output_bytes = math.ceil(tile_length / 32) * 32
     mask_bytes = math.ceil(math.ceil(tile_length / 8) / 32) * 32
     select_bytes = tile_length * 2
-    return 3 * input_bytes + 2 * output_bytes + mask_bytes + 2 * select_bytes
+    return (
+        (1 + 2 * batch_rows) * input_bytes
+        + 2 * batch_rows * output_bytes
+        + mask_bytes
+        + 2 * select_bytes
+    )
+
+
+def choose_pipelined_batch_rows(
+    metadata: RunMetadata,
+    tile_length: int,
+    type_size: int,
+    block_count: int,
+    configured_batch_rows: int,
+) -> int:
+    """Mirror Host period-tile selection for key 10/11."""
+    reuse_self = metadata.self_step == 0 and metadata.other_step != 0
+    changing_step = metadata.other_step if reuse_self else metadata.self_step
+    if changing_step < metadata.run_length:
+        return 1
+    if (changing_step - metadata.run_length) * type_size > (2**32 - 1):
+        return 1
+
+    rows_per_core = metadata.run_count // block_count
+    batch_rows = max(
+        min(configured_batch_rows, metadata.period_rows, rows_per_core), 1
+    )
+    while (
+        batch_rows > 1
+        and double_buffer_ub_bytes(
+            tile_length, type_size, batch_rows
+        ) > UB_LIMIT_BYTES
+    ):
+        batch_rows -= 1
+    return batch_rows
 
 
 def _coalesce_operand(
@@ -560,6 +596,13 @@ def build_pattern_report(
                 REUSED_SELF_DOUBLE_BUFFER_KEY
                 if reuse_self
                 else REUSED_OTHER_DOUBLE_BUFFER_KEY
+            )
+            selected_batch_rows = choose_pipelined_batch_rows(
+                metadata,
+                tile_length,
+                type_size,
+                block_count,
+                configured_batch_rows,
             )
 
     report: dict[str, Any] = {

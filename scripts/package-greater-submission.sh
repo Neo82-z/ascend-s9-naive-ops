@@ -221,7 +221,7 @@ awk '
   "${run_kernel_raw}" > "${run_kernel}"
 
 cmp "${clean_repo}/operators/greater/op_kernel/greater.cpp" "${run_kernel}"
-grep -q 'innerRunOutputBatchRowCount' "${run_kernel}"
+grep -q 'innerRunBatchRowCount' "${run_kernel}"
 grep -q 'CanUseBatchedMte3FastPath' "${run_kernel}"
 if grep -Eq \
   'innerRunWorkUnitCount|innerRunRowsPerTile|innerRunRowTileCount' \

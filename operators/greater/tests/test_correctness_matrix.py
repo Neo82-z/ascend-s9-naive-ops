@@ -192,6 +192,57 @@ LARGE_CASES = (
     MatrixCase(
         "double-buffer-reuse-self", (32, 1, 17), (32, 8, 17)
     ),
+    # key 10/11 period-tile executor: one full 8-row tile followed by
+    # 5/6/7-row tails, plus a core partition that begins inside a period.
+    # Restrict to FP16/FP32 because other dtypes intentionally remain on key 9.
+    MatrixCase(
+        "period-tile-reuse-other-tail5",
+        (40, 13, 17),
+        (40, 1, 17),
+        (torch.float16, torch.float32),
+    ),
+    MatrixCase(
+        "period-tile-reuse-self-tail5",
+        (40, 1, 17),
+        (40, 13, 17),
+        (torch.float16, torch.float32),
+    ),
+    MatrixCase(
+        "period-tile-reuse-other-tail6",
+        (40, 14, 17),
+        (40, 1, 17),
+        (torch.float16, torch.float32),
+    ),
+    MatrixCase(
+        "period-tile-reuse-self-tail6",
+        (40, 1, 17),
+        (40, 14, 17),
+        (torch.float16, torch.float32),
+    ),
+    MatrixCase(
+        "period-tile-reuse-other-tail7",
+        (40, 15, 17),
+        (40, 1, 17),
+        (torch.float16, torch.float32),
+    ),
+    MatrixCase(
+        "period-tile-reuse-self-tail7",
+        (40, 1, 17),
+        (40, 15, 17),
+        (torch.float16, torch.float32),
+    ),
+    MatrixCase(
+        "period-tile-reuse-other-core-period-split",
+        (41, 13, 17),
+        (41, 1, 17),
+        (torch.float16, torch.float32),
+    ),
+    MatrixCase(
+        "period-tile-reuse-self-core-period-split",
+        (41, 1, 17),
+        (41, 13, 17),
+        (torch.float16, torch.float32),
+    ),
     # Scalar-strip key-9 regression shapes. They cover full periods, 5/6/7-row
     # tails and core ranges that cross a period boundary in both operand orders.
     MatrixCase(

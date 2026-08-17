@@ -3,7 +3,7 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if (( $# > 3 )); then
-  echo "usage: $0 [core_cap] [mte3_batch_rows] [inner_run_double_buffer]" >&2
+  echo "usage: $0 [core_cap] [batch_rows] [inner_run_double_buffer]" >&2
   exit 2
 fi
 core_cap="${1:-0}"
@@ -19,7 +19,7 @@ fi
 if [[ "${mte3_batch_rows}" != "1" && \
       "${mte3_batch_rows}" != "4" && \
       "${mte3_batch_rows}" != "8" ]]; then
-  echo "MTE3 batch rows must be 1, 4, or 8" >&2
+  echo "INNER_RUN batch rows must be 1, 4, or 8" >&2
   exit 2
 fi
 if [[ "${inner_run_double_buffer}" != "ON" && \
@@ -157,8 +157,42 @@ fi
     -DASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER="${inner_run_double_buffer}" \
     -DASCEND_S9_SAVE_KERNEL_TEMPS="${save_kernel_temps}"
   "${cmake_bin}" --build "${build_dir}" --target binary --parallel "${jobs}"
-  "${cmake_bin}" --build "${build_dir}" --target package --parallel "${jobs}"
 } 2>&1 | tee "${evidence_dir}/build.log"
+
+# Some CANN packaging paths remove compiler intermediates after producing the
+# final kernel objects. Capture genuine IR/assembly immediately after the
+# binary target, before package/install can clean or relocate them.
+compiler_prepackage_intermediate_count=0
+if [[ "${save_kernel_temps}" == "ON" ]]; then
+  compiler_prepackage_manifest="${evidence_dir}/compiler-intermediate-files-pre-package.txt"
+  compiler_prepackage_archive="${evidence_dir}/compiler-intermediates-pre-package.tar.gz"
+  (
+    cd "${build_dir}"
+    find . -type f \( \
+      -name '*.cce' -o -name '*.ll' -o -name '*.s' -o \
+      -name '*.bc' \
+    \) -print | LC_ALL=C sort > "${compiler_prepackage_manifest}"
+  )
+  compiler_prepackage_intermediate_count=$(wc -l \
+    < "${compiler_prepackage_manifest}")
+  compiler_prepackage_intermediate_count=${compiler_prepackage_intermediate_count//[[:space:]]/}
+  if (( compiler_prepackage_intermediate_count > 0 )); then
+    tar -C "${build_dir}" -czf "${compiler_prepackage_archive}.partial" \
+      -T "${compiler_prepackage_manifest}"
+    mv "${compiler_prepackage_archive}.partial" \
+      "${compiler_prepackage_archive}"
+    if command -v sha256sum >/dev/null 2>&1; then
+      sha256sum "${compiler_prepackage_archive}" \
+        > "${compiler_prepackage_archive}.sha256"
+    else
+      shasum -a 256 "${compiler_prepackage_archive}" \
+        > "${compiler_prepackage_archive}.sha256"
+    fi
+  fi
+fi
+
+"${cmake_bin}" --build "${build_dir}" --target package --parallel "${jobs}" \
+  2>&1 | tee -a "${evidence_dir}/build.log"
 
 # Re-capture after configure so the manifest binds the resolved CMake target,
 # ASC package path, and CMakeCache hash to the same physical/toolchain identity.
@@ -374,15 +408,62 @@ if [[ -s "${evidence_dir}/installed-source-files.txt" ]]; then
     > "${evidence_dir}/installed-source-audit.txt"
 fi
 if [[ "${save_kernel_temps}" == "ON" ]]; then
+  compiler_temp_manifest="${evidence_dir}/compiler-temp-files.txt"
+  compiler_intermediate_manifest="${evidence_dir}/compiler-intermediate-files.txt"
+  compiler_temp_status="${evidence_dir}/compiler-temp-status.txt"
+  compiler_temp_archive="${evidence_dir}/compiler-temps.tar.gz"
+  compiler_temp_archive_partial="${compiler_temp_archive}.partial"
   (
     cd "${build_dir}"
     find . -type f \( \
       -name '*.cce' -o -name '*.ll' -o -name '*.s' -o \
-      -name '*.o' -o -name '*.json' -o -name '*.log' \
-    \) -print | LC_ALL=C sort > "${evidence_dir}/compiler-temp-files.txt"
-    tar -czf "${evidence_dir}/compiler-temps.tar.gz" \
-      -T "${evidence_dir}/compiler-temp-files.txt"
+      -name '*.bc' -o -name '*.o' -o -name '*.json' -o \
+      -name '*.log' \
+    \) -print | LC_ALL=C sort > "${compiler_temp_manifest}"
   )
+  if [[ ! -s "${compiler_temp_manifest}" ]]; then
+    echo "kernel temp saving was enabled, but no compiler artifacts were found" >&2
+    echo "build_dir=${build_dir}" >&2
+    exit 1
+  fi
+  grep -E '\.(cce|ll|s|bc)$' "${compiler_temp_manifest}" \
+    > "${compiler_intermediate_manifest}" || true
+  compiler_intermediate_count=$(wc -l < "${compiler_intermediate_manifest}")
+  compiler_intermediate_count=${compiler_intermediate_count//[[:space:]]/}
+  {
+    echo "save_kernel_temps=${save_kernel_temps}"
+    echo "compiler_artifact_count=$(wc -l < "${compiler_temp_manifest}")"
+    echo "compiler_prepackage_intermediate_count=${compiler_prepackage_intermediate_count}"
+    echo "compiler_intermediate_count=${compiler_intermediate_count}"
+    if (( compiler_prepackage_intermediate_count > 0 || \
+          compiler_intermediate_count > 0 )); then
+      echo "compiler_intermediates_present=true"
+    else
+      echo "compiler_intermediates_present=false"
+    fi
+  } > "${compiler_temp_status}"
+  if (( compiler_prepackage_intermediate_count == 0 && \
+        compiler_intermediate_count == 0 )); then
+    echo "warning: --save-temp-files produced no retained IR/assembly files" >&2
+    echo "compiler_temp_status=${compiler_temp_status}" >&2
+  fi
+  tar -C "${build_dir}" -czf "${compiler_temp_archive_partial}" \
+    -T "${compiler_temp_manifest}"
+  mv "${compiler_temp_archive_partial}" "${compiler_temp_archive}"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "${compiler_temp_archive}" \
+      > "${compiler_temp_archive}.sha256"
+  else
+    shasum -a 256 "${compiler_temp_archive}" \
+      > "${compiler_temp_archive}.sha256"
+  fi
+  echo "compiler_temps=${compiler_temp_archive}"
+  echo "compiler_temps_sha256=${compiler_temp_archive}.sha256"
+  echo "compiler_temp_status=${compiler_temp_status}"
+  if (( compiler_prepackage_intermediate_count > 0 )); then
+    echo "compiler_intermediates=${compiler_prepackage_archive}"
+    echo "compiler_intermediates_sha256=${compiler_prepackage_archive}.sha256"
+  fi
 fi
 echo "install_root=${install_root}"
 echo "evidence_dir=${evidence_dir}"

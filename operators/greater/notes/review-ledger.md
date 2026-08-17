@@ -375,6 +375,29 @@ INT8，同输入 dtype 不一致时报错，输出始终 DT_BOOL/ND，rank 上�
 
 ## 工具链与证据链
 
+### 2026-08-17 INNER_RUN period-tile 候选（待 910B 验证）
+
+混合进位游标版本已通过 `390/390`，但新旧寻址没有同环境 A/B，不能把
+middle-axis 的约 `339/347 us` 单独归因于游标。已验证的旧 double-buffer
+A/B 才能说明 row pipeline 相对 key 9 约有 19.5% 收益；当前剩余结构性热点
+仍是每个 100 元素 logical row 各自产生 MTE2、Vector 输出 queue 和 MTE3
+生命周期。
+
+本轮把 key 10/11 的执行粒度从 row 提升为 period tile，不新增 rank/shape
+分支：Host 只对既有“单 segment、两侧 run 连续、恰有一侧跨行复用”的
+stride class 选择 1--8 行；选择同时受 period、每核行数、GM stride 表达范围
+和 128 KiB 保守 UB 预算约束。Device 保证 tile 不跨 core range 或 period
+chunk：变化输入用一条二维 MTE2 搬入带对齐 row pitch 的 UB slot，多行
+Vector 结果共用一个 VECOUT slot，再由一条二维 MTE3 紧凑写回。`r1` 保留
+原 row executor，作为同代码、同 key10/11、同 double-buffer 的归因基线；
+任何 gate 失败仍回退到原实现或 key 9。
+
+纯模型已覆盖 r8 full tile、5/6/7 行尾部、core/period 中间切分、精确一次
+覆盖和 UB 选择：FP16 run=100 选择 r8，run=3000 在 128 KiB 下选择 r6，
+run=8192 只容纳 r1。上述均不是 device correctness 或性能结论；正式保留前
+必须完成五 dtype compile probe、完整 matrix，以及 `r1 -> r8` 与
+`r8 -> r1` 的 key10/key11 独立 profile。
+
 固定执行顺序：v7 干净基线；core0/core40 r1；core14/27/40 r1；选 core；
 该 core 的 r1/r4/r8。每个性能点独立 profile 5 次，脚本逐次保存原始
 `PipeUtilization.csv`/`OpBasicInfo.csv` 和日志，再按字段取中位数。
@@ -412,6 +435,27 @@ candidate vendor 路径；Python 明确 `ctypes.CDLL` 该 candidate 的
 证明 kernel 对应源码，所以 RUN、安装文件、dirty patch 和 compiler temp
 必须一起保留。安装后若 package 暴露 source，构建脚本会做 basename+byte
 comparison；没有暴露 source 时只标记证据缺口，不能据此宣称内嵌源码已匹配。
+
+2026-08-17 对 mixed-radix 构建做 codegen 复查时，预期路径中的
+`compiler-temps.tar.gz` 实际不存在；随后解压得到的 `/tmp` 目录为空，因而
+空文件清单和空搜索结果都不是“没有生成 IR/汇编”的证据。该构建的 codegen
+归因暂记为未验证，只有从仍存在的原始 build tree 重新归档，或以同一 commit、
+CMake 参数和 CANN 环境重建后才能补齐。服务器不预设安装 `rg`，取证命令使用
+`grep -RInE`；临时分析可以放在 `/tmp`，但供下载的归档与 SHA256 必须复制到
+仓库下的 `profiles/greater/`。构建脚本现在会在开启 kernel temps 时验证文件
+manifest 非空、原子生成归档，并明确输出归档及 SHA256 路径。进一步检查补档
+归档 `268b6bc54d27db4f05f2da4a69d9de35c21a1a9eac759125a8fae1f78a232da5`
+发现，其中 48 个文件只有最终 `.o/.json` 和 Host 对象，没有 `.ll/.s/.cce/.bc`；
+因此“artifact manifest 非空”仍不能证明保留了 compiler intermediate。脚本已
+改为另行生成 `compiler-intermediate-files.txt` 与 `compiler-temp-status.txt`。
+
+最终 ELF/JSON 可以证明五个 dtype 都包含 key 0--11。FP16 的 key10/key11
+各为 7196 bytes，FP32 分别为 7208/7216 bytes，说明两个 pipeline key 确实
+产生了非平凡 device code。int32、BF16、int8 的 key10/key11 均只有 132 bytes，
+与 Host 不为这些类型选择 pipeline key、Device `if constexpr` 不实例化主体
+一致。ELF 符号/section 无法证明 mixed-radix 热循环中的除法是否消失，也不能
+证明 cursor 被分配到寄存器；这两个性能归因继续保持未验证，必须依赖真实
+中间汇编、编译器报告或 instruction trace。
 
 2026-08-16 审计发现，旧 profile application 的第一次 Greater 是 correctness
 launch，而旧协议为 `warmup=0 / launch-count=1`，没有证明采到后续 timed

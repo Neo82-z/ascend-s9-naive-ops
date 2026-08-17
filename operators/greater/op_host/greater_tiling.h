@@ -4,7 +4,7 @@
 #include <cstdint>
 
 constexpr uint32_t GREATER_MAX_DIMS = 8;
-constexpr uint32_t GREATER_MAX_INNER_RUN_OUTPUT_BATCH_ROWS = 8;
+constexpr uint32_t GREATER_MAX_INNER_RUN_BATCH_ROWS = 8;
 
 enum class GreaterTilingKey : uint64_t {
     CONTIGUOUS = 0,
@@ -39,17 +39,21 @@ struct GreaterTilingData {
     //   self/otherPeriodRowStep     ->    segment 内逐行输入基址递增
     // TilingFunc:
     //   innerRunSegmentCount        ->    ProcessInnerRunPeriodChunk
-    //   innerRunOutputBatchRowCount ->    scalar-contiguous 的 MTE3 batch 行数
+    //   innerRunBatchRowCount       ->    period tile 的最大逻辑行数；key 9
+    //                                    只批量 MTE3，key 10/11 同时批量
+    //                                    变化输入的 MTE2 和输出的 MTE3
     //
     // 不变量：
     // 1. totalLength = innerRunLength * innerRunRowCount；
     // 2. innerRunPeriodRowCount > 0，且整除 innerRunRowCount；
     // 3. 一个 core row range 的所有 period chunk 和 segment 均由同一核完成；
     // 4. period chunk 不跨 period 边界；每核起点只做一次 ND 坐标解码；
-    // 5. step=0 表示该输入可在 chunk 的多行之间复用。
+    // 5. step=0 表示该输入可在 chunk 的多行之间复用；
     // 6. 稳态 chunk 循环通过加法推进；跨 period 时按 outputShape 和
     //    effective stride 做混合进位。每核启动时的 CoreRows 分工和坐标
-    //    初始化仍分别包含 quotient/remainder 与逐维除法/取模。
+    //    初始化仍分别包含 quotient/remainder 与逐维除法/取模；
+    // 7. innerRunBatchRowCount >= 1，任何 period tile 都不得跨 chunk、
+    //    period 或 core row range 边界。
     uint64_t innerRunLength;
     uint64_t innerRunRowCount;
     uint64_t innerRunPeriodRowCount;
@@ -61,7 +65,7 @@ struct GreaterTilingData {
     uint32_t innerRunSegmentCount;
     uint32_t selfInnerRunMode;
     uint32_t otherInnerRunMode;
-    uint32_t innerRunOutputBatchRowCount;
+    uint32_t innerRunBatchRowCount;
     uint64_t outputShape[GREATER_MAX_DIMS];
     uint64_t selfStride[GREATER_MAX_DIMS];
     uint64_t otherStride[GREATER_MAX_DIMS];

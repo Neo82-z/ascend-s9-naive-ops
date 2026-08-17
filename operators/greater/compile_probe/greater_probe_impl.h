@@ -22,7 +22,7 @@ __aicore__ inline void RunGreaterCompileProbe(
     tilingData.tileLength = tileLength;
     tilingData.selfInnerRunMode = greater_kernel::INNER_RUN_CONTIGUOUS;
     tilingData.otherInnerRunMode = greater_kernel::INNER_RUN_CONTIGUOUS;
-    tilingData.innerRunOutputBatchRowCount = 1;
+    tilingData.innerRunBatchRowCount = 1;
 
     greater_kernel::KernelGreater<T> op;
     op.template Init<greater_kernel::KernelMetadata::BASIC>(

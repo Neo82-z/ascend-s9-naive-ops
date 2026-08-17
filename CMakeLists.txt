@@ -25,7 +25,7 @@ set(
   ASCEND_S9_GREATER_MTE3_BATCH_ROWS
   "8"
   CACHE STRING
-  "Rows combined into one Greater INNER_RUN MTE3 copy (1, 4, or 8)"
+  "Maximum rows in one Greater INNER_RUN batch/period tile (1, 4, or 8)"
 )
 option(
   ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER

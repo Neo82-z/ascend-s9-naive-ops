@@ -27,6 +27,7 @@ from operators.greater.pattern_model import (
     RunMetadata,
     broadcast_metadata,
     build_pattern_report,
+    choose_pipelined_batch_rows,
     core_row_range,
     derive_inner_run,
     double_buffer_ub_bytes as inner_run_double_buffer_ub_bytes,
@@ -98,6 +99,25 @@ def period_chunks(
         chunks.append((row_begin, chunk_row_count))
         row_begin += chunk_row_count
     return chunks
+
+
+def period_tile_groups(
+    row_begin: int,
+    row_end: int,
+    period_row_count: int,
+    batch_rows: int,
+) -> list[tuple[int, int]]:
+    """Split one core range exactly as the period-tile executor does."""
+    groups: list[tuple[int, int]] = []
+    for chunk_begin, chunk_rows in period_chunks(
+        row_begin, row_end, period_row_count
+    ):
+        completed = 0
+        while completed < chunk_rows:
+            group_rows = min(batch_rows, chunk_rows - completed)
+            groups.append((chunk_begin + completed, group_rows))
+            completed += group_rows
+    return groups
 
 
 ScheduleEntry = tuple[int, int, int, int, int, int]
@@ -229,6 +249,15 @@ def mte3_next_source_row(
     padded_block = math.ceil(valid_bytes / 32) * 32
     src_stride_blocks = (output_row_pitch - padded_block) // 32
     return padded_block + src_stride_blocks * 32
+
+
+def mte2_next_destination_row(
+    valid_bytes: int, input_row_pitch: int
+) -> int:
+    """Model GM->VECIN DataCopyPad stepping after one padded block."""
+    padded_block = math.ceil(valid_bytes / 32) * 32
+    dst_stride_blocks = (input_row_pitch - padded_block) // 32
+    return padded_block + dst_stride_blocks * 32
 
 
 def compare_scalar_ub_bytes(
@@ -568,6 +597,11 @@ class InnerRunModelTest(unittest.TestCase):
         self.assertEqual(mte3_next_source_row(3000, 3072), 3072)
         self.assertEqual(mte3_next_source_row(3072, 3072), 3072)
 
+    def test_period_tile_mte2_stride_reaches_next_ub_row(self) -> None:
+        self.assertEqual(mte2_next_destination_row(200, 256), 256)
+        self.assertEqual(mte2_next_destination_row(400, 512), 512)
+        self.assertEqual(mte2_next_destination_row(6000, 6144), 6144)
+
     def test_compare_scalar_mte3_batch_ub_budget(self) -> None:
         # Static model only: the target compiler report remains authoritative.
         # Worst enabled batch is FP16 tile=8192, one live input queue, eight
@@ -619,6 +653,127 @@ class InnerRunModelTest(unittest.TestCase):
             inner_run_double_buffer_ub_bytes(8192, 2),
             INNER_RUN_DOUBLE_BUFFER_UB_LIMIT,
         )
+
+    def test_period_tile_batch_rows_respect_ub_budget(self) -> None:
+        middle = derive_inner_run(
+            (2024, 30, 100), (2024, 1, 100)
+        )
+        wide = derive_inner_run(
+            (2024, 30, 3000), (2024, 1, 3000)
+        )
+        maximum = derive_inner_run(
+            (2024, 30, 8192), (2024, 1, 8192)
+        )
+        assert middle is not None and wide is not None and maximum is not None
+
+        middle_tile = choose_inner_run_tile_length(
+            math.prod(middle.output_shape), middle.run_length, 2
+        )
+        wide_tile = choose_inner_run_tile_length(
+            math.prod(wide.output_shape), wide.run_length, 2
+        )
+        maximum_tile = choose_inner_run_tile_length(
+            math.prod(maximum.output_shape), maximum.run_length, 2
+        )
+        self.assertEqual((middle_tile, wide_tile, maximum_tile), (128, 3072, 8192))
+
+        self.assertEqual(
+            choose_pipelined_batch_rows(middle, middle_tile, 2, 40, 8),
+            8,
+        )
+        # Six rows fit below 128 KiB; seven do not.
+        self.assertEqual(
+            choose_pipelined_batch_rows(wide, wide_tile, 2, 40, 8),
+            6,
+        )
+        self.assertLessEqual(
+            inner_run_double_buffer_ub_bytes(wide_tile, 2, 6),
+            INNER_RUN_DOUBLE_BUFFER_UB_LIMIT,
+        )
+        self.assertGreater(
+            inner_run_double_buffer_ub_bytes(wide_tile, 2, 7),
+            INNER_RUN_DOUBLE_BUFFER_UB_LIMIT,
+        )
+        # At the 16 KiB input ceiling, only the original row pipeline fits.
+        self.assertEqual(
+            choose_pipelined_batch_rows(maximum, maximum_tile, 2, 40, 8),
+            1,
+        )
+
+        forward_report = build_pattern_report(
+            (2024, 30, 100),
+            (2024, 1, 100),
+            "float16",
+            configured_batch_rows=8,
+            double_buffer_enabled=True,
+        )
+        reverse_report = build_pattern_report(
+            (2024, 1, 100),
+            (2024, 30, 100),
+            "float16",
+            configured_batch_rows=8,
+            double_buffer_enabled=True,
+        )
+        self.assertEqual(
+            (
+                forward_report["tiling_key"],
+                reverse_report["tiling_key"],
+            ),
+            (
+                INNER_RUN_REUSED_OTHER_DOUBLE_BUFFER_TILING_KEY,
+                INNER_RUN_REUSED_SELF_DOUBLE_BUFFER_TILING_KEY,
+            ),
+        )
+        self.assertEqual(
+            (forward_report["batch_rows"], reverse_report["batch_rows"]),
+            (8, 8),
+        )
+        self.assertLess(
+            forward_report["estimated_row_queue_lifetimes_per_core_max"],
+            forward_report["rows_per_core_max"],
+        )
+
+    def test_period_tiles_never_cross_core_or_period_boundaries(self) -> None:
+        for period_rows, expected_tail in ((13, 5), (14, 6), (15, 7)):
+            self.assertEqual(
+                period_tile_groups(0, period_rows, period_rows, 8),
+                [(0, 8), (8, expected_tail)],
+            )
+
+        metadata = derive_inner_run(
+            (41, 13, 17), (41, 1, 17)
+        )
+        self.assertIsNotNone(metadata)
+        assert metadata is not None
+        block_count = choose_inner_run_block_count(
+            metadata,
+            choose_inner_run_tile_length(
+                math.prod(metadata.output_shape), metadata.run_length, 2
+            ),
+            40,
+        )
+        covered_rows = [0] * metadata.run_count
+        saw_tail_sizes: set[int] = set()
+        for block in range(block_count):
+            begin, end = core_row_range(
+                metadata.run_count, block_count, block
+            )
+            for group_begin, group_rows in period_tile_groups(
+                begin, end, metadata.period_rows, 8
+            ):
+                self.assertGreaterEqual(group_begin, begin)
+                self.assertLessEqual(group_begin + group_rows, end)
+                self.assertLessEqual(group_rows, 8)
+                self.assertLessEqual(
+                    group_begin % metadata.period_rows + group_rows,
+                    metadata.period_rows,
+                )
+                if group_rows < 8:
+                    saw_tail_sizes.add(group_rows)
+                for row in range(group_begin, group_begin + group_rows):
+                    covered_rows[row] += 1
+        self.assertTrue(all(count == 1 for count in covered_rows))
+        self.assertTrue({1, 2, 3, 4, 5, 6}.intersection(saw_tail_sizes))
 
     def test_path_local_double_buffer_gate_keeps_fallbacks(self) -> None:
         scalar = derive_inner_run((2024, 1), (1, 3000))

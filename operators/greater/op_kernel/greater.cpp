@@ -379,6 +379,8 @@ public:
         uint64_t selfLength,
         uint64_t otherLength,
         uint32_t tileLength,
+        uint32_t selfBatchRows,
+        uint32_t otherBatchRows,
         bool initializeSelfQueue,
         bool initializeOtherQueue)
     {
@@ -390,10 +392,16 @@ public:
 
         const uint32_t inputBytes = tileLength * sizeof(T);
         if (initializeSelfQueue) {
-            pipe.InitBuffer(selfQueue, SelfQueueDepth, inputBytes);
+            pipe.InitBuffer(
+                selfQueue,
+                SelfQueueDepth,
+                inputBytes * selfBatchRows);
         }
         if (initializeOtherQueue) {
-            pipe.InitBuffer(otherQueue, OtherQueueDepth, inputBytes);
+            pipe.InitBuffer(
+                otherQueue,
+                OtherQueueDepth,
+                inputBytes * otherBatchRows);
         }
     }
 
@@ -631,6 +639,45 @@ public:
             // direct CompareScalar 路径不会调用这一分支。
             FillBroadcastScalar(local, Value<Side>(runBase));
         }
+        return local;
+    }
+
+    template <OperandSide Side>
+    __aicore__ inline AscendC::LocalTensor<T> AllocInnerRunRows(
+        uint64_t runBase,
+        uint64_t segmentOffset,
+        uint32_t rowCount,
+        uint64_t rowStep,
+        uint32_t validLength)
+    {
+        // key 10/11 的 Host gate 保证连续变化行不重叠，并且 GM byte gap
+        // 可由 uint32_t srcStride 表达。每个 GM block 只搬 validLength，
+        // DataCopyPad 将其补到 32B；dstStride 再跳到下一个 tileLength
+        // 对齐的 UB row slot，因此尾部不会读过 GM 的逻辑行边界。
+        AscendC::LocalTensor<T> local = Alloc<Side>();
+        const uint32_t blockBytes =
+            validLength * static_cast<uint32_t>(sizeof(T));
+        const uint32_t paddedBlockBytes =
+            AlignUp(blockBytes, UB_ALIGN_BYTES);
+        const uint32_t rowPitchBytes =
+            tileLength * static_cast<uint32_t>(sizeof(T));
+        const uint32_t sourceGapBytes = static_cast<uint32_t>(
+            (rowStep - validLength) * static_cast<uint64_t>(sizeof(T)));
+        const uint32_t destinationGapBlocks =
+            (rowPitchBytes - paddedBlockBytes) / UB_ALIGN_BYTES;
+        AscendC::DataCopyExtParams copyParams{
+            static_cast<uint16_t>(rowCount),
+            blockBytes,
+            sourceGapBytes,
+            destinationGapBlocks,
+            0,
+        };
+        AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
+        AscendC::DataCopyPad(
+            local,
+            Global<Side>()[runBase + segmentOffset],
+            copyParams,
+            padParams);
         return local;
     }
 
@@ -991,11 +1038,15 @@ public:
         using Policy = ComparePolicy<T>;
 
         this->tileLength = tiling.tileLength;
-        this->innerRunOutputBatchRowCount = 1;
-        if constexpr (Policy::USE_COMPARE_SCALAR) {
-            if (TILING_KEY_IS(9)) {
-                this->innerRunOutputBatchRowCount =
-                    tiling.innerRunOutputBatchRowCount;
+        this->innerRunBatchRowCount = 1;
+        if constexpr (Metadata == KernelMetadata::INNER_RUN) {
+            if constexpr (Pipeline != InnerRunPipeline::NONE) {
+                this->innerRunBatchRowCount = tiling.innerRunBatchRowCount;
+            } else if constexpr (Policy::USE_COMPARE_SCALAR) {
+                if (TILING_KEY_IS(9)) {
+                    this->innerRunBatchRowCount =
+                        tiling.innerRunBatchRowCount;
+                }
             }
         }
 
@@ -1014,9 +1065,9 @@ public:
 
         // 输入 tile 按 T 的字节数占用 UB；bool 输出在 GM/UB 中按 uint8_t
         // 存放，所以每个输出元素占 1 字节，并向上补齐到 32B。
-        // FP16/FP32 CompareScalar 的最坏正式配置是 FP16 tile=8192、8 行
-        // VECOUT：一侧输入 16KiB + 输出 64KiB + mask 1KiB + ones/select
-        // 32KiB，共 113KiB（115,712B）。目标编译器的 UB 报告是最终依据。
+        // Host 分别计算 scalar batch 和 pipeline period tile 的 UB 上限；
+        // 后者包含一个复用输入 row、两个变化输入 batch、两个输出 batch
+        // 及单份 Vector 临时区。目标编译器的 UB 报告仍是最终依据。
         bool initializeSelfQueue = true;
         bool initializeOtherQueue = true;
         if constexpr (Policy::USE_COMPARE_SCALAR) {
@@ -1032,6 +1083,14 @@ public:
                 initializeOtherQueue = false;
             }
         }
+        uint32_t selfBatchRows = 1;
+        uint32_t otherBatchRows = 1;
+        if constexpr (Pipeline == InnerRunPipeline::REUSED_SELF) {
+            otherBatchRows = this->innerRunBatchRowCount;
+        } else if constexpr (
+            Pipeline == InnerRunPipeline::REUSED_OTHER) {
+            selfBatchRows = this->innerRunBatchRowCount;
+        }
         inputTransport.Init(
             pipe,
             self,
@@ -1039,6 +1098,8 @@ public:
             tiling.selfLength,
             tiling.otherLength,
             tiling.tileLength,
+            selfBatchRows,
+            otherBatchRows,
             initializeSelfQueue,
             initializeOtherQueue);
         outputTransport.Init(
@@ -1046,10 +1107,10 @@ public:
             output,
             tiling.totalLength,
             tiling.tileLength,
-            this->innerRunOutputBatchRowCount);
+            this->innerRunBatchRowCount);
 
         // Vector 临时区由不依赖 pipeline queue depth 的组件统一管理；
-        // InitBuffer 调用顺序仍在三条 queue 之后，UB 配置不变。
+        // InitBuffer 调用顺序仍在三条 queue 之后。
         compute.Init(pipe, tiling.tileLength);
 
         if constexpr (Metadata == KernelMetadata::BROADCAST ||
@@ -1427,9 +1488,37 @@ public:
         uint64_t segmentOffset,
         uint32_t validLength)
     {
+        if (innerRunBatchRowCount > 1) {
+            ProcessPipelinedReusedInnerRunPeriodTiles<ReusedSide>(
+                selfRunBase,
+                otherRunBase,
+                segmentOutputOffset,
+                rowCount,
+                segmentOffset,
+                validLength);
+            return;
+        }
+        ProcessPipelinedReusedInnerRunRows<ReusedSide>(
+            selfRunBase,
+            otherRunBase,
+            segmentOutputOffset,
+            rowCount,
+            segmentOffset,
+            validLength);
+    }
+
+    template <OperandSide ReusedSide>
+    __aicore__ inline void ProcessPipelinedReusedInnerRunRows(
+        uint64_t selfRunBase,
+        uint64_t otherRunBase,
+        uint64_t segmentOutputOffset,
+        uint64_t rowCount,
+        uint64_t segmentOffset,
+        uint32_t validLength)
+    {
         // key 10/11 共用这一实现：复用侧常驻单 slot，变化侧和 output
         // 使用 ping-pong slot。先预取 row 0，再在计算当前行前发出下一行
-        // MTE2；模板 side 只决定输入顺序，不改变依赖时序。
+        // MTE2。batchRows=1 的 A/B 基线保留这条原始 row executor。
         constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
         const uint64_t reusedBase = SelectOperandValue<ReusedSide>(
             selfRunBase, otherRunBase);
@@ -1479,6 +1568,103 @@ public:
             inputTransport.template Free<ChangingSide>(changingLocal);
             outputTransport.Copy(outputOffset, validLength);
             outputOffset += innerRunLength;
+        }
+        inputTransport.template Free<ReusedSide>(reusedLocal);
+    }
+
+    template <OperandSide ReusedSide>
+    __aicore__ inline void ProcessPipelinedReusedInnerRunPeriodTiles(
+        uint64_t selfRunBase,
+        uint64_t otherRunBase,
+        uint64_t segmentOutputOffset,
+        uint64_t rowCount,
+        uint64_t segmentOffset,
+        uint32_t validLength)
+    {
+        // 一个 period tile 是当前 period chunk 内最多 batchRowCount 个
+        // logical row。变化输入由一条二维 MTE2 搬进带 tileLength pitch
+        // 的 UB slot；多行 Vector 结果写入同一个 VECOUT slot，再由一条
+        // 二维 MTE3 紧凑写回 GM。调用方已经切开 core/period 边界，因而
+        // executor 只需做加法推进，绝不会让 tile 跨到下一 period。
+        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
+        const uint64_t reusedBase = SelectOperandValue<ReusedSide>(
+            selfRunBase, otherRunBase);
+        uint64_t changingBase = SelectOperandValue<ChangingSide>(
+            selfRunBase, otherRunBase);
+        const uint64_t changingRowStep =
+            InputPeriodRowStep<ChangingSide>();
+
+        AscendC::LocalTensor<T> reusedProduced =
+            inputTransport.template AllocInnerRun<ReusedSide>(
+                reusedBase,
+                segmentOffset,
+                validLength,
+                InputInnerRunMode<ReusedSide>());
+        inputTransport.template EnQue<ReusedSide>(reusedProduced);
+        AscendC::LocalTensor<T> reusedLocal =
+            inputTransport.template DeQue<ReusedSide>();
+
+        uint64_t completedRows = 0;
+        uint32_t currentRows = static_cast<uint32_t>(
+            rowCount < innerRunBatchRowCount
+                ? rowCount
+                : innerRunBatchRowCount);
+        AscendC::LocalTensor<T> firstChangingProduced =
+            inputTransport.template AllocInnerRunRows<ChangingSide>(
+                changingBase,
+                segmentOffset,
+                currentRows,
+                changingRowStep,
+                validLength);
+        inputTransport.template EnQue<ChangingSide>(
+            firstChangingProduced);
+        changingBase +=
+            static_cast<uint64_t>(currentRows) * changingRowStep;
+
+        const uint32_t computeLength = AlignUp(
+            validLength, ComputeAlignmentElements<T>());
+        while (completedRows < rowCount) {
+            const uint64_t rowsAfterCurrent =
+                rowCount - completedRows - currentRows;
+            uint32_t nextRows = 0;
+            if (rowsAfterCurrent > 0) {
+                nextRows = static_cast<uint32_t>(
+                    rowsAfterCurrent < innerRunBatchRowCount
+                        ? rowsAfterCurrent
+                        : innerRunBatchRowCount);
+                AscendC::LocalTensor<T> nextChangingProduced =
+                    inputTransport.template AllocInnerRunRows<ChangingSide>(
+                        changingBase,
+                        segmentOffset,
+                        nextRows,
+                        changingRowStep,
+                        validLength);
+                inputTransport.template EnQue<ChangingSide>(
+                    nextChangingProduced);
+                changingBase +=
+                    static_cast<uint64_t>(nextRows) * changingRowStep;
+            }
+
+            AscendC::LocalTensor<T> changingLocal =
+                inputTransport.template DeQue<ChangingSide>();
+            AscendC::LocalTensor<uint8_t> outputLocal =
+                outputTransport.Alloc();
+            for (uint32_t row = 0; row < currentRows; ++row) {
+                ComputeLoadedInputsOrderedTo<ReusedSide>(
+                    reusedLocal,
+                    changingLocal[row * tileLength],
+                    outputLocal[row * tileLength],
+                    computeLength);
+            }
+            inputTransport.template Free<ChangingSide>(changingLocal);
+            outputTransport.EnQue(outputLocal);
+            outputTransport.CopyRows(
+                segmentOutputOffset + completedRows * innerRunLength,
+                currentRows,
+                validLength);
+
+            completedRows += currentRows;
+            currentRows = nextRows;
         }
         inputTransport.template Free<ReusedSide>(reusedLocal);
     }
@@ -1629,6 +1815,22 @@ private:
             ComputeLoadedInputs(firstLocal, secondLocal, computeLength);
         } else {
             ComputeLoadedInputs(secondLocal, firstLocal, computeLength);
+        }
+    }
+
+    template <OperandSide FirstSide>
+    __aicore__ inline void ComputeLoadedInputsOrderedTo(
+        AscendC::LocalTensor<T> firstLocal,
+        AscendC::LocalTensor<T> secondLocal,
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        uint32_t computeLength)
+    {
+        if constexpr (FirstSide == OperandSide::SELF) {
+            compute.CompareInputs(
+                firstLocal, secondLocal, outputLocal, computeLength);
+        } else {
+            compute.CompareInputs(
+                secondLocal, firstLocal, outputLocal, computeLength);
         }
     }
 
@@ -1803,7 +2005,7 @@ private:
         // Host 只会为 FP16/FP32、单 segment、可跨行复用连续输入的
         // scalar-contiguous pattern 设置 batchRowCount > 1。Device 再次
         // 检查 segment/长度边界；失败时调用方继续执行逐行 MTE3。
-        return innerRunOutputBatchRowCount > 1 &&
+        return innerRunBatchRowCount > 1 &&
             innerRunSegmentCount == 1 && validLength == innerRunLength;
     }
 
@@ -1825,9 +2027,9 @@ private:
         while (completedRows < rowCount) {
             const uint64_t remainingRows = rowCount - completedRows;
             const uint32_t batchRows = static_cast<uint32_t>(
-                remainingRows < innerRunOutputBatchRowCount
+                remainingRows < innerRunBatchRowCount
                     ? remainingRows
-                    : innerRunOutputBatchRowCount);
+                    : innerRunBatchRowCount);
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
             for (uint32_t row = 0; row < batchRows; ++row) {
@@ -1872,7 +2074,7 @@ private:
     uint32_t innerRunSegmentCount = 0;
     uint32_t selfInnerRunMode = INNER_RUN_CONTIGUOUS;
     uint32_t otherInnerRunMode = INNER_RUN_CONTIGUOUS;
-    uint32_t innerRunOutputBatchRowCount = 1;
+    uint32_t innerRunBatchRowCount = 1;
     uint64_t outputShape[GREATER_MAX_DIMS] = {};
     uint64_t selfStride[GREATER_MAX_DIMS] = {};
     uint64_t otherStride[GREATER_MAX_DIMS] = {};
