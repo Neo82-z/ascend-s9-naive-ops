@@ -724,15 +724,10 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     }
 
     GreaterTilingData *tiling = context->GetTilingData<GreaterTilingData>();
-    // 新增 fast path metadata 必须显式归零，避免普通路径把未使用字段打包
-    // 成不确定值；BuildInnerRunMetadata 只会覆盖 INNER_RUN 所需字段。
-    tiling->innerRunLength = 0;
-    tiling->innerRunRowCount = 0;
-    tiling->innerRunPeriodRowCount = 0;
-    tiling->selfPeriodRowStep = 0;
-    tiling->otherPeriodRowStep = 0;
+    // 所有路径从同一个已归零的 ABI 对象开始；随后只设置两个
+    // 非零的安全默认值，避免每添加字段就复制一条初始化语句。
+    *tiling = GreaterTilingData{};
     tiling->innerRunPeriodAxis = GREATER_MAX_DIMS;
-    tiling->innerRunSegmentCount = 0;
     tiling->selfInnerRunMode = INNER_RUN_CONTIGUOUS;
     tiling->otherInnerRunMode = INNER_RUN_CONTIGUOUS;
     // 先保持单行；后续 key 选择只为满足 dtype、单 segment、复用和 UB

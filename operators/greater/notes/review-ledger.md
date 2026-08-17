@@ -484,6 +484,25 @@ wrapper 也固定路径与 SHA。执行前会清理并记录旧 CANN 7.0 package
 物理 B4 子型号仍以 `npu-smi` 为权威。旧版或未绑定构建的 `experiment.env`
 不再降级为 verified 数据。
 
+2026-08-17 period-tile commit `0c9e59a` 的五次 profile 将 FP16
+middle-axis key11 从 `339.487885 us` 降到中位数 `149.660004 us`，
+reverse key10 从 `346.549316 us` 降到 `150.339996 us`；key9 3000
+control 从 `17.403481 us` 到 `17.820000 us`。这证明 period-tile 对该
+layout class 有效，但官方五 case 为
+`5.58 / 829.632 / 58.288 / 80.092 / 204.588 us`，总计
+`1178.18 us`，劣于已记录的 `1151.773 us`。因此不得把
+period-tile 宣称为命中隐藏 Case2，也不得以本次官方数据单独
+归因中间多轮重构的其他 case 回退。
+
+官方提交要求 kernel 保持单文件，后续架构收敛因而在同一
+`greater.cpp` 内通过 policy/transport/executor 做逻辑分层，不拆分为新的
+提交依赖。收敛第一步删除 key10/11 独立 row executor：
+`batchRows=1` 、多行和尾 tile 共用一个
+`ProcessPipelinedReusedInnerRunTiles`，同时把 materialized reuse 选择拉回
+`ProcessInnerRunSegment` 这个唯一路由点。该改动尚无 CANN/device
+证据；必须重新通过五 dtype compile probe 和完整 matrix，才能记录
+为 correctness-equivalent 的收敛。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

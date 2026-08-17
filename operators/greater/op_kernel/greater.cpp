@@ -1318,43 +1318,18 @@ public:
 
         // key 10/11 的 Host 契约已经把 pipeline side 固定为唯一复用侧。
         // 编译期直接进入对应 executor，避免为两个特化实例化无关 fallback。
-        if constexpr (Pipeline == InnerRunPipeline::REUSED_SELF) {
-            if (rowCount > 1) {
-                ProcessPipelinedReusedInnerRunSegment<OperandSide::SELF>(
-                    groupSelfBase,
-                    groupOtherBase,
-                    segmentOutputOffset,
-                    rowCount,
-                    segmentOffset,
-                    validLength);
-            } else {
-                ProcessPerRowInnerRunSegment(
-                    groupSelfBase,
-                    groupOtherBase,
-                    segmentOutputOffset,
-                    rowCount,
-                    segmentOffset,
-                    validLength);
-            }
-        } else if constexpr (
-            Pipeline == InnerRunPipeline::REUSED_OTHER) {
-            if (rowCount > 1) {
-                ProcessPipelinedReusedInnerRunSegment<OperandSide::OTHER>(
-                    groupSelfBase,
-                    groupOtherBase,
-                    segmentOutputOffset,
-                    rowCount,
-                    segmentOffset,
-                    validLength);
-            } else {
-                ProcessPerRowInnerRunSegment(
-                    groupSelfBase,
-                    groupOtherBase,
-                    segmentOutputOffset,
-                    rowCount,
-                    segmentOffset,
-                    validLength);
-            }
+        if constexpr (Pipeline != InnerRunPipeline::NONE) {
+            constexpr OperandSide ReusedSide =
+                Pipeline == InnerRunPipeline::REUSED_SELF
+                ? OperandSide::SELF
+                : OperandSide::OTHER;
+            ProcessPipelinedReusedInnerRunTiles<ReusedSide>(
+                groupSelfBase,
+                groupOtherBase,
+                segmentOutputOffset,
+                rowCount,
+                segmentOffset,
+                validLength);
         } else {
             // CompareScalar 只对支持它的 dtype 实例化。仅在运行时保证
             // BF16/INT8/INT32 不会选择 scalar strategy 还不够：C++ 仍会
@@ -1385,7 +1360,27 @@ public:
                     return;
                 }
             }
-            ProcessMaterializedInnerRunSegment(
+            if (selfPeriodRowStep == 0 && rowCount > 1) {
+                ProcessReusedInnerRunSegment<OperandSide::SELF>(
+                    groupSelfBase,
+                    groupOtherBase,
+                    segmentOutputOffset,
+                    rowCount,
+                    segmentOffset,
+                    validLength);
+                return;
+            }
+            if (otherPeriodRowStep == 0 && rowCount > 1) {
+                ProcessReusedInnerRunSegment<OperandSide::OTHER>(
+                    groupSelfBase,
+                    groupOtherBase,
+                    segmentOutputOffset,
+                    rowCount,
+                    segmentOffset,
+                    validLength);
+                return;
+            }
+            ProcessPerRowInnerRunSegment(
                 groupSelfBase,
                 groupOtherBase,
                 segmentOutputOffset,
@@ -1393,43 +1388,6 @@ public:
                 segmentOffset,
                 validLength);
         }
-    }
-
-    __aicore__ inline void ProcessMaterializedInnerRunSegment(
-        uint64_t selfRunBase,
-        uint64_t otherRunBase,
-        uint64_t segmentOutputOffset,
-        uint64_t rowCount,
-        uint64_t segmentOffset,
-        uint32_t validLength)
-    {
-        if (selfPeriodRowStep == 0 && rowCount > 1) {
-            ProcessReusedInnerRunSegment<OperandSide::SELF>(
-                selfRunBase,
-                otherRunBase,
-                segmentOutputOffset,
-                rowCount,
-                segmentOffset,
-                validLength);
-            return;
-        }
-        if (otherPeriodRowStep == 0 && rowCount > 1) {
-            ProcessReusedInnerRunSegment<OperandSide::OTHER>(
-                selfRunBase,
-                otherRunBase,
-                segmentOutputOffset,
-                rowCount,
-                segmentOffset,
-                validLength);
-            return;
-        }
-        ProcessPerRowInnerRunSegment(
-            selfRunBase,
-            otherRunBase,
-            segmentOutputOffset,
-            rowCount,
-            segmentOffset,
-            validLength);
     }
 
     template <OperandSide ReusedSide>
@@ -1480,7 +1438,7 @@ public:
     }
 
     template <OperandSide ReusedSide>
-    __aicore__ inline void ProcessPipelinedReusedInnerRunSegment(
+    __aicore__ inline void ProcessPipelinedReusedInnerRunTiles(
         uint64_t selfRunBase,
         uint64_t otherRunBase,
         uint64_t segmentOutputOffset,
@@ -1488,104 +1446,14 @@ public:
         uint64_t segmentOffset,
         uint32_t validLength)
     {
-        if (innerRunBatchRowCount > 1) {
-            ProcessPipelinedReusedInnerRunPeriodTiles<ReusedSide>(
-                selfRunBase,
-                otherRunBase,
-                segmentOutputOffset,
-                rowCount,
-                segmentOffset,
-                validLength);
-            return;
-        }
-        ProcessPipelinedReusedInnerRunRows<ReusedSide>(
-            selfRunBase,
-            otherRunBase,
-            segmentOutputOffset,
-            rowCount,
-            segmentOffset,
-            validLength);
-    }
-
-    template <OperandSide ReusedSide>
-    __aicore__ inline void ProcessPipelinedReusedInnerRunRows(
-        uint64_t selfRunBase,
-        uint64_t otherRunBase,
-        uint64_t segmentOutputOffset,
-        uint64_t rowCount,
-        uint64_t segmentOffset,
-        uint32_t validLength)
-    {
-        // key 10/11 共用这一实现：复用侧常驻单 slot，变化侧和 output
-        // 使用 ping-pong slot。先预取 row 0，再在计算当前行前发出下一行
-        // MTE2。batchRows=1 的 A/B 基线保留这条原始 row executor。
-        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
-        const uint64_t reusedBase = SelectOperandValue<ReusedSide>(
-            selfRunBase, otherRunBase);
-        uint64_t changingBase = SelectOperandValue<ChangingSide>(
-            selfRunBase, otherRunBase);
-
-        AscendC::LocalTensor<T> reusedProduced =
-            inputTransport.template AllocInnerRun<ReusedSide>(
-                reusedBase,
-                segmentOffset,
-                validLength,
-                InputInnerRunMode<ReusedSide>());
-        inputTransport.template EnQue<ReusedSide>(reusedProduced);
-        AscendC::LocalTensor<T> reusedLocal =
-            inputTransport.template DeQue<ReusedSide>();
-
-        AscendC::LocalTensor<T> firstChangingProduced =
-            inputTransport.template AllocInnerRun<ChangingSide>(
-                changingBase,
-                segmentOffset,
-                validLength,
-                InputInnerRunMode<ChangingSide>());
-        inputTransport.template EnQue<ChangingSide>(
-            firstChangingProduced);
-        changingBase += InputPeriodRowStep<ChangingSide>();
-
-        const uint32_t computeLength = AlignUp(
-            validLength, ComputeAlignmentElements<T>());
-        uint64_t outputOffset = segmentOutputOffset;
-        for (uint64_t row = 0; row < rowCount; ++row) {
-            if (row + 1 < rowCount) {
-                AscendC::LocalTensor<T> nextChangingProduced =
-                    inputTransport.template AllocInnerRun<ChangingSide>(
-                        changingBase,
-                        segmentOffset,
-                        validLength,
-                        InputInnerRunMode<ChangingSide>());
-                inputTransport.template EnQue<ChangingSide>(
-                    nextChangingProduced);
-                changingBase += InputPeriodRowStep<ChangingSide>();
-            }
-
-            AscendC::LocalTensor<T> changingLocal =
-                inputTransport.template DeQue<ChangingSide>();
-            ComputeLoadedInputsOrdered<ReusedSide>(
-                reusedLocal, changingLocal, computeLength);
-            inputTransport.template Free<ChangingSide>(changingLocal);
-            outputTransport.Copy(outputOffset, validLength);
-            outputOffset += innerRunLength;
-        }
-        inputTransport.template Free<ReusedSide>(reusedLocal);
-    }
-
-    template <OperandSide ReusedSide>
-    __aicore__ inline void ProcessPipelinedReusedInnerRunPeriodTiles(
-        uint64_t selfRunBase,
-        uint64_t otherRunBase,
-        uint64_t segmentOutputOffset,
-        uint64_t rowCount,
-        uint64_t segmentOffset,
-        uint32_t validLength)
-    {
-        // 一个 period tile 是当前 period chunk 内最多 batchRowCount 个
+        // 这是 key 10/11 唯一的 INNER_RUN executor。一个 tile 包含
+        // 当前 period chunk 内最多 batchRowCount 个
         // logical row。变化输入由一条二维 MTE2 搬进带 tileLength pitch
         // 的 UB slot；多行 Vector 结果写入同一个 VECOUT slot，再由一条
         // 二维 MTE3 紧凑写回 GM。调用方已经切开 core/period 边界，因而
         // executor 只需做加法推进，绝不会让 tile 跨到下一 period。
+        // batchRowCount=1 和不整除尾部也走同一生命周期，不再保留
+        // 另一套 row executor。
         constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
         const uint64_t reusedBase = SelectOperandValue<ReusedSide>(
             selfRunBase, otherRunBase);
@@ -1803,19 +1671,6 @@ private:
             return selfInnerRunMode;
         }
         return otherInnerRunMode;
-    }
-
-    template <OperandSide FirstSide>
-    __aicore__ inline void ComputeLoadedInputsOrdered(
-        AscendC::LocalTensor<T> firstLocal,
-        AscendC::LocalTensor<T> secondLocal,
-        uint32_t computeLength)
-    {
-        if constexpr (FirstSide == OperandSide::SELF) {
-            ComputeLoadedInputs(firstLocal, secondLocal, computeLength);
-        } else {
-            ComputeLoadedInputs(secondLocal, firstLocal, computeLength);
-        }
     }
 
     template <OperandSide FirstSide>
@@ -2100,17 +1955,15 @@ __aicore__ inline void RunGreaterKey(
     GM_ADDR output,
     const GreaterTilingData &tilingData)
 {
-    if constexpr (Key ==
-        GreaterTilingKey::INNER_RUN_REUSED_SELF_PIPELINE) {
+    if constexpr (
+        Key == GreaterTilingKey::INNER_RUN_REUSED_SELF_PIPELINE ||
+        Key == GreaterTilingKey::INNER_RUN_REUSED_OTHER_PIPELINE) {
         if constexpr (ComparePolicy<T>::USE_COMPARE_SCALAR) {
-            RunInnerRun<T, InnerRunPipeline::REUSED_SELF>(
-                self, other, output, tilingData);
-        }
-    } else if constexpr (Key ==
-        GreaterTilingKey::INNER_RUN_REUSED_OTHER_PIPELINE) {
-        if constexpr (ComparePolicy<T>::USE_COMPARE_SCALAR) {
-            RunInnerRun<T, InnerRunPipeline::REUSED_OTHER>(
-                self, other, output, tilingData);
+            constexpr InnerRunPipeline Pipeline =
+                Key == GreaterTilingKey::INNER_RUN_REUSED_SELF_PIPELINE
+                ? InnerRunPipeline::REUSED_SELF
+                : InnerRunPipeline::REUSED_OTHER;
+            RunInnerRun<T, Pipeline>(self, other, output, tilingData);
         }
     } else {
         KernelGreater<T> op;

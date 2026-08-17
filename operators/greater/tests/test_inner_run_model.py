@@ -311,22 +311,38 @@ def choose_inner_run_tiling_key(
     )
 
 
-def pipelined_stream_order(
-    row_count: int, first_base: int, row_step: int
+def pipelined_tile_stream_order(
+    row_count: int,
+    batch_rows: int,
+    first_base: int,
+    row_step: int,
 ) -> tuple[list[int], int]:
-    """Mirror key 10/11 prefetch FIFO order and peak live input slots."""
-    if row_count <= 0:
+    """Mirror the unified key 10/11 tile prefetch and FIFO consumption."""
+    if row_count <= 0 or batch_rows <= 0:
         return [], 0
-    queue = [first_base]
-    next_base = first_base + row_step
-    consumed = []
+
+    current_rows = min(row_count, batch_rows)
+    queue = [(first_base, current_rows)]
+    next_base = first_base + current_rows * row_step
+    completed_rows = 0
+    consumed: list[int] = []
     peak_depth = 1
-    for row in range(row_count):
-        if row + 1 < row_count:
-            queue.append(next_base)
-            next_base += row_step
+
+    while completed_rows < row_count:
+        rows_after_current = row_count - completed_rows - current_rows
+        next_rows = min(rows_after_current, batch_rows)
+        if next_rows:
+            queue.append((next_base, next_rows))
+            next_base += next_rows * row_step
             peak_depth = max(peak_depth, len(queue))
-        consumed.append(queue.pop(0))
+
+        tile_base, tile_rows = queue.pop(0)
+        consumed.extend(
+            tile_base + row * row_step for row in range(tile_rows)
+        )
+        completed_rows += current_rows
+        current_rows = next_rows
+
     assert not queue
     return consumed, peak_depth
 
@@ -694,7 +710,7 @@ class InnerRunModelTest(unittest.TestCase):
             inner_run_double_buffer_ub_bytes(wide_tile, 2, 7),
             INNER_RUN_DOUBLE_BUFFER_UB_LIMIT,
         )
-        # At the 16 KiB input ceiling, only the original row pipeline fits.
+        # At the 16 KiB input ceiling, the unified executor uses one row/tile.
         self.assertEqual(
             choose_pipelined_batch_rows(maximum, maximum_tile, 2, 40, 8),
             1,
@@ -826,13 +842,24 @@ class InnerRunModelTest(unittest.TestCase):
             )
 
     def test_path_local_double_buffer_prefetch_is_fifo_and_bounded(self) -> None:
-        consumed, peak_depth = pipelined_stream_order(
-            row_count=30, first_base=700, row_step=100
-        )
-        self.assertEqual(consumed, [700 + row * 100 for row in range(30)])
-        self.assertEqual(peak_depth, 2)
+        expected = [700 + row * 100 for row in range(30)]
+        for batch_rows in (1, 4, 8):
+            with self.subTest(batch_rows=batch_rows):
+                consumed, peak_depth = pipelined_tile_stream_order(
+                    row_count=30,
+                    batch_rows=batch_rows,
+                    first_base=700,
+                    row_step=100,
+                )
+                self.assertEqual(consumed, expected)
+                self.assertEqual(peak_depth, 2)
 
-        one_row, one_row_peak = pipelined_stream_order(1, 19, 7)
+        one_row, one_row_peak = pipelined_tile_stream_order(
+            row_count=1,
+            batch_rows=8,
+            first_base=19,
+            row_step=7,
+        )
         self.assertEqual(one_row, [19])
         self.assertEqual(one_row_peak, 1)
 
