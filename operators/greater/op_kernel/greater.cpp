@@ -5,7 +5,7 @@ namespace greater_kernel {
 
 // 普通路径保持单 buffer。Host 只把满足复用、行数和 UB 门槛的流水
 // INNER_RUN 送到 key 10/11；对应 specialization 才为变化输入和输出
-// 分配两个 queue slot。key 14--19 是独立的 single-buffer period mainloop。
+// 分配两个 queue slot。key 14--17 是独立的单-buffer period materialization。
 constexpr uint32_t SINGLE_BUFFER = 1;
 constexpr uint32_t DOUBLE_BUFFER = 2;
 constexpr uint32_t UB_ALIGN_BYTES = 32;
@@ -66,7 +66,6 @@ enum class MainloopKind : uint8_t {
     SCALAR_BROADCAST,
     INNER_RUN,
     MATERIALIZED_PERIOD,
-    CROSS_SCALAR_PERIOD,
 };
 
 template <GreaterTilingKey Key>
@@ -79,22 +78,17 @@ struct KernelPolicy {
     static constexpr bool IS_PADDED_MATERIALIZED_PERIOD =
         Key == GreaterTilingKey::PADDED_MATERIALIZED_PERIOD_SELF ||
         Key == GreaterTilingKey::PADDED_MATERIALIZED_PERIOD_OTHER;
-    static constexpr bool IS_CROSS_SCALAR_PERIOD =
-        Key == GreaterTilingKey::CROSS_PERIOD_SELF_SCALAR ||
-        Key == GreaterTilingKey::CROSS_PERIOD_OTHER_SCALAR;
     static constexpr bool IS_INNER_RUN =
         Key == GreaterTilingKey::INNER_RUN ||
         Key == GreaterTilingKey::INNER_RUN_REUSED_SELF_PIPELINE ||
-        Key == GreaterTilingKey::INNER_RUN_REUSED_OTHER_PIPELINE ||
-        IS_CROSS_SCALAR_PERIOD;
+        Key == GreaterTilingKey::INNER_RUN_REUSED_OTHER_PIPELINE;
     static constexpr bool USE_OTHER_SIDE =
         Key == GreaterTilingKey::OTHER_SCALAR ||
         Key == GreaterTilingKey::OTHER_FLAT_REPEAT ||
         Key == GreaterTilingKey::OTHER_UNALIGNED_REPEAT ||
         Key == GreaterTilingKey::INNER_RUN_REUSED_OTHER_PIPELINE ||
         Key == GreaterTilingKey::MATERIALIZED_PERIOD_OTHER ||
-        Key == GreaterTilingKey::PADDED_MATERIALIZED_PERIOD_OTHER ||
-        Key == GreaterTilingKey::CROSS_PERIOD_OTHER_SCALAR;
+        Key == GreaterTilingKey::PADDED_MATERIALIZED_PERIOD_OTHER;
     static constexpr KernelMetadata METADATA =
         Key == GreaterTilingKey::GENERAL_BROADCAST
         ? KernelMetadata::BROADCAST
@@ -109,13 +103,11 @@ struct KernelPolicy {
         : (Key == GreaterTilingKey::SELF_SCALAR ||
            Key == GreaterTilingKey::OTHER_SCALAR)
             ? MainloopKind::SCALAR_BROADCAST
-            : (IS_CROSS_SCALAR_PERIOD
-                ? MainloopKind::CROSS_SCALAR_PERIOD
-                : (IS_INNER_RUN
-                    ? MainloopKind::INNER_RUN
+            : (IS_INNER_RUN
+                ? MainloopKind::INNER_RUN
                 : (IS_MATERIALIZED_PERIOD
                     ? MainloopKind::MATERIALIZED_PERIOD
-                    : MainloopKind::DENSE_TILES)));
+                    : MainloopKind::DENSE_TILES));
     static constexpr DenseTileLoader LOADER =
         Key == GreaterTilingKey::GENERAL_BROADCAST
         ? DenseTileLoader::GENERAL_BROADCAST
@@ -242,11 +234,6 @@ struct ScalarBatchWork {
 struct MaterializedPeriodWork {
     uint64_t outputOffset;
     uint64_t materializedOffset;
-};
-
-struct CrossScalarPeriodWork {
-    uint64_t outputOffset;
-    uint64_t scalarOffset;
 };
 
 struct QueueInitPlan {
@@ -448,43 +435,6 @@ struct MaterializedPeriodWorkIterator {
             nextPeriod * static_cast<uint64_t>(metadata.periodLength);
         work.materializedOffset =
             nextPeriod * static_cast<uint64_t>(metadata.repeatLength);
-        ++nextPeriod;
-        return true;
-    }
-
-private:
-    uint64_t nextPeriod = 0;
-    uint64_t endPeriod = 0;
-};
-
-struct CrossScalarPeriodWorkIterator {
-    __aicore__ inline void Init(const InnerRunMetadata &metadata)
-    {
-        const uint64_t periodCount =
-            metadata.rowCount / metadata.periodRowCount;
-        const uint64_t blockIndex =
-            static_cast<uint64_t>(AscendC::GetBlockIdx());
-        const uint64_t blockCount =
-            static_cast<uint64_t>(AscendC::GetBlockNum());
-        const uint64_t periodsPerBlock = periodCount / blockCount;
-        const uint64_t extraPeriods = periodCount % blockCount;
-        nextPeriod = blockIndex * periodsPerBlock +
-            (blockIndex < extraPeriods ? blockIndex : extraPeriods);
-        endPeriod = nextPeriod + periodsPerBlock +
-            static_cast<uint64_t>(blockIndex < extraPeriods);
-    }
-
-    __aicore__ inline bool Next(
-        const InnerRunMetadata &metadata,
-        CrossScalarPeriodWork &work)
-    {
-        if (nextPeriod >= endPeriod) {
-            return false;
-        }
-        const uint64_t periodLength =
-            metadata.periodRowCount * metadata.runLength;
-        work.outputOffset = nextPeriod * periodLength;
-        work.scalarOffset = nextPeriod * metadata.periodRowCount;
         ++nextPeriod;
         return true;
     }
@@ -1070,61 +1020,6 @@ public:
         return local;
     }
 
-    template <OperandSide DenseSide>
-    __aicore__ inline void LoadCrossPeriodDenseRows(
-        uint32_t rowCount,
-        uint32_t validLength)
-    {
-        // The strict Host contract proves that the dense operand consists of
-        // exactly one packed [rowCount, validLength] period and is broadcast
-        // over all outer periods.  Load it once into row-pitched UB and retain
-        // the dequeued tensor for every period assigned to this core.
-        AscendC::LocalTensor<T> local = Alloc<DenseSide>();
-        const uint32_t validBytes =
-            validLength * static_cast<uint32_t>(sizeof(T));
-        const uint32_t paddedRowBytes = AlignUp(validBytes, UB_ALIGN_BYTES);
-        const uint32_t rowPitchBytes =
-            tileLength * static_cast<uint32_t>(sizeof(T));
-        const uint32_t destinationGapBlocks =
-            (rowPitchBytes - paddedRowBytes) / UB_ALIGN_BYTES;
-        const AscendC::DataCopyExtParams copyParams{
-            static_cast<uint16_t>(rowCount),
-            validBytes,
-            0,
-            destinationGapBlocks,
-            0,
-        };
-        AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
-        AscendC::DataCopyPad(
-            local, Global<DenseSide>()[0], copyParams, padParams);
-        EnQue<DenseSide>(local);
-    }
-
-    template <OperandSide ScalarSide>
-    __aicore__ inline void LoadCrossPeriodScalarStrip(
-        uint64_t scalarOffset,
-        uint32_t rowCount)
-    {
-        // Scalars are physically packed for one outer period.  One MTE2 call
-        // replaces rowCount scalar GM GetValue operations; only the first
-        // rowCount elements of the deliberately larger queue slot are used.
-        AscendC::LocalTensor<T> local = Alloc<ScalarSide>();
-        const AscendC::DataCopyExtParams copyParams{
-            1,
-            rowCount * static_cast<uint32_t>(sizeof(T)),
-            0,
-            0,
-            0,
-        };
-        AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
-        AscendC::DataCopyPad(
-            local,
-            Global<ScalarSide>()[scalarOffset],
-            copyParams,
-            padParams);
-        EnQue<ScalarSide>(local);
-    }
-
 private:
     __aicore__ inline LocalPair AllocPair()
     {
@@ -1510,17 +1405,6 @@ __aicore__ inline QueueInitPlan BuildQueueInitPlan(
         }
     }
 
-    if constexpr (Policy::IS_CROSS_SCALAR_PERIOD) {
-        // Both operands and the output occupy one complete row-pitched period.
-        // The scalar side uses only a compact prefix but shares the common
-        // queue allocation contract.  Do not apply the generic key9 rule that
-        // disables the scalar-side input queue.
-        plan.selfBatchRows = batchRows;
-        plan.otherBatchRows = batchRows;
-        plan.outputBatchRows = batchRows;
-        return plan;
-    }
-
     if constexpr (ComparePolicy<T>::USE_COMPARE_SCALAR) {
         if constexpr (Policy::MAINLOOP == MainloopKind::SCALAR_BROADCAST) {
             if constexpr (Policy::SIDE == OperandSide::SELF) {
@@ -1643,56 +1527,11 @@ public:
         } else if constexpr (
             Policy::MAINLOOP == MainloopKind::INNER_RUN) {
             ProcessInnerRunBroadcast();
-        } else if constexpr (
-            Policy::MAINLOOP == MainloopKind::CROSS_SCALAR_PERIOD) {
-            this->template ProcessCrossScalarPeriods<Policy::SIDE>();
         } else {
             this->template ProcessMaterializedPeriods<
                 Policy::SIDE,
                 Policy::IS_PADDED_MATERIALIZED_PERIOD>();
         }
-    }
-
-    template <OperandSide ScalarSide>
-    __aicore__ inline void ProcessCrossScalarPeriods()
-    {
-        constexpr OperandSide DenseSide = OPPOSITE_SIDE<ScalarSide>;
-        const uint32_t periodRows = static_cast<uint32_t>(
-            innerRunMetadata.periodRowCount);
-        const uint32_t validLength = static_cast<uint32_t>(
-            innerRunMetadata.runLength);
-
-        // The dense period is identical for every outer period by Host
-        // contract.  Retaining it for the complete core range is the material
-        // difference from the rejected 4/8-row batch implementation.
-        inputTransport.template LoadCrossPeriodDenseRows<DenseSide>(
-            periodRows, validLength);
-        AscendC::LocalTensor<T> denseLocal =
-            inputTransport.template DeQue<DenseSide>();
-
-        CrossScalarPeriodWorkIterator workIterator;
-        workIterator.Init(innerRunMetadata);
-        CrossScalarPeriodWork work{};
-        while (workIterator.Next(innerRunMetadata, work)) {
-            inputTransport.template LoadCrossPeriodScalarStrip<ScalarSide>(
-                work.scalarOffset, periodRows);
-            AscendC::LocalTensor<T> scalarLocal =
-                inputTransport.template DeQue<ScalarSide>();
-            AscendC::LocalTensor<uint8_t> outputLocal =
-                outputTransport.Alloc();
-            for (uint32_t row = 0; row < periodRows; ++row) {
-                compute.template CompareScalar<ScalarSide>(
-                    denseLocal[row * tileLength],
-                    scalarLocal.GetValue(row),
-                    outputLocal[row * tileLength],
-                    tileLength);
-            }
-            inputTransport.template Free<ScalarSide>(scalarLocal);
-            outputTransport.EnQue(outputLocal);
-            outputTransport.CopyRows(
-                work.outputOffset, periodRows, validLength);
-        }
-        inputTransport.template Free<DenseSide>(denseLocal);
     }
 
     template <OperandSide MaterializedSide, bool PaddedRows>
@@ -2371,12 +2210,11 @@ __aicore__ inline void RunGreaterKey(
     const GreaterTilingData &tilingData)
 {
     using Policy = KernelPolicy<Key>;
-    // key 10/11 与 14--19 只对拥有原生 FP16/FP32 Compare 路径的 dtype
+    // key 10/11 与 14--17 只对拥有原生 FP16/FP32 Compare 路径的 dtype
     // 生成。Host 也使用相同 gate；编译期条件避免 Bisheng 为其他 dtype
     // 实例化不支持的 pipeline/Broadcast 叶子。
     if constexpr (
         (!Policy::IS_MATERIALIZED_PERIOD &&
-         !Policy::IS_CROSS_SCALAR_PERIOD &&
          Policy::PIPELINE == InnerRunPipeline::NONE) ||
         ComparePolicy<T>::USE_COMPARE_SCALAR) {
         KernelGreater<T, Policy> op;
@@ -2413,7 +2251,7 @@ extern "C" __global__ __aicore__ void greater(
     }
 
     // TILING_KEY_IS 需要编译期字面量；handler 模板集中维护 key 的初始化、
-    // queue 配置和执行函数，入口只保留 CANN 所需的字面量选择点。
+    // queue 配置和执行函数，入口只保留 CANN 所需的十六个选择点。
     GREATER_DISPATCH(0, CONTIGUOUS)
     GREATER_DISPATCH(1, ALIGNED_ONE_TILE)
     GREATER_DISPATCH(2, SELF_SCALAR)
@@ -2430,8 +2268,6 @@ extern "C" __global__ __aicore__ void greater(
     GREATER_DISPATCH(15, MATERIALIZED_PERIOD_OTHER)
     GREATER_DISPATCH(16, PADDED_MATERIALIZED_PERIOD_SELF)
     GREATER_DISPATCH(17, PADDED_MATERIALIZED_PERIOD_OTHER)
-    GREATER_DISPATCH(18, CROSS_PERIOD_SELF_SCALAR)
-    GREATER_DISPATCH(19, CROSS_PERIOD_OTHER_SCALAR)
 
 #undef GREATER_DISPATCH
 }

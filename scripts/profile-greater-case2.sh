@@ -15,7 +15,7 @@ profile_protocol="greater-msprof-single-launch-v2"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--suite smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer|materialized-period|cross-scalar-period]" \
+  echo "usage: $0 --case-dir PATH [--suite smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer|materialized-period|scalar-strip]" \
     >&2
 }
 
@@ -59,7 +59,7 @@ if [[ -z "${expected_physical_soc}" ]]; then
   exit 2
 fi
 case "${profile_suite}" in
-  smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer|materialized-period|cross-scalar-period) ;;
+  smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer|materialized-period|scalar-strip) ;;
   *)
     usage
     exit 2
@@ -534,17 +534,17 @@ elif [[ "${profile_suite}" == "materialized-period" ]]; then
     "fp16-materialized-padded-self|reverse-middle-axis-2024x30x100|float16"
     "fp16-materialized-key9-control|two-sided-2024x3000|float16"
   )
-elif [[ "${profile_suite}" == "cross-scalar-period" ]]; then
-  # The short-run pair must switch from generic key9 to key18/19.  The long
-  # pair exceeds the strict whole-period UB budget and must remain key9; the
-  # final controls catch unrelated key11/key9 drift.
+elif [[ "${profile_suite}" == "scalar-strip" ]]; then
+  # Stable key9 characterization suite retained after retiring key18/19. The
+  # short pair represents many logical rows with a short inner run; the long
+  # pair and unrelated layouts detect size-dependent or global drift.
   specs=(
-    "fp16-cross-self-scalar-short|scalar-row-middle-2024x30x100|float16"
-    "fp16-cross-other-scalar-short|reverse-scalar-row-middle-2024x30x100|float16"
-    "fp16-cross-self-scalar-long-control|scalar-row-long-256x8x3000|float16"
-    "fp16-cross-other-scalar-long-control|reverse-scalar-row-long-256x8x3000|float16"
-    "fp16-cross-key11-control|middle-axis-2024x30x100|float16"
-    "fp16-cross-key9-control|two-sided-2024x3000|float16"
+    "fp16-scalar-strip-self-short|scalar-row-middle-2024x30x100|float16"
+    "fp16-scalar-strip-other-short|reverse-scalar-row-middle-2024x30x100|float16"
+    "fp16-scalar-strip-self-long|scalar-row-long-256x8x3000|float16"
+    "fp16-scalar-strip-other-long|reverse-scalar-row-long-256x8x3000|float16"
+    "fp16-scalar-strip-middle-axis-control|middle-axis-2024x30x100|float16"
+    "fp16-scalar-strip-two-sided-control|two-sided-2024x3000|float16"
   )
 fi
 

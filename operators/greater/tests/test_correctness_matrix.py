@@ -257,10 +257,8 @@ LARGE_CASES = (
         (41, 13, 17),
         (torch.float16, torch.float32),
     ),
-    # Scalar-strip key9 fallback / key18-19 cross-period shapes.  Feature OFF
-    # keeps key9; feature ON assigns complete periods and retains the dense side
-    # across all periods owned by one core.  Period 13/14/15/16 and outer 40/41
-    # cover both operand orders and unequal per-core period counts.
+    # Scalar-strip key-9 regression shapes. They cover full periods, 5/6/7-row
+    # tails and core ranges that cross a period boundary in both operand orders.
     MatrixCase(
         "inner-run-scalar-strip-self-period16",
         (40, 16, 1),

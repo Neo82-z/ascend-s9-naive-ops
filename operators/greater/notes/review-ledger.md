@@ -601,22 +601,17 @@ other/self 分别下降 `30.128%/30.147%`（均约 `1.43x`），key9 control 综
 这轮数据只属于 key14--17，不包含后续 key18/19，不能用于宣称
 cross-scalar-period 已通过真机验证。
 
-2026-08-18 新增默认关闭的 key18/19 cross-scalar-period 实验，目标是
-`(M,R,1) <-> (1,R,N)` 这一仍停留在 key9 的严格 layout class，而不是恢复
-已拒绝的 key12/13 逐批实现。Host 只接受单 segment FP16/FP32、scalar
-`rowStep=1`、dense `rowStep=innerRunLength`、scalar 输入长度精确为
-`periodCount*periodRows`、dense 输入长度精确为 `periodRows*innerRunLength` 的
-布局；同时门禁二维 DMA block count、uint32 queue 大小、128KiB UB 和相对
-key9 的每核源码级 issue。Device 按完整 `[R,N]` period 分核：dense period
-每核只搬一次并常驻 UB，每个 outer period 只搬一次 packed scalar strip，逐行
-执行 CompareScalar，并以一次二维 MTE3 写回。目标 `2024x30x100` 的 Host
-模型从 key9 的 `60720/60720` 次 MTE2/MTE3 估算为 `2064/2024` 次；Compare
-仍为 60720 次。`256x8x3000` 因 UB 门禁继续回退 key9。该实现当前只有本地
-Host 模型、metadata 和 shell 静态证据，CANN compile、ON/OFF 完整 matrix、
-正反序 profile 和 instruction trace 均未完成，不构成正确性或性能结论。
-
 ## 回退实验、异常与猜想
 
+- 2026-08-18 的 key18/19 cross-scalar-period 真机反序实验显示候选 Task
+  平均耗时明显退化，因此实现与开关已删除，18/19 永久保留为历史编号。随附
+  基线的 5 次中位数为 short self `624.68us`、short other `576.18us`、long
+  self `51.14us`、long other `50.60us`，均命中原 key9 且 accuracy Pass；
+  这支持“原 key9 路径没有功能异常”，但不等于它已达到性能上限。机制上，
+  候选虽把每 period 的 MTE2/MTE3 API issue 合并，却仍保留全部逐行
+  CompareScalar，并将整 period 固定成 MTE2 → 多次 Vector → MTE3 的单缓冲
+  串行区间，失去了 key9 的细粒度流水重叠。由于随附摘录没有候选的精确汇总，
+  本记录不写候选退化百分比；后续不得据此虚构量化收益或损失。
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
   `results/greater/v6-scalar-inner-run/`，不得用于性能结论。这是强制做三方
   一致性检查的直接原因。

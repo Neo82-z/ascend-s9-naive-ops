@@ -36,20 +36,13 @@ y = x1 > x2
   key11/10 → key15/14，并使用 repeat=100 测量 padded
   key11/10 → key17/16。padded policy 只在 UB 中扩展逐行 pitch；GM 的
   MTE2/MTE3 始终只搬有效元素。两类实验默认均关闭。
-- 可独立设置 `ASCEND_S9_GREATER_CROSS_SCALAR_PERIOD=ON` 实验 key 18/19。
-  它只接受 FP16/FP32、单 segment、packed scalar strip 与一个跨全部 outer
-  period 复用的 dense `[periodRows, innerRun]` 输入。每核只搬一次 dense
-  period；每个 outer period 只搬一次连续 scalar strip，并用一次二维 MTE3
-  写回。Host 同时检查输入精确长度、row step、二维 DMA 参数、128KiB UB
-  上界和相对 key9 的每核 issue/并行度；任一条件失败即回退 key9。默认 OFF。
 - `TPipe` / `TQue` 管理 MTE2 → Vector → MTE3 依赖。
 - 逻辑尾块只访问有效 GM 字节，Vector 计算长度在 UB 内对齐到 256B。
 - 空 Tensor 在 kernel 分配 UB 或访问 GM 之前直接返回。
 
 当前稳定广播实现按 12 个 tiling key（0–11）分类，另有默认关闭的 packed
-实验 key 14/15、padded 实验 key 16/17 和 cross-scalar-period 实验 key
-18/19；12/13 保留给已删除的历史实验，
-避免旧 trace 身份混淆。复杂广播始终保留通用 correctness fallback。INNER_RUN
+实验 key 14/15 和 padded 实验 key 16/17；12/13 与 18/19 保留给已删除的
+历史实验，避免旧 trace 身份混淆。复杂广播始终保留通用 correctness fallback。INNER_RUN
 的逐函数契约和真机门禁见
 [`notes/review-ledger.md`](notes/review-ledger.md)。
 
@@ -70,6 +63,10 @@ tiling 明确拒绝。历史 key 12/13 scalar-row batching 完成正反序 A/B �
 Task 门槛失败被删除；数据与流水解释仍归档在
 [`notes/scalar-row-batch-forward-reverse.md`](notes/scalar-row-batch-forward-reverse.md)
 和 [`notes/scalar-pipeline-r4-vs-r8c4.md`](notes/scalar-pipeline-r4-vs-r8c4.md)。
+历史 key 18/19 cross-scalar-period 同样因真机 Task 退化被删除：它虽然减少了
+MTE2/MTE3 API issue，却没有减少逐行 CompareScalar，并破坏了 key9 的细粒度
+流水重叠。对应 shape 已改由中性的 `scalar-strip` profile suite 持续跟踪
+key9，不再携带候选 tiling key 预期。
 
 在上机前可先报告一个 shape pair 的规范化 stride 模式和拒绝原因：
 

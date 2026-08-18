@@ -37,11 +37,6 @@ option(
   "Enable the experimental Greater whole-period materialization policy"
   OFF
 )
-option(
-  ASCEND_S9_GREATER_CROSS_SCALAR_PERIOD
-  "Enable the experimental Greater cross-broadcast scalar-period policy"
-  OFF
-)
 
 if(ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER)
   set(ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER_VALUE 1)
@@ -53,12 +48,6 @@ if(ASCEND_S9_GREATER_MATERIALIZED_PERIOD)
   set(ASCEND_S9_GREATER_MATERIALIZED_PERIOD_VALUE 1)
 else()
   set(ASCEND_S9_GREATER_MATERIALIZED_PERIOD_VALUE 0)
-endif()
-
-if(ASCEND_S9_GREATER_CROSS_SCALAR_PERIOD)
-  set(ASCEND_S9_GREATER_CROSS_SCALAR_PERIOD_VALUE 1)
-else()
-  set(ASCEND_S9_GREATER_CROSS_SCALAR_PERIOD_VALUE 0)
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AscendS9Operators.cmake")

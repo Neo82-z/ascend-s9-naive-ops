@@ -25,11 +25,8 @@ enum class GreaterTilingKey : uint64_t {
     MATERIALIZED_PERIOD_OTHER = 15,
     PADDED_MATERIALIZED_PERIOD_SELF = 16,
     PADDED_MATERIALIZED_PERIOD_OTHER = 17,
-    // 18/19 process one complete [periodRows, innerRun] cross-broadcast
-    // period.  The dense side is shared by all outer periods assigned to a
-    // core; the other side contributes one compact scalar per row.
-    CROSS_PERIOD_SELF_SCALAR = 18,
-    CROSS_PERIOD_OTHER_SCALAR = 19,
+    // 18/19 belonged to the removed cross-scalar-period experiment. Keep
+    // those values retired for the same archived-trace reason as 12/13.
 };
 
 struct GreaterTilingData {

@@ -35,7 +35,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--cores", type=int, default=40)
     parser.add_argument("--batch-rows", type=int, choices=(1, 4, 8), default=8)
     parser.add_argument("--double-buffer", action="store_true")
-    parser.add_argument("--cross-scalar-period", action="store_true")
     parser.add_argument(
         "--format", choices=("json", "summary"), default="json"
     )
@@ -102,7 +101,6 @@ def main() -> int:
         available_cores=args.cores,
         configured_batch_rows=args.batch_rows,
         double_buffer_enabled=args.double_buffer,
-        cross_scalar_period_enabled=args.cross_scalar_period,
     )
     if args.format == "summary":
         print_summary(report)

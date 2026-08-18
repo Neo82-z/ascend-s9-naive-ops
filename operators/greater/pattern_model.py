@@ -22,8 +22,6 @@ MAX_DIMS = 8
 INNER_RUN_KEY = 9
 REUSED_SELF_DOUBLE_BUFFER_KEY = 10
 REUSED_OTHER_DOUBLE_BUFFER_KEY = 11
-CROSS_PERIOD_SELF_SCALAR_KEY = 18
-CROSS_PERIOD_OTHER_SCALAR_KEY = 19
 MIN_BATCH_ROWS = 4
 UB_LIMIT_BYTES = 128 * 1024
 MATERIALIZED_KNOWN_UB_LIMIT_BYTES = 64 * 1024
@@ -562,8 +560,6 @@ def _current_policy_name(key: int | None) -> str:
         15: "MATERIALIZED_PERIOD_OTHER",
         16: "PADDED_MATERIALIZED_PERIOD_SELF",
         17: "PADDED_MATERIALIZED_PERIOD_OTHER",
-        18: "CROSS_PERIOD_SELF_SCALAR",
-        19: "CROSS_PERIOD_OTHER_SCALAR",
     }[key]
 
 
@@ -621,45 +617,6 @@ def _estimate_current_policy(
             mte2_bytes = 0
         mte3_bytes = total
     else:
-        if key in {
-            CROSS_PERIOD_SELF_SCALAR_KEY,
-            CROSS_PERIOD_OTHER_SCALAR_KEY,
-        }:
-            period_count = metadata.period_count
-            dense_elements = metadata.period_rows * metadata.run_length
-            scalar_elements = period_count * metadata.period_rows
-            mte2_calls = block_count + period_count
-            mte2_bytes = (
-                block_count * dense_elements + scalar_elements
-            ) * type_size
-            vector_calls = metadata.run_count
-            mte3_calls = period_count
-            mte3_bytes = total
-            work_units = period_count
-            minimum, maximum = _balanced_work_range(
-                work_units, block_count
-            )
-            scalar_element_loads = 0
-            scalar_gm_read_bytes = 0
-            estimated_issue_count = (
-                mte2_calls + vector_calls + mte3_calls
-            )
-            return {
-                "policy": _current_policy_name(key),
-                "mte2_calls": mte2_calls,
-                "vector_calls": vector_calls,
-                "mte3_calls": mte3_calls,
-                "mte2_bytes": mte2_bytes,
-                "mte3_bytes": mte3_bytes,
-                "scalar_gm_read_bytes": scalar_gm_read_bytes,
-                "scalar_element_loads": scalar_element_loads,
-                "work_units": work_units,
-                "work_units_per_core_min": minimum,
-                "work_units_per_core_max": maximum,
-                "estimated_issue_count": estimated_issue_count,
-                "estimate_scope": "source-level API calls",
-            }
-
         core_rows = [
             core_row_range(metadata.run_count, block_count, block)
             for block in range(block_count)
@@ -989,7 +946,6 @@ def build_pattern_report(
     available_cores: int = 40,
     configured_batch_rows: int = 8,
     double_buffer_enabled: bool = False,
-    cross_scalar_period_enabled: bool = False,
 ) -> dict[str, Any]:
     if dtype not in DTYPE_BYTES:
         raise ValueError(f"unsupported dtype: {dtype}")
@@ -1053,7 +1009,6 @@ def build_pattern_report(
     )
     selected_batch_rows = 1
     double_buffer_rejections: list[str] = []
-    cross_scalar_period_rejections: list[str] = []
 
     if pattern == "same-shape" and self_shape == other_shape and total:
         input_aligned = total % (DATA_COPY_ALIGN_BYTES // type_size) == 0
@@ -1116,70 +1071,6 @@ def build_pattern_report(
                 block_count,
                 configured_batch_rows,
             )
-
-        if not cross_scalar_period_enabled:
-            cross_scalar_period_rejections.append("feature-disabled")
-        if not compare_scalar_dtype:
-            cross_scalar_period_rejections.append("dtype-not-fp16-or-fp32")
-        if segment_count != 1:
-            cross_scalar_period_rejections.append("multiple-segments")
-        if metadata.period_rows < MIN_BATCH_ROWS:
-            cross_scalar_period_rejections.append("period-too-short")
-        if metadata.period_rows > 0xFFFF:
-            cross_scalar_period_rejections.append("2d-block-count")
-        if self_scalar == other_scalar:
-            cross_scalar_period_rejections.append(
-                "exactly-one-scalar-side-required"
-            )
-        scalar_step = metadata.self_step if self_scalar else metadata.other_step
-        dense_step = metadata.other_step if self_scalar else metadata.self_step
-        if scalar_step != 1 or dense_step != metadata.run_length:
-            cross_scalar_period_rejections.append("not-packed-cross-period")
-        scalar_length = self_length if self_scalar else other_length
-        dense_length = other_length if self_scalar else self_length
-        expected_scalar_length = metadata.period_count * metadata.period_rows
-        expected_dense_length = metadata.period_rows * metadata.run_length
-        if scalar_length != expected_scalar_length:
-            cross_scalar_period_rejections.append("scalar-side-not-period-dense")
-        if dense_length != expected_dense_length:
-            cross_scalar_period_rejections.append("dense-side-not-outer-reused")
-        input_row_bytes = tile_length * type_size
-        output_row_bytes = _align_up(tile_length, DATA_COPY_ALIGN_BYTES)
-        mask_bytes = _align_up(math.ceil(tile_length / 8), 32)
-        select_bytes = tile_length * 2
-        cross_peak_ub_bytes = metadata.period_rows * (
-            2 * input_row_bytes + output_row_bytes
-        ) + mask_bytes + 2 * select_bytes
-        if cross_peak_ub_bytes > UB_LIMIT_BYTES:
-            cross_scalar_period_rejections.append("ub-budget")
-        execution_period_elements = metadata.period_rows * tile_length
-        if execution_period_elements * type_size > 0xFFFFFFFF:
-            cross_scalar_period_rejections.append("queue-size-overflow")
-        candidate_core_count = max(
-            min(metadata.period_count, available_cores), 1
-        )
-        current_issue_count = 4 * metadata.run_count
-        candidate_issue_count = (
-            candidate_core_count
-            + 2 * metadata.period_count
-            + metadata.run_count
-        )
-        if (
-            math.ceil(candidate_issue_count / candidate_core_count)
-            >= math.ceil(current_issue_count / block_count)
-        ):
-            cross_scalar_period_rejections.append(
-                "per-core-cost-or-parallelism"
-            )
-
-        if not cross_scalar_period_rejections:
-            key = (
-                CROSS_PERIOD_SELF_SCALAR_KEY
-                if self_scalar
-                else CROSS_PERIOD_OTHER_SCALAR_KEY
-            )
-            selected_batch_rows = metadata.period_rows
-            block_count = candidate_core_count
 
     raw_rank = max(len(self_shape), len(other_shape))
     current_cpp_rank_supported = raw_rank <= MAX_DIMS
@@ -1256,7 +1147,6 @@ def build_pattern_report(
         "segment_count": segment_count,
         "batch_rows": selected_batch_rows,
         "double_buffer_rejections": double_buffer_rejections,
-        "cross_scalar_period_rejections": cross_scalar_period_rejections,
     }
     if metadata is not None:
         core_rows = [
