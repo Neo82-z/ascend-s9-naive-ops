@@ -76,6 +76,31 @@ __aicore__ inline void RunGreaterCompileProbe(
             paddedOther.Run();
             return;
         }
+        if (totalCount == 4 || totalCount == 5) {
+            tilingData.selfLength = 120;
+            tilingData.otherLength = 400;
+            tilingData.totalLength = 12000;
+            tilingData.tileLength = 128;
+            tilingData.innerRunLength = 100;
+            tilingData.innerRunRowCount = 120;
+            tilingData.innerRunPeriodRowCount = 4;
+            tilingData.innerRunSegmentCount = 1;
+            tilingData.innerRunBatchRowCount = 4;
+            using SelfScalarPolicy = greater_kernel::KernelPolicy<
+                GreaterTilingKey::CROSS_PERIOD_SELF_SCALAR>;
+            using OtherScalarPolicy = greater_kernel::KernelPolicy<
+                GreaterTilingKey::CROSS_PERIOD_OTHER_SCALAR>;
+            if (totalCount == 4) {
+                greater_kernel::KernelGreater<T, SelfScalarPolicy> crossSelf;
+                crossSelf.Init(x, other, out, tilingData);
+                crossSelf.Run();
+            } else {
+                greater_kernel::KernelGreater<T, OtherScalarPolicy> crossOther;
+                crossOther.Init(x, other, out, tilingData);
+                crossOther.Run();
+            }
+            return;
+        }
     }
 
     greater_kernel::KernelGreater<T> op;
