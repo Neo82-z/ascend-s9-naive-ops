@@ -25,7 +25,6 @@ __aicore__ inline void RunGreaterCompileProbe(
     tilingData.innerRunBatchRowCount = 1;
 
     greater_kernel::KernelGreater<T> op;
-    op.template Init<greater_kernel::KernelMetadata::BASIC>(
-        x, other, out, tilingData);
-    op.Process();
+    op.Init(x, other, out, tilingData);
+    op.Run();
 }

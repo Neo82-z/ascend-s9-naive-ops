@@ -103,13 +103,14 @@ DMA 长度、Vector count、queue 操作顺序或 public ABI。结构决定如�
   repeat、inner-run input、scalar segment、reused segment 和 pipelined reused
   segment 的十组镜像实现已经合并；方向判断均为 `if constexpr`，热循环不
   新增运行时分支。
-- `InputTransport`、`GreaterCompute`、`OutputTransport` 分别独占 MTE2 输入
+- `InputTileIterator`、`GreaterCompute`、`GreaterEpilogue` 分别独占 MTE2 输入
   queue/GM、Vector TBuf/五 dtype 语义、MTE3 输出 queue/GM；`KernelGreater`
   只保留 metadata、路径循环和阶段编排。广播地址生成和行分区另由无状态的
-  `DenseBroadcastAddressing`、`InnerRunScheduler` 管理。
-- 对外只保留一个 `Init<KernelMetadata>`。BASIC/BROADCAST/INNER_RUN 的字段
-  装载通过编译期 metadata tag 完成，旧的三段式 public Init 和调用顺序依赖
-  已删除；compile probe 直接构造正式 `GreaterTilingData`。
+  `DenseBroadcastAddressing` 和有状态的 `InnerRunWorkIterator` 管理。
+- 对外只保留一个 `Init`。BASIC/BROADCAST/INNER_RUN 的字段装载通过
+  `KernelPolicy<Key>::METADATA` 在编译期决定，旧的三段式 public Init、显式
+  metadata 模板参数和调用顺序依赖已删除；compile probe 直接构造正式
+  `GreaterTilingData`。
 - key 9 的运行时 strategy 只在 `ProcessInnerRunSegment` 选择一次，所有叶子
   executor 不再反向路由。key 10/11 使用完整的 `if constexpr ... else`，
   编译期丢弃 key 9 fallback 树，并继续保留 `rowCount==1` 的逐行行为。
@@ -267,12 +268,12 @@ Scalar mean，却也一致降低 `stage sum / AIV mean`；当前八行实现减�
 均回退。首要诊断从单独的 operand copy 顺序上移到 batch 粒度与 batch 级
 流水；先做同核 trace，再比较 r4/r8，不能直接增加新的双缓冲复杂度。
 
-### Device / `ProcessBatchedMte3ScalarRows` 与 `OutputTransport::CopyRows`
+### Device / `ProcessBatchedMte3ScalarRows` 与 `GreaterEpilogue::CopyRows`
 
 契约：`CanUseBatchedMte3FastPath` 只在 batch row count 大于 1、单 segment、
 且 `validLength==innerRunLength` 时放行。每批最多 8 行，结果写入同一 VECOUT
 tensor 的 `tileLength` 字节 row slot，EnQue 后一次二维 MTE3 写到紧密连续
-GM；任一条件不满足都立即回到单行 `OutputTransport::Copy` 稳定路径。
+GM；任一条件不满足都立即回到单行 `GreaterEpilogue::Copy` 稳定路径。
 
 已核对：3000B 非对齐行由 MTE3 从 UB 读取 3008B，再跳 2 个 32B block 到
 下一 3072B slot；GM 侧 `dstStride=0`，自动丢弃每行 padding。batch 4/8
@@ -519,6 +520,28 @@ LocalTensor pair 与 ordered compare 胶水。未修改 tiling data/key、UB 容
 queue depth、DMA 顺序或 period-tile 主循环；kernel 从 2049 行降到
 1993 行。本地 43 个非 NPU 测试、doctor、metadata 和 diff check
 通过；此轮新 diff 仍需 CANN production build 与 device matrix。
+
+第二轮的下一步把上述组件稳定为同一文件内的
+`KernelPolicy -> InputTileIterator/InnerRunWorkIterator -> KernelGreater::Run
+-> GreaterEpilogue`。`RunGreaterKey` 现在只完成一次
+`KernelPolicy<Key>` 实例化、`Init` 和 `Run`；key 对应的 metadata、dense
+loader、左右 side、mainloop 与 key10/11 pipeline 均集中在 policy，生产入口
+只保留 `TILING_KEY_IS` 要求的十二个字面量选择点。`QueueInitPlan` 是 policy
+与动态 tiling 的唯一资源交界，保持原有 self/other/output/Vector 的
+`InitBuffer` 顺序，并保持 key2/3、key9 scalar side 不建输入 queue 以及
+key10/11 的 `1/2/2`、`2/1/2` 深度/批行契约。
+
+INNER_RUN 的 scheduler、routing 和 executor 之间不再传递六至七个独立
+整数：iterator 产出 `InnerRunPeriodWork`，segment 路由形成
+`InnerRunTileWork`，scalar MTE3 批处理使用 `ScalarBatchWork`。metadata 也由
+`BroadcastMetadata`/`InnerRunMetadata` 一次装载，旧的字段镜像、loader 和
+side getter 已删除。该变化刻意不修改 period 边界、segment/tail 长度、GM
+基址递增、queue 生命周期和 DMA 参数。本地 43 个非 NPU 测试、doctor、
+metadata 与 diff check 通过；CANN 8.5 五 dtype compile probe、production
+build、完整 matrix 和同环境性能对照仍是合入/打包前门禁，本轮尚无新的
+device correctness 或性能结论。完成上述显式结构后 kernel 为 1991 行，较
+上一提交的 1993 行继续小幅下降；这不是性能指标，只用于防止架构层再次靠
+复制代码膨胀。
 
 ## 回退实验、异常与猜想
 

@@ -33,7 +33,7 @@ struct GreaterTilingData {
     // （字段也可能参与 Init、UB 分配或 fast-path 循环边界）
     // BuildInnerRunMetadata:
     //   innerRunLength              ->    period/segment 输出寻址
-    //   innerRunRowCount            ->    InnerRunScheduler::CoreRows
+    //   innerRunRowCount            ->    InnerRunWorkIterator::Init
     //   innerRunPeriodRowCount      ->    period chunk 边界
     //   innerRunPeriodAxis          ->    InnerRunBroadcastCursor 高维进位
     //   self/otherPeriodRowStep     ->    segment 内逐行输入基址递增
