@@ -51,6 +51,22 @@ class RunMetadata:
 
 
 @dataclass(frozen=True)
+class BroadcastRun:
+    """One maximal adjacent run with a stable broadcast state.
+
+    ``raw_axes`` records the right-aligned output axes represented by the run.
+    The strides are those of the innermost merged axis; together with ``extent``
+    they retain the dense linear-address relation after coalescing.
+    """
+
+    state: str
+    extent: int
+    self_stride: int
+    other_stride: int
+    raw_axes: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class InnerRunCursorChunk:
     row_begin: int
     row_count: int
@@ -71,8 +87,6 @@ def contiguous_strides(shape: tuple[int, ...]) -> tuple[int, ...]:
 def broadcast_metadata(
     self_shape: tuple[int, ...], other_shape: tuple[int, ...]
 ) -> tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]:
-    if len(self_shape) > MAX_DIMS or len(other_shape) > MAX_DIMS:
-        raise ValueError(f"rank exceeds {MAX_DIMS}")
     if any(dimension < 0 for dimension in (*self_shape, *other_shape)):
         raise ValueError("negative dimensions are not supported")
 
@@ -401,35 +415,78 @@ def _coalesce_operand(
     )
 
 
+def _broadcast_state(self_stride: int, other_stride: int) -> str:
+    self_state = "V" if self_stride != 0 else "B"
+    other_state = "V" if other_stride != 0 else "B"
+    return f"{self_state}{other_state}"
+
+
+def normalized_broadcast_runs(
+    output_shape: tuple[int, ...],
+    self_stride: tuple[int, ...],
+    other_stride: tuple[int, ...],
+) -> tuple[BroadcastRun, ...]:
+    """Remove identity axes and coalesce adjacent dense broadcast states.
+
+    Equal VV/VB/BV labels alone are insufficient: each operand must also be
+    broadcast across both axes or physically contiguous across their boundary.
+    This is the Host-side layout normalization that a future C++ tiler should
+    perform before selecting a finite kernel policy.
+    """
+    axes = [
+        BroadcastRun(
+            state=_broadcast_state(self_step, other_step),
+            extent=extent,
+            self_stride=self_step,
+            other_stride=other_step,
+            raw_axes=(index,),
+        )
+        for index, (extent, self_step, other_step) in enumerate(
+            zip(output_shape, self_stride, other_stride)
+        )
+        if extent != 1
+    ]
+    if not axes:
+        return ()
+
+    groups: list[BroadcastRun] = [axes[-1]]
+    for outer in reversed(axes[:-1]):
+        inner = groups[0]
+        if (
+            outer.state == inner.state
+            and _coalesce_operand(
+                outer.self_stride, inner.self_stride, inner.extent
+            )
+            and _coalesce_operand(
+                outer.other_stride, inner.other_stride, inner.extent
+            )
+        ):
+            groups[0] = BroadcastRun(
+                state=inner.state,
+                extent=outer.extent * inner.extent,
+                self_stride=inner.self_stride,
+                other_stride=inner.other_stride,
+                raw_axes=outer.raw_axes + inner.raw_axes,
+            )
+        else:
+            groups.insert(0, outer)
+    return tuple(groups)
+
+
 def coalesced_axes(
     output_shape: tuple[int, ...],
     self_stride: tuple[int, ...],
     other_stride: tuple[int, ...],
 ) -> list[dict[str, int]]:
-    axes = [
-        (extent, self_step, other_step)
-        for extent, self_step, other_step in zip(
+    return [
+        {
+            "extent": run.extent,
+            "self_stride": run.self_stride,
+            "other_stride": run.other_stride,
+        }
+        for run in normalized_broadcast_runs(
             output_shape, self_stride, other_stride
         )
-        if extent != 1
-    ]
-    if not axes:
-        return []
-    groups: list[tuple[int, int, int]] = [axes[-1]]
-    for outer_extent, outer_self, outer_other in reversed(axes[:-1]):
-        inner_extent, inner_self, inner_other = groups[0]
-        if _coalesce_operand(outer_self, inner_self, inner_extent) and \
-           _coalesce_operand(outer_other, inner_other, inner_extent):
-            groups[0] = (
-                outer_extent * inner_extent,
-                inner_self,
-                inner_other,
-            )
-        else:
-            groups.insert(0, (outer_extent, outer_self, outer_other))
-    return [
-        {"extent": extent, "self_stride": self_step, "other_stride": other_step}
-        for extent, self_step, other_step in groups
     ]
 
 
@@ -469,6 +526,345 @@ def _row_step_kind(step: int, mode: int, run_length: int) -> str:
     if mode == CONTIGUOUS and step == run_length:
         return "row-contiguous"
     return "general"
+
+
+def _align_up(value: int, alignment: int) -> int:
+    return math.ceil(value / alignment) * alignment if value else 0
+
+
+def _balanced_work_range(work_units: int, cores: int) -> tuple[int, int]:
+    if work_units == 0:
+        return 0, 0
+    active_cores = max(min(work_units, cores), 1)
+    per_core, extra = divmod(work_units, active_cores)
+    return per_core, per_core + int(extra != 0)
+
+
+def _current_policy_name(key: int | None) -> str:
+    return {
+        None: "GRAPH_FAILED_RAW_RANK",
+        0: "CONTIGUOUS",
+        1: "ALIGNED_ONE_TILE",
+        2: "SELF_SCALAR",
+        3: "OTHER_SCALAR",
+        4: "GENERAL_ELEMENTWISE_ADDRESSING",
+        5: "SELF_FLAT_REPEAT",
+        6: "OTHER_FLAT_REPEAT",
+        7: "SELF_UNALIGNED_REPEAT",
+        8: "OTHER_UNALIGNED_REPEAT",
+        9: "INNER_RUN_ROW_PERIOD",
+        10: "INNER_RUN_REUSED_SELF_PIPELINE",
+        11: "INNER_RUN_REUSED_OTHER_PIPELINE",
+    }[key]
+
+
+def _estimate_current_policy(
+    *,
+    key: int | None,
+    total: int,
+    tile_length: int,
+    block_count: int,
+    segment_count: int,
+    batch_rows: int,
+    type_size: int,
+    metadata: RunMetadata | None,
+) -> dict[str, Any] | None:
+    """Estimate source-level API issue counts, not hardware instructions."""
+    if key is None:
+        return None
+    if total == 0:
+        return {
+            "policy": _current_policy_name(key),
+            "mte2_calls": 0,
+            "vector_calls": 0,
+            "mte3_calls": 0,
+            "mte2_bytes": 0,
+            "mte3_bytes": 0,
+            "scalar_gm_read_bytes": 0,
+            "scalar_element_loads": 0,
+            "work_units": 0,
+            "work_units_per_core_min": 0,
+            "work_units_per_core_max": 0,
+            "estimated_issue_count": 0,
+            "estimate_scope": "source-level API calls",
+        }
+
+    scalar_element_loads = 0
+    scalar_gm_read_bytes = 0
+    if metadata is None:
+        work_units = math.ceil(total / tile_length)
+        mte2_calls = 2 * work_units
+        if key in (2, 3):
+            mte2_calls = work_units
+            scalar_element_loads = 1
+        if key == 4:
+            mte2_calls = 0
+            scalar_element_loads = 2 * total
+            scalar_gm_read_bytes = 2 * total * type_size
+        minimum, maximum = _balanced_work_range(work_units, block_count)
+        vector_calls = work_units
+        mte3_calls = work_units
+        mte2_bytes = 2 * total * type_size
+        if key in (2, 3):
+            mte2_bytes = total * type_size
+            scalar_gm_read_bytes = type_size
+        if key == 4:
+            mte2_bytes = 0
+        mte3_bytes = total
+    else:
+        core_rows = [
+            core_row_range(metadata.run_count, block_count, block)
+            for block in range(block_count)
+        ]
+        chunks_per_core = [
+            period_chunk_count(begin, end, metadata.period_rows)
+            for begin, end in core_rows
+        ]
+        batches_per_core = [
+            batched_period_chunk_count(
+                begin, end, metadata.period_rows, batch_rows
+            )
+            for begin, end in core_rows
+        ]
+        rows_per_core = [end - begin for begin, end in core_rows]
+        segments = max(segment_count, 1)
+        chunk_count = sum(chunks_per_core) * segments
+        base_chunk_count = sum(chunks_per_core)
+        row_count = sum(rows_per_core) * segments
+        batch_count = sum(batches_per_core) * segments
+        scalar_mode = (
+            metadata.self_mode == SCALAR or metadata.other_mode == SCALAR
+        )
+        exactly_one_reused = (
+            metadata.self_step == 0
+        ) != (metadata.other_step == 0)
+
+        vector_calls = row_count
+        if key in (REUSED_SELF_DOUBLE_BUFFER_KEY,
+                   REUSED_OTHER_DOUBLE_BUFFER_KEY):
+            mte2_calls = chunk_count + batch_count
+            mte2_bytes = (
+                total + base_chunk_count * metadata.run_length
+            ) * type_size
+            mte3_calls = batch_count
+            work_per_core = [value * segments for value in batches_per_core]
+        elif scalar_mode:
+            contiguous_step = (
+                metadata.other_step
+                if metadata.self_mode == SCALAR
+                else metadata.self_step
+            )
+            mte2_calls = (
+                chunk_count if contiguous_step == 0 else row_count
+            )
+            scalar_element_loads = row_count
+            scalar_gm_read_bytes = row_count * type_size
+            mte2_bytes = (
+                base_chunk_count * metadata.run_length
+                if contiguous_step == 0
+                else total
+            ) * type_size
+            mte3_calls = batch_count if batch_rows > 1 else row_count
+            work_per_core = [
+                (batches if batch_rows > 1 else rows) * segments
+                for batches, rows in zip(batches_per_core, rows_per_core)
+            ]
+        else:
+            mte2_calls = (
+                chunk_count + row_count
+                if exactly_one_reused
+                else 2 * row_count
+            )
+            mte2_bytes = (
+                total + base_chunk_count * metadata.run_length
+                if exactly_one_reused
+                else 2 * total
+            ) * type_size
+            mte3_calls = row_count
+            work_per_core = [value * segments for value in rows_per_core]
+        work_units = sum(work_per_core)
+        minimum = min(work_per_core, default=0)
+        maximum = max(work_per_core, default=0)
+        mte3_bytes = total
+
+    estimated_issue_count = (
+        mte2_calls + vector_calls + mte3_calls + scalar_element_loads
+    )
+    return {
+        "policy": _current_policy_name(key),
+        "mte2_calls": mte2_calls,
+        "vector_calls": vector_calls,
+        "mte3_calls": mte3_calls,
+        "mte2_bytes": mte2_bytes,
+        "mte3_bytes": mte3_bytes,
+        "scalar_gm_read_bytes": scalar_gm_read_bytes,
+        "scalar_element_loads": scalar_element_loads,
+        "work_units": work_units,
+        "work_units_per_core_min": minimum,
+        "work_units_per_core_max": maximum,
+        "estimated_issue_count": estimated_issue_count,
+        "estimate_scope": "source-level API calls",
+    }
+
+
+def _side_stride(run: BroadcastRun, side: str) -> int:
+    return run.self_stride if side == "self" else run.other_stride
+
+
+def _side_is_contiguous(runs: tuple[BroadcastRun, ...], side: str) -> bool:
+    expected_stride = 1
+    for run in reversed(runs):
+        if _side_stride(run, side) != expected_stride:
+            return False
+        expected_stride *= run.extent
+    return True
+
+
+def _materialization_vector_calls(
+    runs: tuple[BroadcastRun, ...], side: str
+) -> int:
+    """Estimate calls needed to expand one dense source into output order.
+
+    A scalar can be filled in one Duplicate. Repeating an existing vector block
+    uses logarithmic doubling. If an outer varying run owns distinct blocks,
+    the inner expansion must be repeated for every outer coordinate.
+    """
+    unique_elements = math.prod(
+        run.extent for run in runs if _side_stride(run, side) != 0
+    )
+    if unique_elements == 1:
+        return 1
+
+    calls = 0
+    inner_output_extent = 1
+    for run in reversed(runs):
+        if _side_stride(run, side) == 0:
+            if inner_output_extent == 1:
+                calls += 1
+            else:
+                calls += math.ceil(math.log2(run.extent))
+        else:
+            calls *= run.extent
+        inner_output_extent *= run.extent
+    return calls
+
+
+def _materialized_period_candidates(
+    runs: tuple[BroadcastRun, ...],
+    *,
+    total: int,
+    type_size: int,
+    available_cores: int,
+    current_issue_count: int | None,
+) -> list[dict[str, Any]]:
+    """Enumerate contiguous output suffixes for a future materialized policy."""
+    candidates: list[dict[str, Any]] = []
+    if total == 0 or len(runs) < 2:
+        return candidates
+
+    for begin in range(len(runs) - 1):
+        tile_runs = runs[begin:]
+        tile_elements = math.prod(run.extent for run in tile_runs)
+        if tile_elements <= 1 or total % tile_elements != 0:
+            continue
+        self_contiguous = _side_is_contiguous(tile_runs, "self")
+        other_contiguous = _side_is_contiguous(tile_runs, "other")
+        if self_contiguous == other_contiguous:
+            continue
+
+        materialized_side = "other" if self_contiguous else "self"
+        unique_elements = math.prod(
+            run.extent
+            for run in tile_runs
+            if _side_stride(run, materialized_side) != 0
+        )
+        materialize_calls = _materialization_vector_calls(
+            tile_runs, materialized_side
+        )
+        tile_count = total // tile_elements
+        input_bytes = _align_up(tile_elements * type_size, 32)
+        output_bytes = _align_up(tile_elements, 32)
+        mask_bytes = _align_up(math.ceil(tile_elements / 8), 32)
+        select_bytes = _align_up(tile_elements * 2, 32)
+        materialization_bytes = input_bytes
+        peak_ub_bytes = (
+            2 * input_bytes
+            + output_bytes
+            + mask_bytes
+            + 2 * select_bytes
+        )
+        mte2_per_tile = 1 + int(unique_elements > 1)
+        mte2_calls = tile_count * mte2_per_tile
+        scalar_element_loads = tile_count if unique_elements == 1 else 0
+        scalar_gm_read_bytes = scalar_element_loads * type_size
+        mte2_bytes = tile_count * (
+            tile_elements * type_size
+            + (unique_elements * type_size if unique_elements > 1 else 0)
+        )
+        compare_calls = tile_count
+        mte3_calls = tile_count
+        mte3_bytes = total
+        total_materialize_calls = tile_count * materialize_calls
+        estimated_issue_count = (
+            mte2_calls
+            + compare_calls
+            + mte3_calls
+            + total_materialize_calls
+            + scalar_element_loads
+        )
+        minimum, maximum = _balanced_work_range(
+            tile_count, available_cores
+        )
+        rejection_reasons: list[str] = []
+        if peak_ub_bytes > UB_LIMIT_BYTES:
+            rejection_reasons.append("ub-budget")
+        # More than eight expansion calls per output tile usually describes a
+        # scalar strip or alternating gather, not the cheap repeated-block
+        # materialization this policy is intended to test first.
+        if materialize_calls > 8:
+            rejection_reasons.append("materialization-too-fragmented")
+        if (
+            current_issue_count is not None
+            and estimated_issue_count >= current_issue_count
+        ):
+            rejection_reasons.append("no-estimated-issue-reduction")
+
+        reduction = None
+        if current_issue_count:
+            reduction = 1.0 - estimated_issue_count / current_issue_count
+        candidates.append(
+            {
+                "policy": (
+                    f"MATERIALIZED_PERIOD_{materialized_side.upper()}"
+                ),
+                "run_begin": begin,
+                "run_states": [run.state for run in tile_runs],
+                "tile_elements": tile_elements,
+                "tile_count": tile_count,
+                "materialized_side": materialized_side,
+                "materialized_unique_elements": unique_elements,
+                "materialization_vector_calls_per_tile": materialize_calls,
+                "mte2_calls": mte2_calls,
+                "mte2_bytes": mte2_bytes,
+                "scalar_element_loads": scalar_element_loads,
+                "scalar_gm_read_bytes": scalar_gm_read_bytes,
+                "vector_compare_calls": compare_calls,
+                "vector_materialization_calls": total_materialize_calls,
+                "mte3_calls": mte3_calls,
+                "mte3_bytes": mte3_bytes,
+                "ub_materialization_bytes": materialization_bytes,
+                "estimated_peak_ub_bytes": peak_ub_bytes,
+                "work_units": tile_count,
+                "work_units_per_core_min": minimum,
+                "work_units_per_core_max": maximum,
+                "estimated_issue_count": estimated_issue_count,
+                "estimated_issue_reduction_ratio": reduction,
+                "eligible": not rejection_reasons,
+                "rejection_reasons": rejection_reasons,
+                "estimate_scope": "source-level API calls",
+            }
+        )
+    return candidates
 
 
 def build_pattern_report(
@@ -605,6 +1001,48 @@ def build_pattern_report(
                 configured_batch_rows,
             )
 
+    raw_rank = max(len(self_shape), len(other_shape))
+    current_cpp_rank_supported = raw_rank <= MAX_DIMS
+    current_key = key if current_cpp_rank_supported else None
+    runs = normalized_broadcast_runs(output, self_stride, other_stride)
+    current_cost = _estimate_current_policy(
+        key=current_key,
+        total=total,
+        tile_length=tile_length,
+        block_count=block_count,
+        segment_count=segment_count,
+        batch_rows=selected_batch_rows,
+        type_size=type_size,
+        metadata=metadata,
+    )
+    materialized_candidates = _materialized_period_candidates(
+        runs,
+        total=total,
+        type_size=type_size,
+        available_cores=available_cores,
+        current_issue_count=(
+            current_cost["estimated_issue_count"]
+            if current_cost is not None
+            else None
+        ),
+    )
+    eligible_candidates = [
+        candidate
+        for candidate in materialized_candidates
+        if candidate["eligible"]
+    ]
+    selected_candidate = min(
+        eligible_candidates,
+        key=lambda candidate: candidate["estimated_issue_count"],
+        default=None,
+    )
+    if selected_candidate is not None:
+        candidate_policy = selected_candidate["policy"]
+    elif current_cpp_rank_supported:
+        candidate_policy = _current_policy_name(current_key)
+    else:
+        candidate_policy = f"FUTURE_NORMALIZED_{_current_policy_name(key)}"
+
     report: dict[str, Any] = {
         "dtype": dtype,
         "type_size": type_size,
@@ -616,9 +1054,17 @@ def build_pattern_report(
         "axis_stride_pattern": axis_stride_pattern(
             output, self_stride, other_stride
         ),
+        "raw_rank": raw_rank,
+        "normalized_run_count": len(runs),
+        "broadcast_runs": [asdict(run) for run in runs],
         "coalesced_axes": coalesced_axes(output, self_stride, other_stride),
         "pattern": pattern,
-        "tiling_key": key,
+        "tiling_key": current_key,
+        "current_cpp_rank_supported": current_cpp_rank_supported,
+        "current_policy": _current_policy_name(current_key),
+        "candidate_policy": candidate_policy,
+        "current_cost": current_cost,
+        "candidate_costs": materialized_candidates,
         "total_length": total,
         "tile_length": tile_length,
         "block_dim": block_count,

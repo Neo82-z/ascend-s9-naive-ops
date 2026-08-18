@@ -56,9 +56,22 @@ Task 门槛失败被删除；数据与流水解释仍归档在
 
 ```bash
 python3 scripts/report-greater-pattern.py \
-  --self-shape 2024,30,1 \
-  --other-shape 1,30,100 \
+  --self-shape 2024,30,100 \
+  --other-shape 2024,1,100 \
   --dtype float16 \
+  --double-buffer \
+  --format summary
+```
+
+报告将原始 rank 压缩为带 `VV/VB/BV` 状态的连续 BroadcastRun，并分别
+列出当前 key 与候选 period-materialization policy 的源码级 MTE2/Vector/
+MTE3 调用数、搬运字节、UB 预算和 work-unit；这些是 Host 决策模型，不是
+硬件指令计数。一次生成主要 shape class 的 JSON/CSV：
+
+```bash
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+python3 scripts/report-greater-policy-suite.py \
+  --output-dir "profiles/greater/layout-policy-${stamp}" \
   --double-buffer
 ```
 

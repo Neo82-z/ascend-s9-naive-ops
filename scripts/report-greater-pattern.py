@@ -35,7 +35,59 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--cores", type=int, default=40)
     parser.add_argument("--batch-rows", type=int, choices=(1, 4, 8), default=8)
     parser.add_argument("--double-buffer", action="store_true")
+    parser.add_argument(
+        "--format", choices=("json", "summary"), default="json"
+    )
     return parser.parse_args()
+
+
+def print_summary(report: dict) -> None:
+    runs = " | ".join(
+        f"{run['state']}:{run['extent']}"
+        for run in report["broadcast_runs"]
+    ) or "identity"
+    print(
+        f"raw_rank={report['raw_rank']} "
+        f"normalized_run_count={report['normalized_run_count']}"
+    )
+    print(f"runs={runs}")
+    print(
+        f"current_key={report['tiling_key']} "
+        f"current_policy={report['current_policy']}"
+    )
+    current = report["current_cost"]
+    if current is not None:
+        print(
+            "current_cost="
+            f"mte2_calls:{current['mte2_calls']},"
+            f"vector_calls:{current['vector_calls']},"
+            f"mte3_calls:{current['mte3_calls']},"
+            f"mte2_bytes:{current['mte2_bytes']},"
+            f"mte3_bytes:{current['mte3_bytes']},"
+            f"work_units:{current['work_units']},"
+            f"per_core:{current['work_units_per_core_min']}.."
+            f"{current['work_units_per_core_max']}"
+        )
+    print(f"candidate_policy={report['candidate_policy']}")
+    for candidate in report["candidate_costs"]:
+        status = "eligible" if candidate["eligible"] else "rejected"
+        print(
+            f"candidate={candidate['policy']} status={status} "
+            f"runs={','.join(candidate['run_states'])} "
+            f"tile={candidate['tile_elements']} "
+            f"mte2_calls={candidate['mte2_calls']} "
+            f"vector_compare_calls={candidate['vector_compare_calls']} "
+            f"vector_materialization_calls="
+            f"{candidate['vector_materialization_calls']} "
+            f"mte3_calls={candidate['mte3_calls']} "
+            f"ub_materialization_bytes="
+            f"{candidate['ub_materialization_bytes']} "
+            f"peak_ub_bytes={candidate['estimated_peak_ub_bytes']} "
+            f"work_units={candidate['work_units']} "
+            f"per_core={candidate['work_units_per_core_min']}.."
+            f"{candidate['work_units_per_core_max']} "
+            f"rejections={','.join(candidate['rejection_reasons']) or 'none'}"
+        )
 
 
 def main() -> int:
@@ -50,7 +102,10 @@ def main() -> int:
         configured_batch_rows=args.batch_rows,
         double_buffer_enabled=args.double_buffer,
     )
-    print(json.dumps(report, indent=2, sort_keys=True))
+    if args.format == "summary":
+        print_summary(report)
+    else:
+        print(json.dumps(report, indent=2, sort_keys=True))
     return 0
 
 

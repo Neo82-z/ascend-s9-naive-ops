@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Regression tests for the Host-only Greater layout-policy reporter."""
+
+from __future__ import annotations
+
+import unittest
+
+from operators.greater.pattern_model import build_pattern_report
+
+
+class PatternModelTests(unittest.TestCase):
+    def test_middle_axis_reports_materialized_period_candidate(self) -> None:
+        report = build_pattern_report(
+            (2024, 30, 100),
+            (2024, 1, 100),
+            "float16",
+            double_buffer_enabled=True,
+        )
+
+        self.assertEqual(report["raw_rank"], 3)
+        self.assertEqual(report["normalized_run_count"], 3)
+        self.assertEqual(
+            [
+                (run["state"], run["extent"])
+                for run in report["broadcast_runs"]
+            ],
+            [("VV", 2024), ("VB", 30), ("VV", 100)],
+        )
+        self.assertEqual(report["tiling_key"], 11)
+        self.assertEqual(
+            report["candidate_policy"], "MATERIALIZED_PERIOD_OTHER"
+        )
+
+        eligible = [
+            candidate
+            for candidate in report["candidate_costs"]
+            if candidate["eligible"]
+        ]
+        self.assertEqual(len(eligible), 1)
+        candidate = eligible[0]
+        self.assertEqual(candidate["run_states"], ["VB", "VV"])
+        self.assertEqual(candidate["tile_elements"], 3000)
+        self.assertEqual(candidate["materialized_unique_elements"], 100)
+        self.assertEqual(candidate["work_units"], 2024)
+        self.assertLessEqual(candidate["estimated_peak_ub_bytes"], 128 * 1024)
+        self.assertGreater(candidate["estimated_issue_reduction_ratio"], 0.70)
+
+    def test_middle_axis_operand_order_only_changes_policy_side(self) -> None:
+        report = build_pattern_report(
+            (2024, 1, 100),
+            (2024, 30, 100),
+            "float16",
+            double_buffer_enabled=True,
+        )
+
+        self.assertEqual(
+            [run["state"] for run in report["broadcast_runs"]],
+            ["VV", "BV", "VV"],
+        )
+        self.assertEqual(report["tiling_key"], 10)
+        self.assertEqual(
+            report["candidate_policy"], "MATERIALIZED_PERIOD_SELF"
+        )
+
+    def test_dense_rank_six_coalesces_to_one_run(self) -> None:
+        shape = (2, 3, 4, 5, 100, 100)
+        report = build_pattern_report(shape, shape, "float16")
+
+        self.assertEqual(report["raw_rank"], 6)
+        self.assertEqual(report["normalized_run_count"], 1)
+        self.assertEqual(
+            (report["broadcast_runs"][0]["state"],
+             report["broadcast_runs"][0]["extent"]),
+            ("VV", 1_200_000),
+        )
+
+    def test_rank_eight_alternating_keeps_eight_layout_runs(self) -> None:
+        report = build_pattern_report(
+            (2, 1, 2, 1, 2, 1, 2, 1),
+            (1, 3, 1, 3, 1, 3, 1, 3),
+            "float16",
+        )
+
+        self.assertEqual(report["raw_rank"], 8)
+        self.assertEqual(report["normalized_run_count"], 8)
+        self.assertEqual(
+            [run["state"] for run in report["broadcast_runs"]],
+            ["VB", "BV", "VB", "BV", "VB", "BV", "VB", "BV"],
+        )
+
+    def test_reporter_normalizes_rank_above_current_cpp_limit(self) -> None:
+        shape = (2, 1, 1, 1, 1, 1, 1, 1, 1)
+        report = build_pattern_report(shape, shape, "float16")
+
+        self.assertEqual(report["raw_rank"], 9)
+        self.assertEqual(report["normalized_run_count"], 1)
+        self.assertFalse(report["current_cpp_rank_supported"])
+        self.assertIsNone(report["tiling_key"])
+        self.assertEqual(
+            report["candidate_policy"], "FUTURE_NORMALIZED_CONTIGUOUS"
+        )
+
+    def test_scalar_strip_is_not_mislabeled_as_cheap_repeat_block(self) -> None:
+        report = build_pattern_report(
+            (2024, 30, 1),
+            (1, 30, 100),
+            "float16",
+            double_buffer_enabled=True,
+        )
+
+        self.assertEqual(report["candidate_policy"], "INNER_RUN_ROW_PERIOD")
+        self.assertEqual(len(report["candidate_costs"]), 1)
+        self.assertIn(
+            "materialization-too-fragmented",
+            report["candidate_costs"][0]["rejection_reasons"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -543,6 +543,30 @@ device correctness 或性能结论。完成上述显式结构后 kernel 为 1991
 上一提交的 1993 行继续小幅下降；这不是性能指标，只用于防止架构层再次靠
 复制代码膨胀。
 
+2026-08-18 在不修改 C++ tiler、kernel、tiling key 或 public ABI 的前提下，
+Host-only pattern reporter 增加 `BroadcastRun` layout IR 和保守成本模型。
+它先右对齐 shape/effective stride、删除 size-1 轴，再仅在两侧分别满足
+`stride=0` 广播连续或 `outerStride=innerStride*innerExtent` 物理连续时合并
+相邻同状态 `VV/VB/BV` 轴。模型可以处理 raw rank 大于当前 C++ 上限的 shape，
+但会同时明确标记 production Host 仍将其拒绝，不能把模型可表达性误记为
+device correctness。
+
+对 `2024x30x100` middle-axis 两个方向，当前模型保持 key11/key10，并得到
+`VV|VB|VV` / `VV|BV|VV` 三个 run；从后两个 run 形成 3000 元素 period 时，
+候选 `MATERIALIZED_PERIOD_OTHER/SELF` 的单 slot 保守 UB 估算分别为
+`27456B`，40 核 work-unit 从当前二维 row batch 的约 `202..203/core`
+降为 `50..51/core`。源码级 API issue 估算从 `79000` 降为 `18216`；这只是
+用于决定是否值得写实验 kernel，未包含真实指令展开、UB Copy 吞吐和同步
+代价，不构成速度提升结论。scalar-strip 的 materialization 每 period 估算
+需要 30 次展开，因 `materialization-too-fragmented` 被门禁拒绝，避免重新
+包装已经失败的 key12/13 实验。
+
+`scripts/report-greater-policy-suite.py` 固定输出主要 layout class 的完整 JSON
+和一行一 probe 的 CSV。只有当 production C++ Host 与 reporter 对同一 probe
+给出相同 key，并且真机 profile 证明 materialized candidate 同时降低 Task
+及相应流水事务后，才把该 Policy 实现进单文件 kernel；实现采用显式 C++
+Policy/Iterator/Mainloop/Epilogue 模板，不采用 SegmentReduceGrad 式宏组合。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
