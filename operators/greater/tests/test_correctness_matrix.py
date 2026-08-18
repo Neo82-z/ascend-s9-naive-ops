@@ -183,9 +183,9 @@ LARGE_CASES = (
     MatrixCase("large-row-broadcast", (2024, 3000), (3000,)),
     MatrixCase("large-scalar-broadcast", (2024, 3000), ()),
     MatrixCase("large-two-sided-broadcast", (2024, 1), (1, 3000)),
-    # Non-32B compact repeats must remain on key 11/10 even when the independent
-    # whole-period experiment is ON.  These are direct regressions for the
-    # CANN Broadcast<T,2,0> source-inner-span contract.
+    # Non-32B compact repeats use key17/16's padded UB rows when the independent
+    # whole-period experiment is ON.  OFF retains key11/10.  These are direct
+    # regressions for the CANN Broadcast<T,2,0> source-inner-span contract.
     MatrixCase(
         "double-buffer-reuse-other", (32, 8, 17), (32, 1, 17)
     ),

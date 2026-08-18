@@ -9,7 +9,7 @@ from operators.greater.pattern_model import build_pattern_report
 
 
 class PatternModelTests(unittest.TestCase):
-    def test_unaligned_middle_axis_rejects_materialized_period(self) -> None:
+    def test_unaligned_middle_axis_uses_padded_materialized_period(self) -> None:
         report = build_pattern_report(
             (2024, 30, 100),
             (2024, 1, 100),
@@ -27,8 +27,10 @@ class PatternModelTests(unittest.TestCase):
             [("VV", 2024), ("VB", 30), ("VV", 100)],
         )
         self.assertEqual(report["tiling_key"], 11)
-        self.assertEqual(report["candidate_policy"],
-                         "INNER_RUN_REUSED_OTHER_PIPELINE")
+        self.assertEqual(
+            report["candidate_policy"],
+            "PADDED_MATERIALIZED_PERIOD_OTHER",
+        )
 
         suffix_candidates = [
             candidate
@@ -37,19 +39,17 @@ class PatternModelTests(unittest.TestCase):
         ]
         self.assertEqual(len(suffix_candidates), 1)
         candidate = suffix_candidates[0]
-        self.assertFalse(candidate["eligible"])
+        self.assertTrue(candidate["eligible"])
         self.assertEqual(candidate["run_states"], ["VB", "VV"])
         self.assertEqual(candidate["tile_elements"], 3000)
-        self.assertEqual(candidate["aligned_tile_elements"], 3072)
+        self.assertEqual(candidate["aligned_tile_elements"], 3840)
         self.assertEqual(candidate["materialized_unique_elements"], 100)
+        self.assertTrue(candidate["uses_padded_rows"])
+        self.assertEqual(candidate["padded_repeat_elements"], 128)
         self.assertEqual(candidate["work_units"], 2024)
-        self.assertEqual(candidate["estimated_peak_ub_bytes"], 34176)
-        self.assertIn(
-            "broadcast-inner-span-not-32b-aligned",
-            candidate["rejection_reasons"],
-        )
+        self.assertEqual(candidate["estimated_peak_ub_bytes"], 42720)
 
-    def test_unaligned_middle_axis_operand_order_also_rejects(self) -> None:
+    def test_unaligned_middle_axis_operand_order_changes_padded_side(self) -> None:
         report = build_pattern_report(
             (2024, 1, 100),
             (2024, 30, 100),
@@ -64,8 +64,67 @@ class PatternModelTests(unittest.TestCase):
         self.assertEqual(report["tiling_key"], 10)
         self.assertEqual(
             report["candidate_policy"],
-            "INNER_RUN_REUSED_SELF_PIPELINE",
+            "PADDED_MATERIALIZED_PERIOD_SELF",
         )
+
+    def test_small_unaligned_repeat_uses_safe_padded_execution_tile(self) -> None:
+        report = build_pattern_report(
+            (32, 8, 17),
+            (32, 1, 17),
+            "float16",
+            double_buffer_enabled=True,
+        )
+
+        self.assertEqual(
+            report["candidate_policy"],
+            "PADDED_MATERIALIZED_PERIOD_OTHER",
+        )
+        candidate = next(
+            candidate
+            for candidate in report["candidate_costs"]
+            if candidate["eligible"]
+        )
+        self.assertEqual(candidate["tile_elements"], 8 * 17)
+        self.assertEqual(candidate["padded_repeat_elements"], 128)
+        self.assertEqual(candidate["execution_tile_elements"], 8 * 128)
+
+        # Model the exact 2D MTE2/Vector/MTE3 layout contract: every valid GM
+        # coordinate maps once to row*pitch+column, while no UB-only tail is
+        # part of the packed output.
+        valid_ub_offsets = {
+            row * candidate["padded_repeat_elements"] + column
+            for row in range(8)
+            for column in range(17)
+        }
+        packed_output_offsets = {
+            row * 17 + column
+            for row in range(8)
+            for column in range(17)
+        }
+        self.assertEqual(len(valid_ub_offsets), 8 * 17)
+        self.assertEqual(packed_output_offsets, set(range(8 * 17)))
+        self.assertLess(max(valid_ub_offsets),
+                        candidate["execution_tile_elements"])
+
+    def test_fp32_unaligned_period_can_fall_back_on_ub_budget(self) -> None:
+        report = build_pattern_report(
+            (2024, 30, 100),
+            (2024, 1, 100),
+            "float32",
+            double_buffer_enabled=True,
+        )
+
+        self.assertEqual(
+            report["candidate_policy"],
+            "INNER_RUN_REUSED_OTHER_PIPELINE",
+        )
+        padded = next(
+            candidate
+            for candidate in report["candidate_costs"]
+            if candidate["run_states"] == ["VB", "VV"]
+        )
+        self.assertTrue(padded["uses_padded_rows"])
+        self.assertIn("ub-budget", padded["rejection_reasons"])
 
     def test_aligned_middle_axis_reports_materialized_period(self) -> None:
         report = build_pattern_report(
@@ -88,12 +147,9 @@ class PatternModelTests(unittest.TestCase):
         self.assertEqual(candidate["tile_elements"], 2880)
         self.assertEqual(candidate["aligned_tile_elements"], 2944)
         self.assertEqual(candidate["materialized_unique_elements"], 96)
+        self.assertFalse(candidate["uses_padded_rows"])
+        self.assertEqual(candidate["padded_repeat_elements"], 0)
         self.assertEqual(candidate["work_units"], 2024)
-        self.assertNotIn(
-            "broadcast-inner-span-not-32b-aligned",
-            candidate["rejection_reasons"],
-        )
-
     def test_repeat_alignment_is_dtype_dependent(self) -> None:
         fp16 = build_pattern_report(
             (2024, 30, 24),
@@ -108,8 +164,10 @@ class PatternModelTests(unittest.TestCase):
             double_buffer_enabled=True,
         )
 
-        self.assertNotEqual(fp16["candidate_policy"],
-                            "MATERIALIZED_PERIOD_OTHER")
+        self.assertEqual(
+            fp16["candidate_policy"],
+            "PADDED_MATERIALIZED_PERIOD_OTHER",
+        )
         self.assertEqual(fp32["candidate_policy"],
                          "MATERIALIZED_PERIOD_OTHER")
 

@@ -556,6 +556,10 @@ def _current_policy_name(key: int | None) -> str:
         9: "INNER_RUN_ROW_PERIOD",
         10: "INNER_RUN_REUSED_SELF_PIPELINE",
         11: "INNER_RUN_REUSED_OTHER_PIPELINE",
+        14: "MATERIALIZED_PERIOD_SELF",
+        15: "MATERIALIZED_PERIOD_OTHER",
+        16: "PADDED_MATERIALIZED_PERIOD_SELF",
+        17: "PADDED_MATERIALIZED_PERIOD_OTHER",
     }[key]
 
 
@@ -797,12 +801,25 @@ def _materialized_period_candidates(
             tile_runs, materialized_side
         )
         tile_count = total // tile_elements
+        repeat_factor = tile_elements // unique_elements
         vector_elements = VECTOR_BYTES // type_size
-        aligned_tile_elements = _align_up(tile_elements, vector_elements)
-        input_bytes = aligned_tile_elements * type_size
-        output_bytes = _align_up(aligned_tile_elements, 32)
-        mask_bytes = _align_up(math.ceil(aligned_tile_elements / 8), 32)
-        select_bytes = aligned_tile_elements * 2
+        uses_padded_rows = (unique_elements * type_size) % 32 != 0
+        padded_repeat_elements = (
+            _align_up(unique_elements, vector_elements)
+            if uses_padded_rows
+            else 0
+        )
+        execution_tile_elements = (
+            repeat_factor * padded_repeat_elements
+            if uses_padded_rows
+            else _align_up(tile_elements, vector_elements)
+        )
+        input_bytes = execution_tile_elements * type_size
+        output_bytes = _align_up(execution_tile_elements, 32)
+        mask_bytes = _align_up(
+            math.ceil(execution_tile_elements / 8), 32
+        )
+        select_bytes = execution_tile_elements * 2
         materialization_bytes = 2 * input_bytes
         peak_ub_bytes = (
             3 * input_bytes
@@ -853,14 +870,8 @@ def _materialized_period_candidates(
             rejection_reasons.append("contiguous-side-not-output-sized")
         if materialized_length != tile_count * unique_elements:
             rejection_reasons.append("materialized-side-not-period-dense")
-        # Mirror CANN 8.5 Broadcast<T, 2, 0>: srcShape[1] must span an
-        # integral number of 32-byte blocks.  Padding the UB allocation or the
-        # destination tile does not make a non-aligned logical source shape
-        # legal.
-        if (unique_elements * type_size) % 32 != 0:
-            rejection_reasons.append(
-                "broadcast-inner-span-not-32b-aligned"
-            )
+        if uses_padded_rows and repeat_factor > 0xFFFF:
+            rejection_reasons.append("padded-2d-block-count")
         if peak_ub_bytes > MATERIALIZED_KNOWN_UB_LIMIT_BYTES:
             rejection_reasons.append("ub-budget")
         # More than eight expansion calls per output tile usually describes a
@@ -868,7 +879,6 @@ def _materialized_period_candidates(
         # materialization this policy is intended to test first.
         if materialize_calls > 8:
             rejection_reasons.append("materialization-too-fragmented")
-        repeat_factor = tile_elements // unique_elements
         if materialize_calls + 4 >= 2 * repeat_factor:
             rejection_reasons.append("insufficient-repeat-factor-benefit")
         if (
@@ -890,12 +900,17 @@ def _materialized_period_candidates(
         candidates.append(
             {
                 "policy": (
-                    f"MATERIALIZED_PERIOD_{materialized_side.upper()}"
+                    f"PADDED_MATERIALIZED_PERIOD_{materialized_side.upper()}"
+                    if uses_padded_rows
+                    else f"MATERIALIZED_PERIOD_{materialized_side.upper()}"
                 ),
                 "run_begin": begin,
                 "run_states": [run.state for run in tile_runs],
                 "tile_elements": tile_elements,
-                "aligned_tile_elements": aligned_tile_elements,
+                "aligned_tile_elements": execution_tile_elements,
+                "execution_tile_elements": execution_tile_elements,
+                "uses_padded_rows": uses_padded_rows,
+                "padded_repeat_elements": padded_repeat_elements,
                 "tile_count": tile_count,
                 "materialized_side": materialized_side,
                 "materialized_unique_elements": unique_elements,

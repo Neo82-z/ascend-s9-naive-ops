@@ -101,6 +101,9 @@ CSV_FIELDS = (
     "candidate_mte3_calls",
     "candidate_ub_materialization_bytes",
     "candidate_peak_ub_bytes",
+    "candidate_execution_tile_elements",
+    "candidate_uses_padded_rows",
+    "candidate_padded_repeat_elements",
     "candidate_work_units",
     "candidate_work_units_per_core",
     "candidate_issue_reduction_ratio",
@@ -166,6 +169,15 @@ def csv_row(probe: PolicyProbe, report: dict) -> dict[str, object]:
         ),
         "candidate_peak_ub_bytes": candidate.get(
             "estimated_peak_ub_bytes", ""
+        ),
+        "candidate_execution_tile_elements": candidate.get(
+            "execution_tile_elements", ""
+        ),
+        "candidate_uses_padded_rows": candidate.get(
+            "uses_padded_rows", ""
+        ),
+        "candidate_padded_repeat_elements": candidate.get(
+            "padded_repeat_elements", ""
         ),
         "candidate_work_units": candidate.get("work_units", ""),
         "candidate_work_units_per_core": (

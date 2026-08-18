@@ -50,6 +50,32 @@ __aicore__ inline void RunGreaterCompileProbe(
             materializedOther.Run();
             return;
         }
+        if (totalCount == 2) {
+            tilingData.materializedPeriodLength = 4000;
+            tilingData.materializedRepeatLength = 100;
+            tilingData.materializedPeriodCount = 1;
+            tilingData.materializedPaddedRepeatLength = 128;
+            tilingData.tileLength = 5120;
+            using SelfPolicy = greater_kernel::KernelPolicy<
+                GreaterTilingKey::PADDED_MATERIALIZED_PERIOD_SELF>;
+            greater_kernel::KernelGreater<T, SelfPolicy> paddedSelf;
+            paddedSelf.Init(x, other, out, tilingData);
+            paddedSelf.Run();
+            return;
+        }
+        if (totalCount == 3) {
+            tilingData.materializedPeriodLength = 4000;
+            tilingData.materializedRepeatLength = 100;
+            tilingData.materializedPeriodCount = 1;
+            tilingData.materializedPaddedRepeatLength = 128;
+            tilingData.tileLength = 5120;
+            using OtherPolicy = greater_kernel::KernelPolicy<
+                GreaterTilingKey::PADDED_MATERIALIZED_PERIOD_OTHER>;
+            greater_kernel::KernelGreater<T, OtherPolicy> paddedOther;
+            paddedOther.Init(x, other, out, tilingData);
+            paddedOther.Run();
+            return;
+        }
     }
 
     greater_kernel::KernelGreater<T> op;

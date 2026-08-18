@@ -5,7 +5,7 @@ namespace greater_kernel {
 
 // 普通路径保持单 buffer。Host 只把满足复用、行数和 UB 门槛的流水
 // INNER_RUN 送到 key 10/11；对应 specialization 才为变化输入和输出
-// 分配两个 queue slot。key 14/15 是独立的单-buffer period materialization。
+// 分配两个 queue slot。key 14--17 是独立的单-buffer period materialization。
 constexpr uint32_t SINGLE_BUFFER = 1;
 constexpr uint32_t DOUBLE_BUFFER = 2;
 constexpr uint32_t UB_ALIGN_BYTES = 32;
@@ -72,7 +72,12 @@ template <GreaterTilingKey Key>
 struct KernelPolicy {
     static constexpr bool IS_MATERIALIZED_PERIOD =
         Key == GreaterTilingKey::MATERIALIZED_PERIOD_SELF ||
-        Key == GreaterTilingKey::MATERIALIZED_PERIOD_OTHER;
+        Key == GreaterTilingKey::MATERIALIZED_PERIOD_OTHER ||
+        Key == GreaterTilingKey::PADDED_MATERIALIZED_PERIOD_SELF ||
+        Key == GreaterTilingKey::PADDED_MATERIALIZED_PERIOD_OTHER;
+    static constexpr bool IS_PADDED_MATERIALIZED_PERIOD =
+        Key == GreaterTilingKey::PADDED_MATERIALIZED_PERIOD_SELF ||
+        Key == GreaterTilingKey::PADDED_MATERIALIZED_PERIOD_OTHER;
     static constexpr bool IS_INNER_RUN =
         Key == GreaterTilingKey::INNER_RUN ||
         Key == GreaterTilingKey::INNER_RUN_REUSED_SELF_PIPELINE ||
@@ -82,7 +87,8 @@ struct KernelPolicy {
         Key == GreaterTilingKey::OTHER_FLAT_REPEAT ||
         Key == GreaterTilingKey::OTHER_UNALIGNED_REPEAT ||
         Key == GreaterTilingKey::INNER_RUN_REUSED_OTHER_PIPELINE ||
-        Key == GreaterTilingKey::MATERIALIZED_PERIOD_OTHER;
+        Key == GreaterTilingKey::MATERIALIZED_PERIOD_OTHER ||
+        Key == GreaterTilingKey::PADDED_MATERIALIZED_PERIOD_OTHER;
     static constexpr KernelMetadata METADATA =
         Key == GreaterTilingKey::GENERAL_BROADCAST
         ? KernelMetadata::BROADCAST
@@ -192,11 +198,13 @@ struct MaterializedPeriodMetadata {
         repeatLength = static_cast<uint32_t>(
             tiling.materializedRepeatLength);
         periodCount = tiling.materializedPeriodCount;
+        paddedRepeatLength = tiling.materializedPaddedRepeatLength;
     }
 
     uint64_t periodCount = 0;
     uint32_t periodLength = 0;
     uint32_t repeatLength = 0;
+    uint32_t paddedRepeatLength = 0;
 };
 
 struct InnerRunPeriodWork {
@@ -473,6 +481,17 @@ static_assert(
     "materialized-period policies must remain single-buffered");
 static_assert(
     QueueConfiguration<KernelPolicy<
+        GreaterTilingKey::PADDED_MATERIALIZED_PERIOD_SELF>::PIPELINE>
+        ::SELF_DEPTH == SINGLE_BUFFER &&
+    QueueConfiguration<KernelPolicy<
+        GreaterTilingKey::PADDED_MATERIALIZED_PERIOD_SELF>::PIPELINE>
+        ::OTHER_DEPTH == SINGLE_BUFFER &&
+    QueueConfiguration<KernelPolicy<
+        GreaterTilingKey::PADDED_MATERIALIZED_PERIOD_SELF>::PIPELINE>
+        ::OUTPUT_DEPTH == SINGLE_BUFFER,
+    "padded materialized-period policies must remain single-buffered");
+static_assert(
+    QueueConfiguration<KernelPolicy<
         GreaterTilingKey::INNER_RUN_REUSED_SELF_PIPELINE>::PIPELINE>
         ::SELF_DEPTH == SINGLE_BUFFER &&
     QueueConfiguration<KernelPolicy<
@@ -542,14 +561,23 @@ public:
         uint32_t rowCount,
         uint32_t validLength)
     {
-        // VECOUT 中每行占 tileLength 字节；GM 中 bool 行紧密排列。
+        CopyRowsWithPitch(offset, rowCount, validLength, tileLength);
+    }
+
+    __aicore__ inline void CopyRowsWithPitch(
+        uint64_t offset,
+        uint32_t rowCount,
+        uint32_t validLength,
+        uint32_t sourceRowPitch)
+    {
+        // VECOUT 中每行占 sourceRowPitch 字节；GM 中 bool 行紧密排列。
         // srcStride 的单位是 32B block，blockLen 仍是实际输出字节数。
         AscendC::LocalTensor<uint8_t> outputLocal =
             outputQueue.template DeQue<uint8_t>();
         const uint32_t paddedRowBytes =
             AlignUp(validLength, UB_ALIGN_BYTES);
         const uint32_t sourceGapBlocks =
-            (tileLength - paddedRowBytes) / UB_ALIGN_BYTES;
+            (sourceRowPitch - paddedRowBytes) / UB_ALIGN_BYTES;
         AscendC::DataCopyExtParams copyParams{
             static_cast<uint16_t>(rowCount),
             validLength,
@@ -879,6 +907,52 @@ public:
         }
         // EnQue/DeQue establishes the MTE2 -> Vector dependency before the
         // caller broadcasts the compact repeat into a disjoint LocalTensor.
+        EnQuePair(local);
+    }
+
+    template <OperandSide MaterializedSide>
+    __aicore__ inline void LoadPaddedMaterializedPeriodPair(
+        uint64_t outputOffset,
+        uint64_t materializedOffset,
+        uint32_t repeatFactor,
+        uint32_t repeatLength,
+        uint32_t paddedRepeatLength)
+    {
+        // The compact side occupies only the first UB row.  Broadcast sees
+        // the full padded row shape, so its source-inner span is 32B aligned;
+        // values in the UB-only tail are intentionally unspecified and are
+        // never copied to GM.  The continuous side is transformed from packed
+        // GM rows into the same padded UB pitch by one 2D MTE2 operation.
+        LocalPair local = AllocPair();
+        AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
+        const AscendC::DataCopyExtParams repeatCopy =
+            OneBlockCopyParams(repeatLength);
+        const uint32_t blockBytes =
+            repeatLength * static_cast<uint32_t>(sizeof(T));
+        const uint32_t paddedBlockBytes =
+            AlignUp(blockBytes, UB_ALIGN_BYTES);
+        const uint32_t rowPitchBytes =
+            paddedRepeatLength * static_cast<uint32_t>(sizeof(T));
+        const uint32_t destinationGapBlocks =
+            (rowPitchBytes - paddedBlockBytes) / UB_ALIGN_BYTES;
+        const AscendC::DataCopyExtParams periodRowsCopy{
+            static_cast<uint16_t>(repeatFactor),
+            blockBytes,
+            0,
+            destinationGapBlocks,
+            0,
+        };
+        if constexpr (MaterializedSide == OperandSide::SELF) {
+            CopyPadded<OperandSide::SELF>(
+                local.self, materializedOffset, repeatCopy, padParams);
+            CopyPadded<OperandSide::OTHER>(
+                local.other, outputOffset, periodRowsCopy, padParams);
+        } else {
+            CopyPadded<OperandSide::SELF>(
+                local.self, outputOffset, periodRowsCopy, padParams);
+            CopyPadded<OperandSide::OTHER>(
+                local.other, materializedOffset, repeatCopy, padParams);
+        }
         EnQuePair(local);
     }
 
@@ -1454,39 +1528,54 @@ public:
             Policy::MAINLOOP == MainloopKind::INNER_RUN) {
             ProcessInnerRunBroadcast();
         } else {
-            this->template ProcessMaterializedPeriods<Policy::SIDE>();
+            this->template ProcessMaterializedPeriods<
+                Policy::SIDE,
+                Policy::IS_PADDED_MATERIALIZED_PERIOD>();
         }
     }
 
-    template <OperandSide MaterializedSide>
+    template <OperandSide MaterializedSide, bool PaddedRows>
     __aicore__ inline void ProcessMaterializedPeriods()
     {
         MaterializedPeriodWorkIterator workIterator;
         workIterator.Init(materializedPeriodMetadata);
         MaterializedPeriodWork work{};
         while (workIterator.Next(materializedPeriodMetadata, work)) {
-            inputTransport.template LoadMaterializedPeriodPair<
-                MaterializedSide>(
-                    work.outputOffset,
-                    work.materializedOffset,
-                    materializedPeriodMetadata.periodLength,
-                    materializedPeriodMetadata.repeatLength);
+            const uint32_t repeatFactor =
+                materializedPeriodMetadata.periodLength /
+                materializedPeriodMetadata.repeatLength;
+            if constexpr (PaddedRows) {
+                inputTransport.template LoadPaddedMaterializedPeriodPair<
+                    MaterializedSide>(
+                        work.outputOffset,
+                        work.materializedOffset,
+                        repeatFactor,
+                        materializedPeriodMetadata.repeatLength,
+                        materializedPeriodMetadata.paddedRepeatLength);
+            } else {
+                inputTransport.template LoadMaterializedPeriodPair<
+                    MaterializedSide>(
+                        work.outputOffset,
+                        work.materializedOffset,
+                        materializedPeriodMetadata.periodLength,
+                        materializedPeriodMetadata.repeatLength);
+            }
             AscendC::LocalTensor<T> selfLocal =
                 inputTransport.template DeQue<OperandSide::SELF>();
             AscendC::LocalTensor<T> otherLocal =
                 inputTransport.template DeQue<OperandSide::OTHER>();
             AscendC::LocalTensor<T> materializedLocal =
                 materializedPeriodBuffer.template Get<T>();
-            const uint32_t repeatFactor =
-                materializedPeriodMetadata.periodLength /
-                materializedPeriodMetadata.repeatLength;
+            const uint32_t broadcastRepeatLength = PaddedRows
+                ? materializedPeriodMetadata.paddedRepeatLength
+                : materializedPeriodMetadata.repeatLength;
             const uint32_t destinationShape[2] = {
                 repeatFactor,
-                materializedPeriodMetadata.repeatLength,
+                broadcastRepeatLength,
             };
             const uint32_t sourceShape[2] = {
                 1,
-                materializedPeriodMetadata.repeatLength,
+                broadcastRepeatLength,
             };
             if constexpr (MaterializedSide == OperandSide::SELF) {
                 AscendC::Broadcast<T, 2, 0>(
@@ -1507,9 +1596,17 @@ public:
             }
             inputTransport.template Free<OperandSide::SELF>(selfLocal);
             inputTransport.template Free<OperandSide::OTHER>(otherLocal);
-            outputTransport.Copy(
-                work.outputOffset,
-                materializedPeriodMetadata.periodLength);
+            if constexpr (PaddedRows) {
+                outputTransport.CopyRowsWithPitch(
+                    work.outputOffset,
+                    repeatFactor,
+                    materializedPeriodMetadata.repeatLength,
+                    materializedPeriodMetadata.paddedRepeatLength);
+            } else {
+                outputTransport.Copy(
+                    work.outputOffset,
+                    materializedPeriodMetadata.periodLength);
+            }
         }
     }
 
@@ -2113,7 +2210,7 @@ __aicore__ inline void RunGreaterKey(
     const GreaterTilingData &tilingData)
 {
     using Policy = KernelPolicy<Key>;
-    // key 10/11 与 14/15 只对拥有原生 FP16/FP32 Compare 路径的 dtype
+    // key 10/11 与 14--17 只对拥有原生 FP16/FP32 Compare 路径的 dtype
     // 生成。Host 也使用相同 gate；编译期条件避免 Bisheng 为其他 dtype
     // 实例化不支持的 pipeline/Broadcast 叶子。
     if constexpr (
@@ -2154,7 +2251,7 @@ extern "C" __global__ __aicore__ void greater(
     }
 
     // TILING_KEY_IS 需要编译期字面量；handler 模板集中维护 key 的初始化、
-    // queue 配置和执行函数，入口只保留 CANN 所需的十四个选择点。
+    // queue 配置和执行函数，入口只保留 CANN 所需的十六个选择点。
     GREATER_DISPATCH(0, CONTIGUOUS)
     GREATER_DISPATCH(1, ALIGNED_ONE_TILE)
     GREATER_DISPATCH(2, SELF_SCALAR)
@@ -2169,6 +2266,8 @@ extern "C" __global__ __aicore__ void greater(
     GREATER_DISPATCH(11, INNER_RUN_REUSED_OTHER_PIPELINE)
     GREATER_DISPATCH(14, MATERIALIZED_PERIOD_SELF)
     GREATER_DISPATCH(15, MATERIALIZED_PERIOD_OTHER)
+    GREATER_DISPATCH(16, PADDED_MATERIALIZED_PERIOD_SELF)
+    GREATER_DISPATCH(17, PADDED_MATERIALIZED_PERIOD_OTHER)
 
 #undef GREATER_DISPATCH
 }

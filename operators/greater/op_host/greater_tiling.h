@@ -23,6 +23,8 @@ enum class GreaterTilingKey : uint64_t {
     // values retired so archived traces cannot be mistaken for this policy.
     MATERIALIZED_PERIOD_SELF = 14,
     MATERIALIZED_PERIOD_OTHER = 15,
+    PADDED_MATERIALIZED_PERIOD_SELF = 16,
+    PADDED_MATERIALIZED_PERIOD_OTHER = 17,
 };
 
 struct GreaterTilingData {
@@ -69,6 +71,10 @@ struct GreaterTilingData {
     uint64_t materializedPeriodLength;
     uint64_t materializedRepeatLength;
     uint64_t materializedPeriodCount;
+    // 0 表示 key14/15 的 packed period；非零表示 key16/17 在 UB 中
+    // 使用的逐行 element pitch。GM 仍只搬 materializedRepeatLength 个
+    // 有效元素，padding 只存在于 UB。
+    uint32_t materializedPaddedRepeatLength;
     uint32_t innerRunPeriodAxis;
     uint32_t tileLength;
     uint32_t rank;

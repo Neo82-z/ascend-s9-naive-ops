@@ -524,14 +524,14 @@ elif [[ "${profile_suite}" == "double-buffer" ]]; then
   )
 elif [[ "${profile_suite}" == "materialized-period" ]]; then
   # The first pair has a 32B-aligned compact repeat and must switch from
-  # key11/10 to key15/14 when the feature is ON.  The repeat=100 pair is a
-  # fail-closed alignment control and must remain on key11/10 in both builds.
+  # key11/10 to packed key15/14 when the feature is ON.  The repeat=100 pair
+  # must switch to padded key17/16 without reading or writing UB padding in GM.
   # The final two-sided probe detects unrelated key9 drift.
   specs=(
     "fp16-materialized-aligned-other|middle-axis-aligned-2024x30x96|float16"
     "fp16-materialized-aligned-self|reverse-middle-axis-aligned-2024x30x96|float16"
-    "fp16-materialized-unaligned-control-other|middle-axis-2024x30x100|float16"
-    "fp16-materialized-unaligned-control-self|reverse-middle-axis-2024x30x100|float16"
+    "fp16-materialized-padded-other|middle-axis-2024x30x100|float16"
+    "fp16-materialized-padded-self|reverse-middle-axis-2024x30x100|float16"
     "fp16-materialized-key9-control|two-sided-2024x3000|float16"
   )
 fi

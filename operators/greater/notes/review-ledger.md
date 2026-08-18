@@ -581,6 +581,17 @@ SegmentReduceGrad 式宏组合。CANN compile、完整 matrix 和同环境 A/B �
 用于性能结论；后续先用 repeat=96 等合法布局验证 period 粒度本身，再决定
 是否值得单独实现 padded-period。
 
+非对齐支持随后被隔离为 key16/17，而没有放宽 key14/15 的 Broadcast 契约。
+Host 令 `paddedRepeatLength=AlignUp(repeatLength, 256B/typeSize)`，并只在
+`repeatFactor<=65535`、FP16/FP32、issue/并行度门禁和 64KiB 已知 UB 上界
+同时满足时选择 padded policy。Device 用一条二维 MTE2 把连续侧从 packed
+GM 行写入 padded UB pitch；compact 侧只搬一个有效 repeat，再以合法的 padded
+`srcShape[1]` 做 Broadcast；Compare 覆盖完整 padded period，二维 MTE3 只把
+每行有效 bool 字节压回连续 GM。UB tail 从不映射到 GM，因此不能用 padding
+读取越界来换对齐。该实现仍需 CANN compile probe、ON 完整 matrix 和
+OFF/ON `materialized-period` suite 验证，在此之前 key16/17 不构成正确性或
+性能结论。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

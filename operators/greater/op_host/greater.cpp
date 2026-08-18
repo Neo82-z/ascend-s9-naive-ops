@@ -702,6 +702,7 @@ bool ConfigureMaterializedPeriod(
         FALLBACK_BLOCK_DIM);
     uint64_t bestPeriodLength = 0;
     uint64_t bestRepeatLength = 0;
+    uint32_t bestPaddedRepeatLength = 0;
     bool bestMaterializedSelf = false;
 
     for (uint32_t begin = 0; begin < tiling.rank; ++begin) {
@@ -743,13 +744,14 @@ bool ConfigureMaterializedPeriod(
             continue;
         }
 
-        // CANN 8.5 Broadcast<T, 2, 0> 要求 srcShape[1] 对应的数据跨度
-        // 为 32B 的整数倍。tileLength/UB 分配对齐不能替代这个逻辑 shape
-        // 契约；例如 FP16 repeat=17/100 分别是 34B/200B，虽然目标 period
-        // 可以按 Vector 粒度补齐，Broadcast 仍不允许执行。非对齐 repeat
-        // 必须保守回退到已验证的 INNER_RUN，而不能依赖未定义的 API 行为。
         const uint64_t repeatBytes = repeatLength * typeSize;
-        if (repeatBytes % DATA_COPY_ALIGN_BYTES != 0) {
+        const bool needsPaddedRows =
+            repeatBytes % DATA_COPY_ALIGN_BYTES != 0;
+        const uint64_t repeatFactor = periodLength / repeatLength;
+        // Padded policy uses one 2D DataCopyPad block per repeated row in
+        // both MTE2 and MTE3; blockCount is uint16_t on dav-c220.
+        if (needsPaddedRows &&
+            repeatFactor > std::numeric_limits<uint16_t>::max()) {
             continue;
         }
 
@@ -768,7 +770,6 @@ bool ConfigureMaterializedPeriod(
             continue;
         }
 
-        const uint64_t repeatFactor = periodLength / repeatLength;
         const uint32_t expansionCalls = CeilLog2(repeatFactor);
         // 与现有逐 row mainloop 相比，候选至少要在源码级 API issue
         // 模型中有净减少；小 repeat factor 不为粗粒度改写承担风险。
@@ -800,17 +801,30 @@ bool ConfigureMaterializedPeriod(
             continue;
         }
 
-        const uint64_t alignedPeriodLength =
-            AlignUp(periodLength, vectorElements);
-        if (alignedPeriodLength > std::numeric_limits<uint32_t>::max() ||
+        const uint64_t paddedRepeatLength = needsPaddedRows
+            ? AlignUp(repeatLength, vectorElements)
+            : 0;
+        uint64_t executionPeriodLength = 0;
+        if (needsPaddedRows) {
+            if (!MultiplyWithoutOverflow(
+                    paddedRepeatLength,
+                    repeatFactor,
+                    executionPeriodLength)) {
+                continue;
+            }
+        } else {
+            executionPeriodLength = AlignUp(periodLength, vectorElements);
+        }
+        if (executionPeriodLength > std::numeric_limits<uint32_t>::max() ||
             EstimateMaterializedPeriodUbBytes(
-                static_cast<uint32_t>(alignedPeriodLength), typeSize) >
+                static_cast<uint32_t>(executionPeriodLength), typeSize) >
                 MATERIALIZED_PERIOD_KNOWN_UB_LIMIT) {
             continue;
         }
 
         bestPeriodLength = periodLength;
         bestRepeatLength = repeatLength;
+        bestPaddedRepeatLength = static_cast<uint32_t>(paddedRepeatLength);
         bestMaterializedSelf = materializedSelf;
     }
 
@@ -822,12 +836,24 @@ bool ConfigureMaterializedPeriod(
     tiling.materializedRepeatLength = bestRepeatLength;
     tiling.materializedPeriodCount =
         tiling.totalLength / bestPeriodLength;
-    tiling.tileLength = static_cast<uint32_t>(
-        AlignUp(bestPeriodLength, vectorElements));
+    tiling.materializedPaddedRepeatLength = bestPaddedRepeatLength;
+    const uint64_t bestRepeatFactor =
+        bestPeriodLength / bestRepeatLength;
+    tiling.tileLength = bestPaddedRepeatLength == 0
+        ? static_cast<uint32_t>(
+            AlignUp(bestPeriodLength, vectorElements))
+        : static_cast<uint32_t>(
+            bestRepeatFactor * bestPaddedRepeatLength);
     tiling.innerRunSegmentCount = 0;
-    key = bestMaterializedSelf
-        ? GreaterTilingKey::MATERIALIZED_PERIOD_SELF
-        : GreaterTilingKey::MATERIALIZED_PERIOD_OTHER;
+    if (bestPaddedRepeatLength == 0) {
+        key = bestMaterializedSelf
+            ? GreaterTilingKey::MATERIALIZED_PERIOD_SELF
+            : GreaterTilingKey::MATERIALIZED_PERIOD_OTHER;
+    } else {
+        key = bestMaterializedSelf
+            ? GreaterTilingKey::PADDED_MATERIALIZED_PERIOD_SELF
+            : GreaterTilingKey::PADDED_MATERIALIZED_PERIOD_OTHER;
+    }
     return true;
 }
 
