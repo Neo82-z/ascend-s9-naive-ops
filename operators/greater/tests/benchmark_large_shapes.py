@@ -111,6 +111,21 @@ CASES = {
             (2024, 30, 100),
             "inner-run(both-contiguous)",
         ),
+        # CANN 8.5 Broadcast<T,2,0> requires the compact inner span to be
+        # 32-byte aligned.  repeat=96 is legal for both FP16 and FP32 and is
+        # the isolated whole-period materialization performance probe.
+        BenchmarkCase(
+            "middle-axis-aligned-2024x30x96",
+            (2024, 30, 96),
+            (2024, 1, 96),
+            "materialized-period-other(aligned-repeat)",
+        ),
+        BenchmarkCase(
+            "reverse-middle-axis-aligned-2024x30x96",
+            (2024, 1, 96),
+            (2024, 30, 96),
+            "materialized-period-self(aligned-repeat)",
+        ),
         BenchmarkCase(
             "scalar-row-middle-2024x30x100",
             (2024, 30, 1),
@@ -235,6 +250,8 @@ CASE2_DIAGNOSTIC_CASES = (
     "reverse-column-2024x3000",
     "middle-axis-2024x30x100",
     "reverse-middle-axis-2024x30x100",
+    "middle-axis-aligned-2024x30x96",
+    "reverse-middle-axis-aligned-2024x30x96",
     "scalar-row-middle-2024x30x100",
     "reverse-scalar-row-middle-2024x30x100",
     "scalar-row-long-256x8x3000",

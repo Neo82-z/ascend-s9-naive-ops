@@ -37,6 +37,16 @@ SCORE_PROXIES = (
         (2024, 30, 100),
     ),
     PolicyProbe(
+        "middle-axis-aligned-materialized-other",
+        (2024, 30, 96),
+        (2024, 1, 96),
+    ),
+    PolicyProbe(
+        "middle-axis-aligned-materialized-self",
+        (2024, 1, 96),
+        (2024, 30, 96),
+    ),
+    PolicyProbe(
         "scalar-strip-self",
         (2024, 30, 1),
         (1, 30, 100),

@@ -31,6 +31,8 @@ y = x1 > x2
   长度、FP16/FP32、compact repeat 字节跨度满足 CANN `Broadcast<T,2,0>`
   的 32B 约束、已知 UB 不超过 64KiB 和 issue 模型均通过的布局；Device 用
   二维 `Broadcast` 在独立 TBuf 展开 repeat。默认 OFF，失败即回退 key 9--11。
+  `materialized-period` profile suite 使用 repeat=96 的合法 probe 测量
+  key11/10 → key15/14，并用 repeat=100 验证非对齐布局仍安全回退。
 - `TPipe` / `TQue` 管理 MTE2 → Vector → MTE3 依赖。
 - 逻辑尾块只访问有效 GM 字节，Vector 计算长度在 UB 内对齐到 256B。
 - 空 Tensor 在 kernel 分配 UB 或访问 GM 之前直接返回。

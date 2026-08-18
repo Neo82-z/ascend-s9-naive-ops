@@ -15,7 +15,7 @@ profile_protocol="greater-msprof-single-launch-v2"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--suite smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer]" \
+  echo "usage: $0 --case-dir PATH [--suite smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer|materialized-period]" \
     >&2
 }
 
@@ -59,7 +59,7 @@ if [[ -z "${expected_physical_soc}" ]]; then
   exit 2
 fi
 case "${profile_suite}" in
-  smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer) ;;
+  smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer|materialized-period) ;;
   *)
     usage
     exit 2
@@ -521,6 +521,18 @@ elif [[ "${profile_suite}" == "double-buffer" ]]; then
     "fp16-db-control-two-sided-3000|two-sided-2024x3000|float16"
     "fp16-db-control-reverse-3000|reverse-two-sided-2024x3000|float16"
     "fp16-db-control-3072|two-sided-2024x3072|float16"
+  )
+elif [[ "${profile_suite}" == "materialized-period" ]]; then
+  # The first pair has a 32B-aligned compact repeat and must switch from
+  # key11/10 to key15/14 when the feature is ON.  The repeat=100 pair is a
+  # fail-closed alignment control and must remain on key11/10 in both builds.
+  # The final two-sided probe detects unrelated key9 drift.
+  specs=(
+    "fp16-materialized-aligned-other|middle-axis-aligned-2024x30x96|float16"
+    "fp16-materialized-aligned-self|reverse-middle-axis-aligned-2024x30x96|float16"
+    "fp16-materialized-unaligned-control-other|middle-axis-2024x30x100|float16"
+    "fp16-materialized-unaligned-control-self|reverse-middle-axis-2024x30x100|float16"
+    "fp16-materialized-key9-control|two-sided-2024x3000|float16"
   )
 fi
 

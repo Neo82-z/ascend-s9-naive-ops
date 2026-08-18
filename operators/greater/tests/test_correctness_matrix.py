@@ -183,14 +183,28 @@ LARGE_CASES = (
     MatrixCase("large-row-broadcast", (2024, 3000), (3000,)),
     MatrixCase("large-scalar-broadcast", (2024, 3000), ()),
     MatrixCase("large-two-sided-broadcast", (2024, 1), (1, 3000)),
-    # FP16/FP32 select key 11/10 with DB ON, or key 15/14 when the independent
-    # whole-period experiment is ON. The shape is intentionally small but has
-    # period=8 and at least four rows per core under both dtype tile alignments.
+    # Non-32B compact repeats must remain on key 11/10 even when the independent
+    # whole-period experiment is ON.  These are direct regressions for the
+    # CANN Broadcast<T,2,0> source-inner-span contract.
     MatrixCase(
         "double-buffer-reuse-other", (32, 8, 17), (32, 1, 17)
     ),
     MatrixCase(
         "double-buffer-reuse-self", (32, 1, 17), (32, 8, 17)
+    ),
+    # repeat=96 is 32B aligned for FP16 and FP32.  With materialized-period ON
+    # these exercise key 15/14; OFF retains the key 11/10 baseline.
+    MatrixCase(
+        "materialized-period-aligned-other",
+        (32, 8, 96),
+        (32, 1, 96),
+        (torch.float16, torch.float32),
+    ),
+    MatrixCase(
+        "materialized-period-aligned-self",
+        (32, 1, 96),
+        (32, 8, 96),
+        (torch.float16, torch.float32),
     ),
     # key 10/11 period-tile executor: one full 8-row tile followed by
     # 5/6/7-row tails, plus a core partition that begins inside a period.
