@@ -138,9 +138,9 @@ CASES = {
             (2024, 30, 1),
             "inner-run(self-row-contiguous,other-scalar-strip)",
         ),
-        # Compact key-9 instruction-trace probes. Each of 40 AIVs receives 16
-        # logical rows. Keeping run=17 reduces simulator output by more than
-        # 500x relative to the 2024x30x100 performance probes.
+        # Compact key9/key18-19 instruction-trace probes. Keeping run=17
+        # reduces simulator output by more than 500x relative to the
+        # 2024x30x100 performance probes.
         BenchmarkCase(
             "inner-run-scalar-strip-self-period16",
             (40, 16, 1),

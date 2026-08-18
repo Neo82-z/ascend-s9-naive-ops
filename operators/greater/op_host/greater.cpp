@@ -18,6 +18,9 @@
 #ifndef ASCEND_S9_GREATER_MATERIALIZED_PERIOD
 #define ASCEND_S9_GREATER_MATERIALIZED_PERIOD 0
 #endif
+#ifndef ASCEND_S9_GREATER_CROSS_SCALAR_PERIOD
+#define ASCEND_S9_GREATER_CROSS_SCALAR_PERIOD 0
+#endif
 
 namespace {
 
@@ -44,6 +47,8 @@ constexpr bool INNER_RUN_DOUBLE_BUFFER_ENABLED =
     ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER != 0;
 constexpr bool MATERIALIZED_PERIOD_ENABLED =
     ASCEND_S9_GREATER_MATERIALIZED_PERIOD != 0;
+constexpr bool CROSS_SCALAR_PERIOD_ENABLED =
+    ASCEND_S9_GREATER_CROSS_SCALAR_PERIOD != 0;
 constexpr uint64_t INNER_RUN_FAST_PATH_UB_LIMIT = 128 * 1024;
 constexpr uint64_t INNER_RUN_FAST_PATH_MIN_ROWS = 4;
 constexpr uint32_t MATERIALIZED_PERIOD_MAX_EXPANSION_CALLS = 8;
@@ -201,6 +206,19 @@ uint32_t ConfigureMaterializedPeriodMultiCoreTiling(
     tiling.blockLength = 0;
     return static_cast<uint32_t>(std::max<uint64_t>(
         std::min<uint64_t>(tiling.materializedPeriodCount, availableAiv),
+        FALLBACK_BLOCK_DIM));
+}
+
+uint32_t ConfigureCrossScalarPeriodMultiCoreTiling(
+    gert::TilingContext *context,
+    GreaterTilingData &tiling)
+{
+    const uint32_t availableAiv = GetAvailableInnerRunAiv(context);
+    const uint64_t periodCount =
+        tiling.innerRunRowCount / tiling.innerRunPeriodRowCount;
+    tiling.blockLength = 0;
+    return static_cast<uint32_t>(std::max<uint64_t>(
+        std::min<uint64_t>(periodCount, availableAiv),
         FALLBACK_BLOCK_DIM));
 }
 
@@ -857,6 +875,146 @@ bool ConfigureMaterializedPeriod(
     return true;
 }
 
+uint64_t EstimateCrossScalarPeriodUbBytes(
+    const GreaterTilingData &tiling,
+    uint32_t typeSize,
+    uint64_t periodRows)
+{
+    // Both VECIN queues and VECOUT use one row-pitched period slot.  The
+    // scalar queue is intentionally sized like the dense queue so the common
+    // transport can keep one allocation contract; only its first periodRows
+    // elements are populated.  CompareScalar scratch is reused row by row.
+    const uint64_t inputRowBytes =
+        static_cast<uint64_t>(tiling.tileLength) * typeSize;
+    const uint64_t outputRowBytes =
+        AlignUp(tiling.tileLength, DATA_COPY_ALIGN_BYTES);
+    const uint64_t maskBytes = AlignUp(
+        CeilDiv(tiling.tileLength, 8), DATA_COPY_ALIGN_BYTES);
+    const uint64_t selectBytes =
+        static_cast<uint64_t>(tiling.tileLength) * sizeof(uint16_t);
+    return periodRows * (2 * inputRowBytes + outputRowBytes) +
+        maskBytes + 2 * selectBytes;
+}
+
+bool ConfigureCrossScalarPeriod(
+    gert::TilingContext *context,
+    GreaterTilingData &tiling,
+    ge::DataType dataType,
+    GreaterTilingKey &key)
+{
+    if (!CROSS_SCALAR_PERIOD_ENABLED ||
+        (dataType != ge::DT_FLOAT16 && dataType != ge::DT_FLOAT) ||
+        tiling.innerRunSegmentCount != 1 ||
+        tiling.innerRunPeriodRowCount < INNER_RUN_FAST_PATH_MIN_ROWS ||
+        tiling.innerRunPeriodRowCount >
+            std::numeric_limits<uint16_t>::max() ||
+        tiling.innerRunRowCount % tiling.innerRunPeriodRowCount != 0) {
+        return false;
+    }
+
+    const bool selfScalar =
+        tiling.selfInnerRunMode == INNER_RUN_SCALAR &&
+        tiling.otherInnerRunMode == INNER_RUN_CONTIGUOUS;
+    const bool otherScalar =
+        tiling.selfInnerRunMode == INNER_RUN_CONTIGUOUS &&
+        tiling.otherInnerRunMode == INNER_RUN_SCALAR;
+    if (selfScalar == otherScalar) {
+        return false;
+    }
+
+    // This key is deliberately narrower than the removed row-batch keys.
+    // One side must be a packed scalar strip, while the other is one packed
+    // dense [periodRows, runLength] matrix shared by every outer period.
+    // Exact input lengths prove that neither side has an unmodelled higher-
+    // dimensional broadcast or carry.
+    const uint64_t scalarStep = selfScalar
+        ? tiling.selfPeriodRowStep
+        : tiling.otherPeriodRowStep;
+    const uint64_t denseStep = selfScalar
+        ? tiling.otherPeriodRowStep
+        : tiling.selfPeriodRowStep;
+    if (scalarStep != 1 || denseStep != tiling.innerRunLength) {
+        return false;
+    }
+
+    const uint64_t periodRows = tiling.innerRunPeriodRowCount;
+    const uint64_t periodCount = tiling.innerRunRowCount / periodRows;
+    uint64_t denseLength = 0;
+    uint64_t scalarLength = 0;
+    if (!MultiplyWithoutOverflow(
+            periodRows, tiling.innerRunLength, denseLength) ||
+        !MultiplyWithoutOverflow(periodCount, periodRows, scalarLength)) {
+        return false;
+    }
+    const uint64_t actualScalarLength = selfScalar
+        ? tiling.selfLength
+        : tiling.otherLength;
+    const uint64_t actualDenseLength = selfScalar
+        ? tiling.otherLength
+        : tiling.selfLength;
+    if (actualScalarLength != scalarLength ||
+        actualDenseLength != denseLength) {
+        return false;
+    }
+
+    const uint64_t availableAiv = GetAvailableInnerRunAiv(context);
+    const uint64_t currentSizeLimitedCores = std::max<uint64_t>(
+        tiling.totalLength / tiling.tileLength, 1);
+    const uint64_t currentCoreCount = std::max<uint64_t>(
+        std::min<uint64_t>(
+            std::min<uint64_t>(
+                tiling.innerRunRowCount, currentSizeLimitedCores),
+            availableAiv),
+        FALLBACK_BLOCK_DIM);
+    const uint64_t candidateCoreCount = std::max<uint64_t>(
+        std::min<uint64_t>(periodCount, availableAiv),
+        FALLBACK_BLOCK_DIM);
+    uint64_t currentIssueCount = 0;
+    uint64_t candidateIssueCount = 0;
+    // key9 issues one MTE2, one scalar GM read, one CompareScalar and one
+    // MTE3 per row.  The candidate adds one dense-period MTE2 per active core,
+    // then one scalar-strip MTE2 and one MTE3 per period while retaining the
+    // same row-wise CompareScalar count.
+    if (!MultiplyWithoutOverflow(
+            tiling.innerRunRowCount, 4, currentIssueCount) ||
+        !MultiplyWithoutOverflow(periodCount, 2, candidateIssueCount) ||
+        candidateIssueCount >
+            std::numeric_limits<uint64_t>::max() -
+                tiling.innerRunRowCount) {
+        return false;
+    }
+    candidateIssueCount += tiling.innerRunRowCount;
+    if (candidateIssueCount >
+        std::numeric_limits<uint64_t>::max() - candidateCoreCount) {
+        return false;
+    }
+    candidateIssueCount += candidateCoreCount;
+    if (CeilDiv(candidateIssueCount, candidateCoreCount) >=
+        CeilDiv(currentIssueCount, currentCoreCount)) {
+        return false;
+    }
+
+    const uint32_t typeSize = TypeSize(dataType);
+    uint64_t executionPeriodElements = 0;
+    if (typeSize == 0 ||
+        !MultiplyWithoutOverflow(
+            periodRows, tiling.tileLength, executionPeriodElements) ||
+        executionPeriodElements >
+            std::numeric_limits<uint32_t>::max() / typeSize ||
+        executionPeriodElements > std::numeric_limits<uint32_t>::max() ||
+        EstimateCrossScalarPeriodUbBytes(
+            tiling, typeSize, periodRows) >
+            INNER_RUN_FAST_PATH_UB_LIMIT) {
+        return false;
+    }
+
+    tiling.innerRunBatchRowCount = static_cast<uint32_t>(periodRows);
+    key = selfScalar
+        ? GreaterTilingKey::CROSS_PERIOD_SELF_SCALAR
+        : GreaterTilingKey::CROSS_PERIOD_OTHER_SCALAR;
+    return true;
+}
+
 uint64_t EstimateInnerRunDoubleBufferUbBytes(
     const GreaterTilingData &tiling,
     uint32_t typeSize,
@@ -1089,16 +1247,28 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         pattern == BroadcastPattern::INNER_RUN &&
         ConfigureMaterializedPeriod(
             context, *tiling, selfType, materializedKey);
+    GreaterTilingKey crossScalarPeriodKey =
+        GreaterTilingKey::CROSS_PERIOD_SELF_SCALAR;
+    const bool useCrossScalarPeriod =
+        !useMaterializedPeriod &&
+        pattern == BroadcastPattern::INNER_RUN &&
+        ConfigureCrossScalarPeriod(
+            context, *tiling, selfType, crossScalarPeriodKey);
     const uint32_t blockDim = useMaterializedPeriod
         ? ConfigureMaterializedPeriodMultiCoreTiling(context, *tiling)
-        : (pattern == BroadcastPattern::INNER_RUN
-            ? ConfigureInnerRunMultiCoreTiling(context, *tiling)
-            : ConfigureMultiCoreTiling(context, *tiling, vectorElements));
+        : (useCrossScalarPeriod
+            ? ConfigureCrossScalarPeriodMultiCoreTiling(context, *tiling)
+            : (pattern == BroadcastPattern::INNER_RUN
+                ? ConfigureInnerRunMultiCoreTiling(context, *tiling)
+                : ConfigureMultiCoreTiling(
+                    context, *tiling, vectorElements)));
     const uint64_t tilingKey = useMaterializedPeriod
         ? KeyValue(materializedKey)
-        : (pattern == BroadcastPattern::INNER_RUN
-            ? GetInnerRunTilingKey(*tiling, selfType, blockDim)
-            : GetTilingKey(pattern, useAlignedOneTile));
+        : (useCrossScalarPeriod
+            ? KeyValue(crossScalarPeriodKey)
+            : (pattern == BroadcastPattern::INNER_RUN
+                ? GetInnerRunTilingKey(*tiling, selfType, blockDim)
+                : GetTilingKey(pattern, useAlignedOneTile)));
     context->SetTilingKey(tilingKey);
     context->SetBlockDim(blockDim);
     size_t *workspaceSizes = context->GetWorkspaceSizes(1);

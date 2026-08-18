@@ -592,6 +592,20 @@ GM 行写入 padded UB pitch；compact 侧只搬一个有效 repeat，再以合�
 OFF/ON `materialized-period` suite 验证，在此之前 key16/17 不构成正确性或
 性能结论。
 
+2026-08-18 新增默认关闭的 key18/19 cross-scalar-period 实验，目标是
+`(M,R,1) <-> (1,R,N)` 这一仍停留在 key9 的严格 layout class，而不是恢复
+已拒绝的 key12/13 逐批实现。Host 只接受单 segment FP16/FP32、scalar
+`rowStep=1`、dense `rowStep=innerRunLength`、scalar 输入长度精确为
+`periodCount*periodRows`、dense 输入长度精确为 `periodRows*innerRunLength` 的
+布局；同时门禁二维 DMA block count、uint32 queue 大小、128KiB UB 和相对
+key9 的每核源码级 issue。Device 按完整 `[R,N]` period 分核：dense period
+每核只搬一次并常驻 UB，每个 outer period 只搬一次 packed scalar strip，逐行
+执行 CompareScalar，并以一次二维 MTE3 写回。目标 `2024x30x100` 的 Host
+模型从 key9 的 `60720/60720` 次 MTE2/MTE3 估算为 `2064/2024` 次；Compare
+仍为 60720 次。`256x8x3000` 因 UB 门禁继续回退 key9。该实现当前只有本地
+Host 模型、metadata 和 shell 静态证据，CANN compile、ON/OFF 完整 matrix、
+正反序 profile 和 instruction trace 均未完成，不构成正确性或性能结论。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
