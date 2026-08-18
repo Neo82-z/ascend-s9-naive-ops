@@ -853,6 +853,14 @@ def _materialized_period_candidates(
             rejection_reasons.append("contiguous-side-not-output-sized")
         if materialized_length != tile_count * unique_elements:
             rejection_reasons.append("materialized-side-not-period-dense")
+        # Mirror CANN 8.5 Broadcast<T, 2, 0>: srcShape[1] must span an
+        # integral number of 32-byte blocks.  Padding the UB allocation or the
+        # destination tile does not make a non-aligned logical source shape
+        # legal.
+        if (unique_elements * type_size) % 32 != 0:
+            rejection_reasons.append(
+                "broadcast-inner-span-not-32b-aligned"
+            )
         if peak_ub_bytes > MATERIALIZED_KNOWN_UB_LIMIT_BYTES:
             rejection_reasons.append("ub-budget")
         # More than eight expansion calls per output tile usually describes a

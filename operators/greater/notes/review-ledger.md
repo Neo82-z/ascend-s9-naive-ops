@@ -573,6 +573,14 @@ Device 以完整 period 为 work unit，compact repeat 通过 CANN 二维 Broadc
 SegmentReduceGrad 式宏组合。CANN compile、完整 matrix 和同环境 A/B 尚未
 执行，因此当前只称为实验实现，不记为性能提升。
 
+首次 CANN 8.5/910B4 ON correctness 在
+`(32,8,17) x (32,1,17)` 的第二个逻辑行起失败。根因不是 period offset，
+而是 `Broadcast<T,2,0>` 的公开契约要求 `srcShape[1]` 数据跨度为 32B
+整数倍；FP16 repeat=17/100 分别为 34B/200B，均不合法。Host/model 现已
+增加 fail-closed 门禁，非对齐 repeat 回退 key10/11。该失败 candidate 不得
+用于性能结论；后续先用 repeat=96 等合法布局验证 period 粒度本身，再决定
+是否值得单独实现 padded-period。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

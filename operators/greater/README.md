@@ -28,8 +28,9 @@ y = x1 > x2
   默认 OFF，未满足行数、dtype、segment 或 128KiB 静态 UB 门槛时回退 key 9。
 - 可独立设置 `ASCEND_S9_GREATER_MATERIALIZED_PERIOD=ON` 实验 key 14/15。
   Host 只接受一侧整 period 连续、另一侧为连续 repeat 外层广播，且完整输入
-  长度、FP16/FP32、已知 UB 不超过 64KiB 和 issue 模型均通过的布局；Device
-  用二维 `Broadcast` 在独立 TBuf 展开 repeat。默认 OFF，失败即回退 key 9--11。
+  长度、FP16/FP32、compact repeat 字节跨度满足 CANN `Broadcast<T,2,0>`
+  的 32B 约束、已知 UB 不超过 64KiB 和 issue 模型均通过的布局；Device 用
+  二维 `Broadcast` 在独立 TBuf 展开 repeat。默认 OFF，失败即回退 key 9--11。
 - `TPipe` / `TQue` 管理 MTE2 → Vector → MTE3 依赖。
 - 逻辑尾块只访问有效 GM 字节，Vector 计算长度在 UB 内对齐到 256B。
 - 空 Tensor 在 kernel 分配 UB 或访问 GM 之前直接返回。

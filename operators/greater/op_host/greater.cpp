@@ -743,6 +743,16 @@ bool ConfigureMaterializedPeriod(
             continue;
         }
 
+        // CANN 8.5 Broadcast<T, 2, 0> 要求 srcShape[1] 对应的数据跨度
+        // 为 32B 的整数倍。tileLength/UB 分配对齐不能替代这个逻辑 shape
+        // 契约；例如 FP16 repeat=17/100 分别是 34B/200B，虽然目标 period
+        // 可以按 Vector 粒度补齐，Broadcast 仍不允许执行。非对齐 repeat
+        // 必须保守回退到已验证的 INNER_RUN，而不能依赖未定义的 API 行为。
+        const uint64_t repeatBytes = repeatLength * typeSize;
+        if (repeatBytes % DATA_COPY_ALIGN_BYTES != 0) {
+            continue;
+        }
+
         const uint64_t periodCount = tiling.totalLength / periodLength;
         const uint64_t materializedLength = materializedSelf
             ? tiling.selfLength

@@ -9,7 +9,7 @@ from operators.greater.pattern_model import build_pattern_report
 
 
 class PatternModelTests(unittest.TestCase):
-    def test_middle_axis_reports_materialized_period_candidate(self) -> None:
+    def test_unaligned_middle_axis_rejects_materialized_period(self) -> None:
         report = build_pattern_report(
             (2024, 30, 100),
             (2024, 1, 100),
@@ -27,27 +27,29 @@ class PatternModelTests(unittest.TestCase):
             [("VV", 2024), ("VB", 30), ("VV", 100)],
         )
         self.assertEqual(report["tiling_key"], 11)
-        self.assertEqual(
-            report["candidate_policy"], "MATERIALIZED_PERIOD_OTHER"
-        )
+        self.assertEqual(report["candidate_policy"],
+                         "INNER_RUN_REUSED_OTHER_PIPELINE")
 
-        eligible = [
+        suffix_candidates = [
             candidate
             for candidate in report["candidate_costs"]
-            if candidate["eligible"]
+            if candidate["run_states"] == ["VB", "VV"]
         ]
-        self.assertEqual(len(eligible), 1)
-        candidate = eligible[0]
+        self.assertEqual(len(suffix_candidates), 1)
+        candidate = suffix_candidates[0]
+        self.assertFalse(candidate["eligible"])
         self.assertEqual(candidate["run_states"], ["VB", "VV"])
         self.assertEqual(candidate["tile_elements"], 3000)
         self.assertEqual(candidate["aligned_tile_elements"], 3072)
         self.assertEqual(candidate["materialized_unique_elements"], 100)
         self.assertEqual(candidate["work_units"], 2024)
         self.assertEqual(candidate["estimated_peak_ub_bytes"], 34176)
-        self.assertLessEqual(candidate["estimated_peak_ub_bytes"], 128 * 1024)
-        self.assertGreater(candidate["estimated_issue_reduction_ratio"], 0.70)
+        self.assertIn(
+            "broadcast-inner-span-not-32b-aligned",
+            candidate["rejection_reasons"],
+        )
 
-    def test_middle_axis_operand_order_only_changes_policy_side(self) -> None:
+    def test_unaligned_middle_axis_operand_order_also_rejects(self) -> None:
         report = build_pattern_report(
             (2024, 1, 100),
             (2024, 30, 100),
@@ -61,8 +63,55 @@ class PatternModelTests(unittest.TestCase):
         )
         self.assertEqual(report["tiling_key"], 10)
         self.assertEqual(
-            report["candidate_policy"], "MATERIALIZED_PERIOD_SELF"
+            report["candidate_policy"],
+            "INNER_RUN_REUSED_SELF_PIPELINE",
         )
+
+    def test_aligned_middle_axis_reports_materialized_period(self) -> None:
+        report = build_pattern_report(
+            (2024, 30, 96),
+            (2024, 1, 96),
+            "float16",
+            double_buffer_enabled=True,
+        )
+
+        self.assertEqual(report["candidate_policy"],
+                         "MATERIALIZED_PERIOD_OTHER")
+        eligible = [
+            candidate
+            for candidate in report["candidate_costs"]
+            if candidate["eligible"]
+        ]
+        self.assertEqual(len(eligible), 1)
+        candidate = eligible[0]
+        self.assertEqual(candidate["run_states"], ["VB", "VV"])
+        self.assertEqual(candidate["tile_elements"], 2880)
+        self.assertEqual(candidate["aligned_tile_elements"], 2944)
+        self.assertEqual(candidate["materialized_unique_elements"], 96)
+        self.assertEqual(candidate["work_units"], 2024)
+        self.assertNotIn(
+            "broadcast-inner-span-not-32b-aligned",
+            candidate["rejection_reasons"],
+        )
+
+    def test_repeat_alignment_is_dtype_dependent(self) -> None:
+        fp16 = build_pattern_report(
+            (2024, 30, 24),
+            (2024, 1, 24),
+            "float16",
+            double_buffer_enabled=True,
+        )
+        fp32 = build_pattern_report(
+            (2024, 30, 24),
+            (2024, 1, 24),
+            "float32",
+            double_buffer_enabled=True,
+        )
+
+        self.assertNotEqual(fp16["candidate_policy"],
+                            "MATERIALIZED_PERIOD_OTHER")
+        self.assertEqual(fp32["candidate_policy"],
+                         "MATERIALIZED_PERIOD_OTHER")
 
     def test_small_repeat_factor_keeps_existing_inner_run(self) -> None:
         report = build_pattern_report(
