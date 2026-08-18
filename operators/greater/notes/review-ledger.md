@@ -554,7 +554,9 @@ device correctness。
 对 `2024x30x100` middle-axis 两个方向，当前模型保持 key11/key10，并得到
 `VV|VB|VV` / `VV|BV|VV` 三个 run；从后两个 run 形成 3000 元素 period 时，
 候选 `MATERIALIZED_PERIOD_OTHER/SELF` 的单 slot 保守 UB 估算分别为
-`27456B`，40 核 work-unit 从当前二维 row batch 的约 `202..203/core`
+`34176B`（3000 个 FP16 元素按 Vector 粒度补到 3072，并为不重叠的
+Broadcast destination 保留第三个 input-sized TBuf），40 核 work-unit
+从当前二维 row batch 的约 `202..203/core`
 降为 `50..51/core`。源码级 API issue 估算从 `79000` 降为 `18216`；这只是
 用于决定是否值得写实验 kernel，未包含真实指令展开、UB Copy 吞吐和同步
 代价，不构成速度提升结论。scalar-strip 的 materialization 每 period 估算
@@ -562,10 +564,14 @@ device correctness。
 包装已经失败的 key12/13 实验。
 
 `scripts/report-greater-policy-suite.py` 固定输出主要 layout class 的完整 JSON
-和一行一 probe 的 CSV。只有当 production C++ Host 与 reporter 对同一 probe
-给出相同 key，并且真机 profile 证明 materialized candidate 同时降低 Task
-及相应流水事务后，才把该 Policy 实现进单文件 kernel；实现采用显式 C++
-Policy/Iterator/Mainloop/Epilogue 模板，不采用 SegmentReduceGrad 式宏组合。
+和一行一 probe 的 CSV。2026-08-18 已据此加入默认关闭的实验 key14/15：Host
+只接受“连续侧等于完整输出、物化侧等于 periodCount 个连续 repeat、suffix
+状态为 B...B,V...V、FP16/FP32、UB 与 issue 门槛同时通过”的 INNER_RUN。
+Device 以完整 period 为 work unit，compact repeat 通过 CANN 二维 Broadcast
+展开到独立 TBuf，再执行一次 Compare 和一次 MTE3；key0--11 的 fallback
+保持不变。实现采用显式 C++ Policy/Iterator/Mainloop/Epilogue 模板，不采用
+SegmentReduceGrad 式宏组合。CANN compile、完整 matrix 和同环境 A/B 尚未
+执行，因此当前只称为实验实现，不记为性能提升。
 
 ## 回退实验、异常与猜想
 

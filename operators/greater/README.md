@@ -26,12 +26,17 @@ y = x1 > x2
   一侧跨行复用且有稳定行循环的 FP16/FP32 materialized INNER_RUN 启用
   路径局部双缓冲；复用输入仍为单 slot，变化输入和输出各为双 slot。
   默认 OFF，未满足行数、dtype、segment 或 128KiB 静态 UB 门槛时回退 key 9。
+- 可独立设置 `ASCEND_S9_GREATER_MATERIALIZED_PERIOD=ON` 实验 key 14/15。
+  Host 只接受一侧整 period 连续、另一侧为连续 repeat 外层广播，且完整输入
+  长度、FP16/FP32、已知 UB 不超过 64KiB 和 issue 模型均通过的布局；Device
+  用二维 `Broadcast` 在独立 TBuf 展开 repeat。默认 OFF，失败即回退 key 9--11。
 - `TPipe` / `TQue` 管理 MTE2 → Vector → MTE3 依赖。
 - 逻辑尾块只访问有效 GM 字节，Vector 计算长度在 UB 内对齐到 256B。
 - 空 Tensor 在 kernel 分配 UB 或访问 GM 之前直接返回。
 
-当前广播实现按 12 个 tiling key（0–11）分类；复杂广播始终保留通用
-correctness fallback。INNER_RUN 的逐函数契约和真机门禁见
+当前稳定广播实现按 12 个 tiling key（0–11）分类，另有默认关闭的实验
+key 14/15；12/13 保留给已删除的历史实验，避免旧 trace 身份混淆。复杂广播
+始终保留通用 correctness fallback。INNER_RUN 的逐函数契约和真机门禁见
 [`notes/review-ledger.md`](notes/review-ledger.md)。
 
 主要广播层次为：

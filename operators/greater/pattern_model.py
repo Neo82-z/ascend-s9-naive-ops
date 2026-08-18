@@ -24,6 +24,7 @@ REUSED_SELF_DOUBLE_BUFFER_KEY = 10
 REUSED_OTHER_DOUBLE_BUFFER_KEY = 11
 MIN_BATCH_ROWS = 4
 UB_LIMIT_BYTES = 128 * 1024
+MATERIALIZED_KNOWN_UB_LIMIT_BYTES = 64 * 1024
 
 DTYPE_BYTES = {
     "float16": 2,
@@ -753,11 +754,16 @@ def _materialized_period_candidates(
     runs: tuple[BroadcastRun, ...],
     *,
     total: int,
+    self_length: int,
+    other_length: int,
     type_size: int,
+    dtype: str,
+    current_key: int | None,
     available_cores: int,
     current_issue_count: int | None,
+    current_core_count: int,
 ) -> list[dict[str, Any]]:
-    """Enumerate contiguous output suffixes for a future materialized policy."""
+    """Enumerate suffixes accepted by the experimental materialized policy."""
     candidates: list[dict[str, Any]] = []
     if total == 0 or len(runs) < 2:
         return candidates
@@ -773,6 +779,15 @@ def _materialized_period_candidates(
             continue
 
         materialized_side = "other" if self_contiguous else "self"
+        saw_materialized_broadcast = False
+        repeated_block_topology = True
+        for run in reversed(tile_runs):
+            side_stride = _side_stride(run, materialized_side)
+            if side_stride == 0:
+                saw_materialized_broadcast = True
+            elif saw_materialized_broadcast:
+                repeated_block_topology = False
+                break
         unique_elements = math.prod(
             run.extent
             for run in tile_runs
@@ -782,13 +797,15 @@ def _materialized_period_candidates(
             tile_runs, materialized_side
         )
         tile_count = total // tile_elements
-        input_bytes = _align_up(tile_elements * type_size, 32)
-        output_bytes = _align_up(tile_elements, 32)
-        mask_bytes = _align_up(math.ceil(tile_elements / 8), 32)
-        select_bytes = _align_up(tile_elements * 2, 32)
-        materialization_bytes = input_bytes
+        vector_elements = VECTOR_BYTES // type_size
+        aligned_tile_elements = _align_up(tile_elements, vector_elements)
+        input_bytes = aligned_tile_elements * type_size
+        output_bytes = _align_up(aligned_tile_elements, 32)
+        mask_bytes = _align_up(math.ceil(aligned_tile_elements / 8), 32)
+        select_bytes = aligned_tile_elements * 2
+        materialization_bytes = 2 * input_bytes
         peak_ub_bytes = (
-            2 * input_bytes
+            3 * input_bytes
             + output_bytes
             + mask_bytes
             + 2 * select_bytes
@@ -816,18 +833,48 @@ def _materialized_period_candidates(
             tile_count, available_cores
         )
         rejection_reasons: list[str] = []
-        if peak_ub_bytes > UB_LIMIT_BYTES:
+        if not repeated_block_topology or not saw_materialized_broadcast:
+            rejection_reasons.append("not-repeated-contiguous-block")
+        if dtype not in {"float16", "float32"}:
+            rejection_reasons.append("dtype-not-fp16-or-fp32")
+        if current_key not in {
+            INNER_RUN_KEY,
+            REUSED_SELF_DOUBLE_BUFFER_KEY,
+            REUSED_OTHER_DOUBLE_BUFFER_KEY,
+        }:
+            rejection_reasons.append("current-path-not-inner-run")
+        contiguous_length = (
+            other_length if materialized_side == "self" else self_length
+        )
+        materialized_length = (
+            self_length if materialized_side == "self" else other_length
+        )
+        if contiguous_length != total:
+            rejection_reasons.append("contiguous-side-not-output-sized")
+        if materialized_length != tile_count * unique_elements:
+            rejection_reasons.append("materialized-side-not-period-dense")
+        if peak_ub_bytes > MATERIALIZED_KNOWN_UB_LIMIT_BYTES:
             rejection_reasons.append("ub-budget")
         # More than eight expansion calls per output tile usually describes a
         # scalar strip or alternating gather, not the cheap repeated-block
         # materialization this policy is intended to test first.
         if materialize_calls > 8:
             rejection_reasons.append("materialization-too-fragmented")
+        repeat_factor = tile_elements // unique_elements
+        if materialize_calls + 4 >= 2 * repeat_factor:
+            rejection_reasons.append("insufficient-repeat-factor-benefit")
         if (
             current_issue_count is not None
             and estimated_issue_count >= current_issue_count
         ):
             rejection_reasons.append("no-estimated-issue-reduction")
+        candidate_core_count = max(min(tile_count, available_cores), 1)
+        if (
+            current_issue_count is not None
+            and math.ceil(estimated_issue_count / candidate_core_count)
+            >= math.ceil(current_issue_count / current_core_count)
+        ):
+            rejection_reasons.append("per-core-cost-or-parallelism")
 
         reduction = None
         if current_issue_count:
@@ -840,6 +887,7 @@ def _materialized_period_candidates(
                 "run_begin": begin,
                 "run_states": [run.state for run in tile_runs],
                 "tile_elements": tile_elements,
+                "aligned_tile_elements": aligned_tile_elements,
                 "tile_count": tile_count,
                 "materialized_side": materialized_side,
                 "materialized_unique_elements": unique_elements,
@@ -1018,13 +1066,18 @@ def build_pattern_report(
     materialized_candidates = _materialized_period_candidates(
         runs,
         total=total,
+        self_length=self_length,
+        other_length=other_length,
         type_size=type_size,
+        dtype=dtype,
+        current_key=current_key,
         available_cores=available_cores,
         current_issue_count=(
             current_cost["estimated_issue_count"]
             if current_cost is not None
             else None
         ),
+        current_core_count=block_count,
     )
     eligible_candidates = [
         candidate

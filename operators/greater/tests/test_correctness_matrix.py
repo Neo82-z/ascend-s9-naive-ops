@@ -183,9 +183,9 @@ LARGE_CASES = (
     MatrixCase("large-row-broadcast", (2024, 3000), (3000,)),
     MatrixCase("large-scalar-broadcast", (2024, 3000), ()),
     MatrixCase("large-two-sided-broadcast", (2024, 1), (1, 3000)),
-    # FP16/FP32 with the DB feature ON select key 11/10 respectively.  The
-    # shape is intentionally small but has period=8 and at least four rows per
-    # core under both dtype tile alignments, so correctness exercises the real
+    # FP16/FP32 select key 11/10 with DB ON, or key 15/14 when the independent
+    # whole-period experiment is ON. The shape is intentionally small but has
+    # period=8 and at least four rows per core under both dtype tile alignments.
     MatrixCase(
         "double-buffer-reuse-other", (32, 8, 17), (32, 1, 17)
     ),

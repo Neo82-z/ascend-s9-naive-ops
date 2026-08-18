@@ -2,13 +2,15 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-if (( $# > 3 )); then
-  echo "usage: $0 [core_cap] [batch_rows] [inner_run_double_buffer]" >&2
+if (( $# > 4 )); then
+  echo "usage: $0 [core_cap] [batch_rows]" \
+    "[inner_run_double_buffer] [materialized_period]" >&2
   exit 2
 fi
 core_cap="${1:-0}"
 mte3_batch_rows="${2:-1}"
 inner_run_double_buffer="${3:-OFF}"
+materialized_period="${4:-OFF}"
 save_kernel_temps="${ASCEND_S9_SAVE_KERNEL_TEMPS:-ON}"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
@@ -25,6 +27,11 @@ fi
 if [[ "${inner_run_double_buffer}" != "ON" && \
       "${inner_run_double_buffer}" != "OFF" ]]; then
   echo "INNER_RUN double buffer must be ON or OFF" >&2
+  exit 2
+fi
+if [[ "${materialized_period}" != "ON" && \
+      "${materialized_period}" != "OFF" ]]; then
+  echo "materialized period must be ON or OFF" >&2
   exit 2
 fi
 if [[ "${save_kernel_temps}" != "ON" && "${save_kernel_temps}" != "OFF" ]]; then
@@ -90,7 +97,16 @@ if [[ "${inner_run_double_buffer}" == "ON" ]]; then
 else
   double_buffer_label=0
 fi
-config_label="core${core_cap}-mte3r${mte3_batch_rows}-db${double_buffer_label}"
+if [[ "${materialized_period}" == "ON" ]]; then
+  materialized_period_label=1
+else
+  materialized_period_label=0
+fi
+config_label="core${core_cap}-mte3r${mte3_batch_rows}"
+config_label+="-db${double_buffer_label}"
+if [[ "${materialized_period_label}" == "1" ]]; then
+  config_label+="-mp1"
+fi
 experiment_base="${ASCEND_S9_EXPERIMENT_LABEL:-${config_label}}"
 if [[ ! "${experiment_base}" =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "ASCEND_S9_EXPERIMENT_LABEL contains unsafe path characters" >&2
@@ -144,6 +160,7 @@ fi
   echo "  -DASCEND_S9_GREATER_INNER_RUN_CORE_CAP=${core_cap}"
   echo "  -DASCEND_S9_GREATER_MTE3_BATCH_ROWS=${mte3_batch_rows}"
   echo "  -DASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER=${inner_run_double_buffer}"
+  echo "  -DASCEND_S9_GREATER_MATERIALIZED_PERIOD=${materialized_period}"
   echo "  -DASCEND_S9_SAVE_KERNEL_TEMPS=${save_kernel_temps}"
 } > "${evidence_dir}/cmake-arguments.txt"
 
@@ -155,6 +172,7 @@ fi
     -DASCEND_S9_GREATER_INNER_RUN_CORE_CAP="${core_cap}" \
     -DASCEND_S9_GREATER_MTE3_BATCH_ROWS="${mte3_batch_rows}" \
     -DASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER="${inner_run_double_buffer}" \
+    -DASCEND_S9_GREATER_MATERIALIZED_PERIOD="${materialized_period}" \
     -DASCEND_S9_SAVE_KERNEL_TEMPS="${save_kernel_temps}"
   "${cmake_bin}" --build "${build_dir}" --target binary --parallel "${jobs}"
 } 2>&1 | tee "${evidence_dir}/build.log"
@@ -260,6 +278,7 @@ fi
   echo "core_cap=${core_cap}"
   echo "mte3_batch_rows=${mte3_batch_rows}"
   echo "inner_run_double_buffer=${inner_run_double_buffer}"
+  echo "materialized_period=${materialized_period}"
   echo "save_kernel_temps=${save_kernel_temps}"
   echo "jobs=${jobs}"
 } > "${evidence_dir}/build-identity.txt"

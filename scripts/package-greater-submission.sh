@@ -192,10 +192,15 @@ grep -Eq '^ASCEND_S9_GREATER_MTE3_BATCH_ROWS:[^=]+=8$' "${cache}"
 grep -Eq \
   '^ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER:[^=]+=ON$' \
   "${cache}"
+grep -Eq \
+  '^ASCEND_S9_GREATER_MATERIALIZED_PERIOD:[^=]+=OFF$' \
+  "${cache}"
 grep -Fx "commit=${resolved_commit}" "${build_evidence}/build-identity.txt"
 grep -Fx 'configuration=core0-mte3r8-db1' \
   "${build_evidence}/build-identity.txt"
 grep -Fx 'inner_run_double_buffer=ON' \
+  "${build_evidence}/build-identity.txt"
+grep -Fx 'materialized_period=OFF' \
   "${build_evidence}/build-identity.txt"
 test -s "${build_evidence}/run.sha256"
 test -s "${build_evidence}/source-files.sha256"

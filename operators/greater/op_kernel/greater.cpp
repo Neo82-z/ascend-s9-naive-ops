@@ -3,9 +3,9 @@
 
 namespace greater_kernel {
 
-// 普通路径保持单 buffer。Host 只把满足复用、行数和 UB 门槛的
-// materialized INNER_RUN 送到 key 10/11；对应 kernel specialization 才会
-// 为变化输入和输出各分配两个 queue slot。
+// 普通路径保持单 buffer。Host 只把满足复用、行数和 UB 门槛的流水
+// INNER_RUN 送到 key 10/11；对应 specialization 才为变化输入和输出
+// 分配两个 queue slot。key 14/15 是独立的单-buffer period materialization。
 constexpr uint32_t SINGLE_BUFFER = 1;
 constexpr uint32_t DOUBLE_BUFFER = 2;
 constexpr uint32_t UB_ALIGN_BYTES = 32;
@@ -43,6 +43,7 @@ enum class KernelMetadata : uint8_t {
     BASIC,
     BROADCAST,
     INNER_RUN,
+    MATERIALIZED_PERIOD,
 };
 
 enum class DenseTileLoader : uint8_t {
@@ -64,10 +65,14 @@ enum class MainloopKind : uint8_t {
     ALIGNED_ONE_TILE,
     SCALAR_BROADCAST,
     INNER_RUN,
+    MATERIALIZED_PERIOD,
 };
 
 template <GreaterTilingKey Key>
 struct KernelPolicy {
+    static constexpr bool IS_MATERIALIZED_PERIOD =
+        Key == GreaterTilingKey::MATERIALIZED_PERIOD_SELF ||
+        Key == GreaterTilingKey::MATERIALIZED_PERIOD_OTHER;
     static constexpr bool IS_INNER_RUN =
         Key == GreaterTilingKey::INNER_RUN ||
         Key == GreaterTilingKey::INNER_RUN_REUSED_SELF_PIPELINE ||
@@ -76,11 +81,16 @@ struct KernelPolicy {
         Key == GreaterTilingKey::OTHER_SCALAR ||
         Key == GreaterTilingKey::OTHER_FLAT_REPEAT ||
         Key == GreaterTilingKey::OTHER_UNALIGNED_REPEAT ||
-        Key == GreaterTilingKey::INNER_RUN_REUSED_OTHER_PIPELINE;
+        Key == GreaterTilingKey::INNER_RUN_REUSED_OTHER_PIPELINE ||
+        Key == GreaterTilingKey::MATERIALIZED_PERIOD_OTHER;
     static constexpr KernelMetadata METADATA =
         Key == GreaterTilingKey::GENERAL_BROADCAST
         ? KernelMetadata::BROADCAST
-        : (IS_INNER_RUN ? KernelMetadata::INNER_RUN : KernelMetadata::BASIC);
+        : (IS_INNER_RUN
+            ? KernelMetadata::INNER_RUN
+            : (IS_MATERIALIZED_PERIOD
+                ? KernelMetadata::MATERIALIZED_PERIOD
+                : KernelMetadata::BASIC));
     static constexpr MainloopKind MAINLOOP =
         Key == GreaterTilingKey::ALIGNED_ONE_TILE
         ? MainloopKind::ALIGNED_ONE_TILE
@@ -89,7 +99,9 @@ struct KernelPolicy {
             ? MainloopKind::SCALAR_BROADCAST
             : (IS_INNER_RUN
                 ? MainloopKind::INNER_RUN
-                : MainloopKind::DENSE_TILES);
+                : (IS_MATERIALIZED_PERIOD
+                    ? MainloopKind::MATERIALIZED_PERIOD
+                    : MainloopKind::DENSE_TILES));
     static constexpr DenseTileLoader LOADER =
         Key == GreaterTilingKey::GENERAL_BROADCAST
         ? DenseTileLoader::GENERAL_BROADCAST
@@ -172,6 +184,21 @@ struct InnerRunMetadata {
     uint32_t batchRowCount = 1;
 };
 
+struct MaterializedPeriodMetadata {
+    __aicore__ inline void Load(const GreaterTilingData &tiling)
+    {
+        periodLength = static_cast<uint32_t>(
+            tiling.materializedPeriodLength);
+        repeatLength = static_cast<uint32_t>(
+            tiling.materializedRepeatLength);
+        periodCount = tiling.materializedPeriodCount;
+    }
+
+    uint64_t periodCount = 0;
+    uint32_t periodLength = 0;
+    uint32_t repeatLength = 0;
+};
+
 struct InnerRunPeriodWork {
     uint64_t selfBase;
     uint64_t otherBase;
@@ -194,6 +221,11 @@ struct ScalarBatchWork {
     uint64_t rowCount;
     uint64_t scalarStep;
     uint32_t computeLength;
+};
+
+struct MaterializedPeriodWork {
+    uint64_t outputOffset;
+    uint64_t materializedOffset;
 };
 
 struct QueueInitPlan {
@@ -368,6 +400,42 @@ private:
     InnerRunBroadcastCursor cursor;
 };
 
+struct MaterializedPeriodWorkIterator {
+    __aicore__ inline void Init(
+        const MaterializedPeriodMetadata &metadata)
+    {
+        const uint64_t blockIndex =
+            static_cast<uint64_t>(AscendC::GetBlockIdx());
+        const uint64_t blockCount =
+            static_cast<uint64_t>(AscendC::GetBlockNum());
+        const uint64_t periodsPerBlock = metadata.periodCount / blockCount;
+        const uint64_t extraPeriods = metadata.periodCount % blockCount;
+        nextPeriod = blockIndex * periodsPerBlock +
+            (blockIndex < extraPeriods ? blockIndex : extraPeriods);
+        endPeriod = nextPeriod + periodsPerBlock +
+            static_cast<uint64_t>(blockIndex < extraPeriods);
+    }
+
+    __aicore__ inline bool Next(
+        const MaterializedPeriodMetadata &metadata,
+        MaterializedPeriodWork &work)
+    {
+        if (nextPeriod >= endPeriod) {
+            return false;
+        }
+        work.outputOffset =
+            nextPeriod * static_cast<uint64_t>(metadata.periodLength);
+        work.materializedOffset =
+            nextPeriod * static_cast<uint64_t>(metadata.repeatLength);
+        ++nextPeriod;
+        return true;
+    }
+
+private:
+    uint64_t nextPeriod = 0;
+    uint64_t endPeriod = 0;
+};
+
 template <InnerRunPipeline Pipeline>
 struct QueueConfiguration {
     static constexpr uint32_t SELF_DEPTH =
@@ -392,6 +460,17 @@ static_assert(
     QueueConfiguration<KernelPolicy<GreaterTilingKey::INNER_RUN>::PIPELINE>
         ::OUTPUT_DEPTH == SINGLE_BUFFER,
     "key 0-9 must use single-buffer queues");
+static_assert(
+    QueueConfiguration<KernelPolicy<
+        GreaterTilingKey::MATERIALIZED_PERIOD_SELF>::PIPELINE>
+        ::SELF_DEPTH == SINGLE_BUFFER &&
+    QueueConfiguration<KernelPolicy<
+        GreaterTilingKey::MATERIALIZED_PERIOD_SELF>::PIPELINE>
+        ::OTHER_DEPTH == SINGLE_BUFFER &&
+    QueueConfiguration<KernelPolicy<
+        GreaterTilingKey::MATERIALIZED_PERIOD_SELF>::PIPELINE>
+        ::OUTPUT_DEPTH == SINGLE_BUFFER,
+    "materialized-period policies must remain single-buffered");
 static_assert(
     QueueConfiguration<KernelPolicy<
         GreaterTilingKey::INNER_RUN_REUSED_SELF_PIPELINE>::PIPELINE>
@@ -774,6 +853,35 @@ public:
         EnQuePair(local);
     }
 
+    template <OperandSide MaterializedSide>
+    __aicore__ inline void LoadMaterializedPeriodPair(
+        uint64_t outputOffset,
+        uint64_t materializedOffset,
+        uint32_t periodLength,
+        uint32_t repeatLength)
+    {
+        LocalPair local = AllocPair();
+        AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
+        const AscendC::DataCopyExtParams periodCopy =
+            OneBlockCopyParams(periodLength);
+        const AscendC::DataCopyExtParams repeatCopy =
+            OneBlockCopyParams(repeatLength);
+        if constexpr (MaterializedSide == OperandSide::SELF) {
+            CopyPadded<OperandSide::SELF>(
+                local.self, materializedOffset, repeatCopy, padParams);
+            CopyPadded<OperandSide::OTHER>(
+                local.other, outputOffset, periodCopy, padParams);
+        } else {
+            CopyPadded<OperandSide::SELF>(
+                local.self, outputOffset, periodCopy, padParams);
+            CopyPadded<OperandSide::OTHER>(
+                local.other, materializedOffset, repeatCopy, padParams);
+        }
+        // EnQue/DeQue establishes the MTE2 -> Vector dependency before the
+        // caller broadcasts the compact repeat into a disjoint LocalTensor.
+        EnQuePair(local);
+    }
+
     template <OperandSide Side>
     __aicore__ inline AscendC::LocalTensor<T> AllocInnerRun(
         uint64_t runBase,
@@ -865,7 +973,6 @@ private:
             0,
         };
     }
-
     template <OperandSide Side>
     __aicore__ inline void CopyPadded(
         AscendC::LocalTensor<T> destination,
@@ -1306,6 +1413,14 @@ public:
         // Vector 临时区由不依赖 pipeline queue depth 的组件统一管理；
         // InitBuffer 调用顺序仍在三条 queue 之后。
         compute.Init(pipe, tiling.tileLength);
+        if constexpr (Policy::IS_MATERIALIZED_PERIOD) {
+            // Broadcast 不允许 src/dst 地址重叠。两侧 VECIN queue 中的
+            // materialized-side tensor 只保存 compact repeat；独立 TBuf
+            // 保存展开后的完整 period，并直接交给 Compare。
+            pipe.InitBuffer(
+                materializedPeriodBuffer,
+                tiling.tileLength * static_cast<uint32_t>(sizeof(T)));
+        }
 
         if constexpr (Policy::METADATA == KernelMetadata::BROADCAST ||
                       Policy::METADATA == KernelMetadata::INNER_RUN) {
@@ -1314,6 +1429,10 @@ public:
         if constexpr (Policy::METADATA == KernelMetadata::INNER_RUN) {
             innerRunMetadata.Load(tiling);
             innerRunMetadata.batchRowCount = queuePlan.outputBatchRows;
+        }
+        if constexpr (
+            Policy::METADATA == KernelMetadata::MATERIALIZED_PERIOD) {
+            materializedPeriodMetadata.Load(tiling);
         }
     }
 
@@ -1331,8 +1450,66 @@ public:
         } else if constexpr (
             Policy::MAINLOOP == MainloopKind::SCALAR_BROADCAST) {
             this->template ProcessScalarBroadcast<Policy::SIDE>();
-        } else {
+        } else if constexpr (
+            Policy::MAINLOOP == MainloopKind::INNER_RUN) {
             ProcessInnerRunBroadcast();
+        } else {
+            this->template ProcessMaterializedPeriods<Policy::SIDE>();
+        }
+    }
+
+    template <OperandSide MaterializedSide>
+    __aicore__ inline void ProcessMaterializedPeriods()
+    {
+        MaterializedPeriodWorkIterator workIterator;
+        workIterator.Init(materializedPeriodMetadata);
+        MaterializedPeriodWork work{};
+        while (workIterator.Next(materializedPeriodMetadata, work)) {
+            inputTransport.template LoadMaterializedPeriodPair<
+                MaterializedSide>(
+                    work.outputOffset,
+                    work.materializedOffset,
+                    materializedPeriodMetadata.periodLength,
+                    materializedPeriodMetadata.repeatLength);
+            AscendC::LocalTensor<T> selfLocal =
+                inputTransport.template DeQue<OperandSide::SELF>();
+            AscendC::LocalTensor<T> otherLocal =
+                inputTransport.template DeQue<OperandSide::OTHER>();
+            AscendC::LocalTensor<T> materializedLocal =
+                materializedPeriodBuffer.template Get<T>();
+            const uint32_t repeatFactor =
+                materializedPeriodMetadata.periodLength /
+                materializedPeriodMetadata.repeatLength;
+            const uint32_t destinationShape[2] = {
+                repeatFactor,
+                materializedPeriodMetadata.repeatLength,
+            };
+            const uint32_t sourceShape[2] = {
+                1,
+                materializedPeriodMetadata.repeatLength,
+            };
+            if constexpr (MaterializedSide == OperandSide::SELF) {
+                AscendC::Broadcast<T, 2, 0>(
+                    materializedLocal,
+                    selfLocal,
+                    destinationShape,
+                    sourceShape);
+                ComputeLoadedInputs(
+                    materializedLocal, otherLocal, tileLength);
+            } else {
+                AscendC::Broadcast<T, 2, 0>(
+                    materializedLocal,
+                    otherLocal,
+                    destinationShape,
+                    sourceShape);
+                ComputeLoadedInputs(
+                    selfLocal, materializedLocal, tileLength);
+            }
+            inputTransport.template Free<OperandSide::SELF>(selfLocal);
+            inputTransport.template Free<OperandSide::OTHER>(otherLocal);
+            outputTransport.Copy(
+                work.outputOffset,
+                materializedPeriodMetadata.periodLength);
         }
     }
 
@@ -1918,11 +2095,14 @@ private:
         inputTransport;
     GreaterCompute<T> compute;
     GreaterEpilogue<Queues::OUTPUT_DEPTH> outputTransport;
+    AscendC::TBuf<AscendC::TPosition::VECCALC>
+        materializedPeriodBuffer;
     uint64_t blockOffset = 0;
     uint64_t coreLength = 0;
     uint32_t tileLength = 0;
     BroadcastMetadata broadcastMetadata;
     InnerRunMetadata innerRunMetadata;
+    MaterializedPeriodMetadata materializedPeriodMetadata;
 };
 
 template <GreaterTilingKey Key, typename T>
@@ -1933,11 +2113,13 @@ __aicore__ inline void RunGreaterKey(
     const GreaterTilingData &tilingData)
 {
     using Policy = KernelPolicy<Key>;
-    // key 10/11 只对拥有原生 CompareScalar 的 dtype 生成。Host 当前也只
-    // 会为这些 dtype 选择 pipeline key；保留编译期门禁可避免 Bisheng
-    // 实例化 BF16/INT8/INT32 不支持的 CompareScalar 叶子。
-    if constexpr (Policy::PIPELINE == InnerRunPipeline::NONE ||
-                  ComparePolicy<T>::USE_COMPARE_SCALAR) {
+    // key 10/11 与 14/15 只对拥有原生 FP16/FP32 Compare 路径的 dtype
+    // 生成。Host 也使用相同 gate；编译期条件避免 Bisheng 为其他 dtype
+    // 实例化不支持的 pipeline/Broadcast 叶子。
+    if constexpr (
+        (!Policy::IS_MATERIALIZED_PERIOD &&
+         Policy::PIPELINE == InnerRunPipeline::NONE) ||
+        ComparePolicy<T>::USE_COMPARE_SCALAR) {
         KernelGreater<T, Policy> op;
         op.Init(self, other, output, tilingData);
         op.Run();
@@ -1972,7 +2154,7 @@ extern "C" __global__ __aicore__ void greater(
     }
 
     // TILING_KEY_IS 需要编译期字面量；handler 模板集中维护 key 的初始化、
-    // queue 配置和执行函数，入口只保留 CANN 所需的十二个选择点。
+    // queue 配置和执行函数，入口只保留 CANN 所需的十四个选择点。
     GREATER_DISPATCH(0, CONTIGUOUS)
     GREATER_DISPATCH(1, ALIGNED_ONE_TILE)
     GREATER_DISPATCH(2, SELF_SCALAR)
@@ -1985,6 +2167,8 @@ extern "C" __global__ __aicore__ void greater(
     GREATER_DISPATCH(9, INNER_RUN)
     GREATER_DISPATCH(10, INNER_RUN_REUSED_SELF_PIPELINE)
     GREATER_DISPATCH(11, INNER_RUN_REUSED_OTHER_PIPELINE)
+    GREATER_DISPATCH(14, MATERIALIZED_PERIOD_SELF)
+    GREATER_DISPATCH(15, MATERIALIZED_PERIOD_OTHER)
 
 #undef GREATER_DISPATCH
 }

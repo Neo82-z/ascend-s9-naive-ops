@@ -40,8 +40,10 @@ class PatternModelTests(unittest.TestCase):
         candidate = eligible[0]
         self.assertEqual(candidate["run_states"], ["VB", "VV"])
         self.assertEqual(candidate["tile_elements"], 3000)
+        self.assertEqual(candidate["aligned_tile_elements"], 3072)
         self.assertEqual(candidate["materialized_unique_elements"], 100)
         self.assertEqual(candidate["work_units"], 2024)
+        self.assertEqual(candidate["estimated_peak_ub_bytes"], 34176)
         self.assertLessEqual(candidate["estimated_peak_ub_bytes"], 128 * 1024)
         self.assertGreater(candidate["estimated_issue_reduction_ratio"], 0.70)
 
@@ -60,6 +62,58 @@ class PatternModelTests(unittest.TestCase):
         self.assertEqual(report["tiling_key"], 10)
         self.assertEqual(
             report["candidate_policy"], "MATERIALIZED_PERIOD_SELF"
+        )
+
+    def test_small_repeat_factor_keeps_existing_inner_run(self) -> None:
+        report = build_pattern_report(
+            (2, 3, 17),
+            (2, 1, 17),
+            "float16",
+            double_buffer_enabled=True,
+        )
+
+        self.assertEqual(report["candidate_policy"], "INNER_RUN_ROW_PERIOD")
+        self.assertTrue(
+            any(
+                "insufficient-repeat-factor-benefit"
+                in candidate["rejection_reasons"]
+                for candidate in report["candidate_costs"]
+            )
+        )
+
+    def test_scalar_strip_is_not_a_repeated_contiguous_block(self) -> None:
+        report = build_pattern_report(
+            (40, 13, 1),
+            (1, 13, 17),
+            "float16",
+            double_buffer_enabled=True,
+        )
+
+        self.assertEqual(report["candidate_policy"], "INNER_RUN_ROW_PERIOD")
+        self.assertFalse(
+            any(
+                candidate["eligible"]
+                for candidate in report["candidate_costs"]
+            )
+        )
+
+    def test_single_period_does_not_trade_away_parallelism(self) -> None:
+        report = build_pattern_report(
+            (2, 30, 100),
+            (2, 1, 100),
+            "float16",
+            double_buffer_enabled=True,
+        )
+
+        self.assertNotEqual(
+            report["candidate_policy"], "MATERIALIZED_PERIOD_OTHER"
+        )
+        self.assertTrue(
+            any(
+                "per-core-cost-or-parallelism"
+                in candidate["rejection_reasons"]
+                for candidate in report["candidate_costs"]
+            )
         )
 
     def test_dense_rank_six_coalesces_to_one_run(self) -> None:

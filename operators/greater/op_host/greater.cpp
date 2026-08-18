@@ -15,6 +15,9 @@
 #ifndef ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER
 #define ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER 0
 #endif
+#ifndef ASCEND_S9_GREATER_MATERIALIZED_PERIOD
+#define ASCEND_S9_GREATER_MATERIALIZED_PERIOD 0
+#endif
 
 namespace {
 
@@ -39,8 +42,15 @@ constexpr uint32_t INNER_RUN_BATCH_ROWS =
     ASCEND_S9_GREATER_MTE3_BATCH_ROWS;
 constexpr bool INNER_RUN_DOUBLE_BUFFER_ENABLED =
     ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER != 0;
+constexpr bool MATERIALIZED_PERIOD_ENABLED =
+    ASCEND_S9_GREATER_MATERIALIZED_PERIOD != 0;
 constexpr uint64_t INNER_RUN_FAST_PATH_UB_LIMIT = 128 * 1024;
 constexpr uint64_t INNER_RUN_FAST_PATH_MIN_ROWS = 4;
+constexpr uint32_t MATERIALIZED_PERIOD_MAX_EXPANSION_CALLS = 8;
+// CANN Broadcast 的无 sharedTmpBuffer 重载还会使用框架临时区。已知 queue/
+// TBuf 只允许占一半 UB，余下空间留给该实现细节；production build 的
+// compiler UB report 仍是最终门禁。
+constexpr uint64_t MATERIALIZED_PERIOD_KNOWN_UB_LIMIT = 64 * 1024;
 static_assert(
     INNER_RUN_BATCH_ROWS >= 1 &&
         INNER_RUN_BATCH_ROWS <=
@@ -181,6 +191,17 @@ uint32_t ConfigureInnerRunMultiCoreTiling(
     // 不参与寻址；保留 0 可以避免误把扁平区间调度用于该路径。
     tiling.blockLength = 0;
     return static_cast<uint32_t>(usefulCoreCount);
+}
+
+uint32_t ConfigureMaterializedPeriodMultiCoreTiling(
+    gert::TilingContext *context,
+    GreaterTilingData &tiling)
+{
+    const uint32_t availableAiv = GetAvailableInnerRunAiv(context);
+    tiling.blockLength = 0;
+    return static_cast<uint32_t>(std::max<uint64_t>(
+        std::min<uint64_t>(tiling.materializedPeriodCount, availableAiv),
+        FALLBACK_BLOCK_DIM));
 }
 
 bool MultiplyWithoutOverflow(uint64_t lhs, uint64_t rhs, uint64_t &result)
@@ -572,6 +593,234 @@ uint64_t GetTilingKey(
     }
 }
 
+uint32_t CeilLog2(uint64_t value)
+{
+    uint32_t result = 0;
+    uint64_t covered = 1;
+    while (covered < value) {
+        covered <<= 1U;
+        ++result;
+    }
+    return result;
+}
+
+bool IsContiguousOutputSuffix(
+    const GreaterTilingData &tiling,
+    const uint64_t strides[GREATER_MAX_DIMS],
+    uint32_t begin)
+{
+    uint64_t expectedStride = 1;
+    for (uint32_t dimension = tiling.rank; dimension > begin; --dimension) {
+        const uint32_t index = dimension - 1;
+        const uint64_t extent = tiling.outputShape[index];
+        if (extent <= 1) {
+            continue;
+        }
+        if (strides[index] != expectedStride ||
+            !MultiplyWithoutOverflow(
+                expectedStride, extent, expectedStride)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool AnalyzeRepeatedBlockSuffix(
+    const GreaterTilingData &tiling,
+    const uint64_t strides[GREATER_MAX_DIMS],
+    uint32_t begin,
+    uint64_t &repeatLength)
+{
+    uint64_t expectedStride = 1;
+    repeatLength = 1;
+    bool sawBroadcast = false;
+    for (uint32_t dimension = tiling.rank; dimension > begin; --dimension) {
+        const uint32_t index = dimension - 1;
+        const uint64_t extent = tiling.outputShape[index];
+        if (extent <= 1) {
+            continue;
+        }
+        if (!sawBroadcast && strides[index] == expectedStride) {
+            if (!MultiplyWithoutOverflow(
+                    repeatLength, extent, repeatLength) ||
+                !MultiplyWithoutOverflow(
+                    expectedStride, extent, expectedStride)) {
+                return false;
+            }
+        } else if (strides[index] == 0) {
+            sawBroadcast = true;
+        } else {
+            // 物化侧必须是 B...B,V...V：一个连续尾块被外层广播轴
+            // 重复。交错变化/广播仍留给 INNER_RUN 或 GENERAL。
+            return false;
+        }
+    }
+    return sawBroadcast && repeatLength > 1;
+}
+
+uint64_t EstimateMaterializedPeriodUbBytes(
+    uint32_t tileLength,
+    uint32_t typeSize)
+{
+    // 单 slot 两侧输入 + 独立 Broadcast destination + bool 输出 +
+    // FP16/FP32 Compare 的 mask/ones/select。tileLength 已按 256B
+    // Vector 粒度对齐。Broadcast 的 src/dst 不允许地址重叠，因此第三个
+    // input-sized TBuf 是契约的一部分，不是可忽略的临时开销。
+    const uint64_t inputBytes =
+        static_cast<uint64_t>(tileLength) * typeSize;
+    const uint64_t outputBytes =
+        AlignUp(tileLength, DATA_COPY_ALIGN_BYTES);
+    const uint64_t maskBytes = AlignUp(
+        CeilDiv(tileLength, 8), DATA_COPY_ALIGN_BYTES);
+    const uint64_t selectBytes =
+        static_cast<uint64_t>(tileLength) * sizeof(uint16_t);
+    return 3 * inputBytes + outputBytes + maskBytes + 2 * selectBytes;
+}
+
+bool ConfigureMaterializedPeriod(
+    gert::TilingContext *context,
+    GreaterTilingData &tiling,
+    ge::DataType dataType,
+    GreaterTilingKey &key)
+{
+    if (!MATERIALIZED_PERIOD_ENABLED ||
+        (dataType != ge::DT_FLOAT16 && dataType != ge::DT_FLOAT) ||
+        tiling.rank == 0 || tiling.totalLength == 0) {
+        return false;
+    }
+
+    const uint32_t typeSize = TypeSize(dataType);
+    const uint32_t vectorElements = VECTOR_BYTES / typeSize;
+    const uint32_t availableAiv = GetAvailableInnerRunAiv(context);
+    const uint64_t currentSizeLimitedCores = std::max<uint64_t>(
+        tiling.totalLength / tiling.tileLength, 1);
+    const uint64_t currentCoreCount = std::max<uint64_t>(
+        std::min<uint64_t>(
+            std::min<uint64_t>(
+                tiling.innerRunRowCount, currentSizeLimitedCores),
+            availableAiv),
+        FALLBACK_BLOCK_DIM);
+    uint64_t bestPeriodLength = 0;
+    uint64_t bestRepeatLength = 0;
+    bool bestMaterializedSelf = false;
+
+    for (uint32_t begin = 0; begin < tiling.rank; ++begin) {
+        uint64_t periodLength = 1;
+        bool validPeriod = true;
+        for (uint32_t dimension = begin;
+             dimension < tiling.rank;
+             ++dimension) {
+            if (!MultiplyWithoutOverflow(
+                    periodLength,
+                    tiling.outputShape[dimension],
+                    periodLength)) {
+                validPeriod = false;
+                break;
+            }
+        }
+        if (!validPeriod || periodLength <= bestPeriodLength ||
+            periodLength > std::numeric_limits<uint32_t>::max() ||
+            tiling.totalLength % periodLength != 0) {
+            continue;
+        }
+
+        const bool selfContiguous = IsContiguousOutputSuffix(
+            tiling, tiling.selfStride, begin);
+        const bool otherContiguous = IsContiguousOutputSuffix(
+            tiling, tiling.otherStride, begin);
+        if (selfContiguous == otherContiguous) {
+            continue;
+        }
+
+        const bool materializedSelf = otherContiguous;
+        const uint64_t *materializedStrides = materializedSelf
+            ? tiling.selfStride
+            : tiling.otherStride;
+        uint64_t repeatLength = 0;
+        if (!AnalyzeRepeatedBlockSuffix(
+                tiling, materializedStrides, begin, repeatLength) ||
+            periodLength % repeatLength != 0) {
+            continue;
+        }
+
+        const uint64_t periodCount = tiling.totalLength / periodLength;
+        const uint64_t materializedLength = materializedSelf
+            ? tiling.selfLength
+            : tiling.otherLength;
+        const uint64_t contiguousLength = materializedSelf
+            ? tiling.otherLength
+            : tiling.selfLength;
+        uint64_t expectedMaterializedLength = 0;
+        if (contiguousLength != tiling.totalLength ||
+            !MultiplyWithoutOverflow(
+                periodCount, repeatLength, expectedMaterializedLength) ||
+            materializedLength != expectedMaterializedLength) {
+            continue;
+        }
+
+        const uint64_t repeatFactor = periodLength / repeatLength;
+        const uint32_t expansionCalls = CeilLog2(repeatFactor);
+        // 与现有逐 row mainloop 相比，候选至少要在源码级 API issue
+        // 模型中有净减少；小 repeat factor 不为粗粒度改写承担风险。
+        if (expansionCalls > MATERIALIZED_PERIOD_MAX_EXPANSION_CALLS ||
+            static_cast<uint64_t>(expansionCalls) + 4 >=
+                2 * repeatFactor) {
+            continue;
+        }
+        const uint64_t candidateCoreCount = std::max<uint64_t>(
+            std::min<uint64_t>(periodCount, availableAiv),
+            FALLBACK_BLOCK_DIM);
+        uint64_t currentIssueCount = 0;
+        uint64_t candidateIssueCount = 0;
+        if (!MultiplyWithoutOverflow(
+                2 * repeatFactor, periodCount, currentIssueCount) ||
+            !MultiplyWithoutOverflow(
+                static_cast<uint64_t>(expansionCalls) + 4,
+                periodCount,
+                candidateIssueCount)) {
+            continue;
+        }
+        const uint64_t currentIssuePerCore = CeilDiv(
+            currentIssueCount, currentCoreCount);
+        const uint64_t candidateIssuePerCore = CeilDiv(
+            candidateIssueCount, candidateCoreCount);
+        if (candidateIssuePerCore >= currentIssuePerCore) {
+            // 整 period 不得以明显丢失并行度换取较少的单 period issue。
+            // 例如 [30,100] x [1,100] 会从约 23 核坍缩到 1 核。
+            continue;
+        }
+
+        const uint64_t alignedPeriodLength =
+            AlignUp(periodLength, vectorElements);
+        if (alignedPeriodLength > std::numeric_limits<uint32_t>::max() ||
+            EstimateMaterializedPeriodUbBytes(
+                static_cast<uint32_t>(alignedPeriodLength), typeSize) >
+                MATERIALIZED_PERIOD_KNOWN_UB_LIMIT) {
+            continue;
+        }
+
+        bestPeriodLength = periodLength;
+        bestRepeatLength = repeatLength;
+        bestMaterializedSelf = materializedSelf;
+    }
+
+    if (bestPeriodLength == 0) {
+        return false;
+    }
+
+    tiling.materializedPeriodLength = bestPeriodLength;
+    tiling.materializedRepeatLength = bestRepeatLength;
+    tiling.materializedPeriodCount =
+        tiling.totalLength / bestPeriodLength;
+    tiling.tileLength = static_cast<uint32_t>(
+        AlignUp(bestPeriodLength, vectorElements));
+    tiling.innerRunSegmentCount = 0;
+    key = bestMaterializedSelf
+        ? GreaterTilingKey::MATERIALIZED_PERIOD_SELF
+        : GreaterTilingKey::MATERIALIZED_PERIOD_OTHER;
+    return true;
+}
+
 uint64_t EstimateInnerRunDoubleBufferUbBytes(
     const GreaterTilingData &tiling,
     uint32_t typeSize,
@@ -798,12 +1047,22 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     const bool useAlignedOneTile = shapesEqual &&
         totalLength == tileLength && inputBytesAligned && outputBytesAligned;
 
-    const uint32_t blockDim = pattern == BroadcastPattern::INNER_RUN
-        ? ConfigureInnerRunMultiCoreTiling(context, *tiling)
-        : ConfigureMultiCoreTiling(context, *tiling, vectorElements);
-    const uint64_t tilingKey = pattern == BroadcastPattern::INNER_RUN
-        ? GetInnerRunTilingKey(*tiling, selfType, blockDim)
-        : GetTilingKey(pattern, useAlignedOneTile);
+    GreaterTilingKey materializedKey =
+        GreaterTilingKey::MATERIALIZED_PERIOD_SELF;
+    const bool useMaterializedPeriod =
+        pattern == BroadcastPattern::INNER_RUN &&
+        ConfigureMaterializedPeriod(
+            context, *tiling, selfType, materializedKey);
+    const uint32_t blockDim = useMaterializedPeriod
+        ? ConfigureMaterializedPeriodMultiCoreTiling(context, *tiling)
+        : (pattern == BroadcastPattern::INNER_RUN
+            ? ConfigureInnerRunMultiCoreTiling(context, *tiling)
+            : ConfigureMultiCoreTiling(context, *tiling, vectorElements));
+    const uint64_t tilingKey = useMaterializedPeriod
+        ? KeyValue(materializedKey)
+        : (pattern == BroadcastPattern::INNER_RUN
+            ? GetInnerRunTilingKey(*tiling, selfType, blockDim)
+            : GetTilingKey(pattern, useAlignedOneTile));
     context->SetTilingKey(tilingKey);
     context->SetBlockDim(blockDim);
     size_t *workspaceSizes = context->GetWorkspaceSizes(1);

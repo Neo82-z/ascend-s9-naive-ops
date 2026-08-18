@@ -32,11 +32,22 @@ option(
   "Enable the path-local Greater INNER_RUN double-buffer schedule"
   OFF
 )
+option(
+  ASCEND_S9_GREATER_MATERIALIZED_PERIOD
+  "Enable the experimental Greater whole-period materialization policy"
+  OFF
+)
 
 if(ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER)
   set(ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER_VALUE 1)
 else()
   set(ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER_VALUE 0)
+endif()
+
+if(ASCEND_S9_GREATER_MATERIALIZED_PERIOD)
+  set(ASCEND_S9_GREATER_MATERIALIZED_PERIOD_VALUE 1)
+else()
+  set(ASCEND_S9_GREATER_MATERIALIZED_PERIOD_VALUE 0)
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AscendS9Operators.cmake")

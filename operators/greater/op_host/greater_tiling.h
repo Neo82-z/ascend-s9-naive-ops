@@ -19,6 +19,10 @@ enum class GreaterTilingKey : uint64_t {
     INNER_RUN = 9,
     INNER_RUN_REUSED_SELF_PIPELINE = 10,
     INNER_RUN_REUSED_OTHER_PIPELINE = 11,
+    // 12/13 belonged to the removed scalar-row-batch experiment. Keep those
+    // values retired so archived traces cannot be mistaken for this policy.
+    MATERIALIZED_PERIOD_SELF = 14,
+    MATERIALIZED_PERIOD_OTHER = 15,
 };
 
 struct GreaterTilingData {
@@ -59,6 +63,12 @@ struct GreaterTilingData {
     uint64_t innerRunPeriodRowCount;
     uint64_t selfPeriodRowStep;
     uint64_t otherPeriodRowStep;
+    // MATERIALIZED_PERIOD 契约：一个 work unit 是完整 output period。
+    // 连续侧从 outputOffset 搬 periodLength 个元素；物化侧从
+    // periodIndex * repeatLength 搬一个连续 repeat，并在 UB 中展开。
+    uint64_t materializedPeriodLength;
+    uint64_t materializedRepeatLength;
+    uint64_t materializedPeriodCount;
     uint32_t innerRunPeriodAxis;
     uint32_t tileLength;
     uint32_t rank;
