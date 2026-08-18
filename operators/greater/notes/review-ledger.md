@@ -499,9 +499,26 @@ period-tile 宣称为命中隐藏 Case2，也不得以本次官方数据单独
 提交依赖。收敛第一步删除 key10/11 独立 row executor：
 `batchRows=1` 、多行和尾 tile 共用一个
 `ProcessPipelinedReusedInnerRunTiles`，同时把 materialized reuse 选择拉回
-`ProcessInnerRunSegment` 这个唯一路由点。该改动尚无 CANN/device
-证据；必须重新通过五 dtype compile probe 和完整 matrix，才能记录
-为 correctness-equivalent 的收敛。
+`ProcessInnerRunSegment` 这个唯一路由点。当时尚缺 CANN/device
+证据；后续证据与剩余门禁记录如下。
+
+2026-08-18 的 `core0/mte3r1/db1` production build 已在物理
+Ascend910B4 上成功，实际加载的 OPP 来自隔离安装目录
+`greater-910b-unified-period-r1-db1-20260818T014019Z-p9368`。FP16/FP32
+的 middle-axis 两个操作数方向各执行 `20 warmup + 1000 iterations`，
+四组均 `accuracy=pass`；这是 batchRows=1 统一 executor 的重复运行
+正确性证据。其 `20.97--21.21 ms` 是 Python/ACLNN batched wall mean，
+不是 kernel Task Duration；该日志也没有打印 tiling key，因而不单独
+证明 key10/11 归因。完整 matrix 和 profile summary 仍需与这份
+build identity 一起归档。
+
+第二轮收敛将 continuous/materialized-scalar/general/flat-repeat/
+unaligned-repeat 的重复 tile loop 折叠为一个编译期
+`DenseTileLoader` policy mainloop，并集中单 block MTE2 参数、左右
+LocalTensor pair 与 ordered compare 胶水。未修改 tiling data/key、UB 容量、
+queue depth、DMA 顺序或 period-tile 主循环；kernel 从 2049 行降到
+1993 行。本地 43 个非 NPU 测试、doctor、metadata 和 diff check
+通过；此轮新 diff 仍需 CANN production build 与 device matrix。
 
 ## 回退实验、异常与猜想
 

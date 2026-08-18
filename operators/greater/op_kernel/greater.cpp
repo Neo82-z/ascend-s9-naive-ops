@@ -45,6 +45,14 @@ enum class KernelMetadata : uint8_t {
     INNER_RUN,
 };
 
+enum class DenseTileLoader : uint8_t {
+    CONTIGUOUS,
+    MATERIALIZED_SCALAR,
+    GENERAL_BROADCAST,
+    FLAT_REPEAT,
+    UNALIGNED_REPEAT,
+};
+
 enum class InnerRunPipeline : uint8_t {
     NONE,
     REUSED_SELF,
@@ -371,6 +379,11 @@ __aicore__ inline uint32_t ComputeAlignmentElements()
 // 对称路径折叠为同一个编译期实现，不在热循环增加运行时分支。
 template <typename T, uint32_t SelfQueueDepth, uint32_t OtherQueueDepth>
 class InputTransport {
+    struct LocalPair {
+        AscendC::LocalTensor<T> self;
+        AscendC::LocalTensor<T> other;
+    };
+
 public:
     __aicore__ inline void Init(
         AscendC::TPipe &pipe,
@@ -462,33 +475,25 @@ public:
         uint64_t offset,
         uint32_t length)
     {
-        AscendC::LocalTensor<T> selfLocal = Alloc<OperandSide::SELF>();
-        AscendC::LocalTensor<T> otherLocal = Alloc<OperandSide::OTHER>();
-        AscendC::DataCopy(selfLocal, selfGm[offset], length);
-        AscendC::DataCopy(otherLocal, otherGm[offset], length);
-        EnQue<OperandSide::SELF>(selfLocal);
-        EnQue<OperandSide::OTHER>(otherLocal);
+        LocalPair local = AllocPair();
+        AscendC::DataCopy(local.self, selfGm[offset], length);
+        AscendC::DataCopy(local.other, otherGm[offset], length);
+        EnQuePair(local);
     }
 
     __aicore__ inline void LoadPair(
         uint64_t offset,
         uint32_t validLength)
     {
-        AscendC::LocalTensor<T> selfLocal = Alloc<OperandSide::SELF>();
-        AscendC::LocalTensor<T> otherLocal = Alloc<OperandSide::OTHER>();
-        AscendC::DataCopyExtParams copyParams{
-            1,
-            // blockLen 以字节计；offset/validLength 仍以元素计。
-            validLength * static_cast<uint32_t>(sizeof(T)),
-            0,
-            0,
-            0,
-        };
+        LocalPair local = AllocPair();
+        const AscendC::DataCopyExtParams copyParams =
+            OneBlockCopyParams(validLength);
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
-        AscendC::DataCopyPad(selfLocal, selfGm[offset], copyParams, padParams);
-        AscendC::DataCopyPad(otherLocal, otherGm[offset], copyParams, padParams);
-        EnQue<OperandSide::SELF>(selfLocal);
-        EnQue<OperandSide::OTHER>(otherLocal);
+        CopyPadded<OperandSide::SELF>(
+            local.self, offset, copyParams, padParams);
+        CopyPadded<OperandSide::OTHER>(
+            local.other, offset, copyParams, padParams);
+        EnQuePair(local);
     }
 
     template <OperandSide ScalarSide>
@@ -496,27 +501,20 @@ public:
         uint64_t offset,
         uint32_t validLength)
     {
-        AscendC::LocalTensor<T> selfLocal = Alloc<OperandSide::SELF>();
-        AscendC::LocalTensor<T> otherLocal = Alloc<OperandSide::OTHER>();
-        AscendC::DataCopyExtParams copyParams{
-            1,
-            validLength * static_cast<uint32_t>(sizeof(T)),
-            0,
-            0,
-            0,
-        };
+        LocalPair local = AllocPair();
+        const AscendC::DataCopyExtParams copyParams =
+            OneBlockCopyParams(validLength);
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
         if constexpr (ScalarSide == OperandSide::SELF) {
-            FillBroadcastScalar(selfLocal, Value<OperandSide::SELF>(0));
-            AscendC::DataCopyPad(
-                otherLocal, otherGm[offset], copyParams, padParams);
+            FillBroadcastScalar(local.self, Value<OperandSide::SELF>(0));
+            CopyPadded<OperandSide::OTHER>(
+                local.other, offset, copyParams, padParams);
         } else {
-            AscendC::DataCopyPad(
-                selfLocal, selfGm[offset], copyParams, padParams);
-            FillBroadcastScalar(otherLocal, Value<OperandSide::OTHER>(0));
+            CopyPadded<OperandSide::SELF>(
+                local.self, offset, copyParams, padParams);
+            FillBroadcastScalar(local.other, Value<OperandSide::OTHER>(0));
         }
-        EnQue<OperandSide::SELF>(selfLocal);
-        EnQue<OperandSide::OTHER>(otherLocal);
+        EnQuePair(local);
     }
 
     template <OperandSide RepeatSide>
@@ -524,29 +522,22 @@ public:
         uint64_t offset,
         uint32_t validLength)
     {
-        AscendC::LocalTensor<T> selfLocal = Alloc<OperandSide::SELF>();
-        AscendC::LocalTensor<T> otherLocal = Alloc<OperandSide::OTHER>();
-        AscendC::DataCopyExtParams copyParams{
-            1,
-            validLength * static_cast<uint32_t>(sizeof(T)),
-            0,
-            0,
-            0,
-        };
+        LocalPair local = AllocPair();
+        const AscendC::DataCopyExtParams copyParams =
+            OneBlockCopyParams(validLength);
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
         if constexpr (RepeatSide == OperandSide::SELF) {
             CopyFlatRepeat(
-                selfLocal, selfGm, offset, validLength, selfLength);
-            AscendC::DataCopyPad(
-                otherLocal, otherGm[offset], copyParams, padParams);
+                local.self, selfGm, offset, validLength, selfLength);
+            CopyPadded<OperandSide::OTHER>(
+                local.other, offset, copyParams, padParams);
         } else {
-            AscendC::DataCopyPad(
-                selfLocal, selfGm[offset], copyParams, padParams);
+            CopyPadded<OperandSide::SELF>(
+                local.self, offset, copyParams, padParams);
             CopyFlatRepeat(
-                otherLocal, otherGm, offset, validLength, otherLength);
+                local.other, otherGm, offset, validLength, otherLength);
         }
-        EnQue<OperandSide::SELF>(selfLocal);
-        EnQue<OperandSide::OTHER>(otherLocal);
+        EnQuePair(local);
     }
 
     template <OperandSide RepeatSide>
@@ -555,29 +546,19 @@ public:
         uint64_t sourceOffset,
         uint32_t validLength)
     {
-        AscendC::LocalTensor<T> selfLocal = Alloc<OperandSide::SELF>();
-        AscendC::LocalTensor<T> otherLocal = Alloc<OperandSide::OTHER>();
-        AscendC::DataCopyExtParams copyParams{
-            1,
-            validLength * static_cast<uint32_t>(sizeof(T)),
-            0,
-            0,
-            0,
-        };
+        LocalPair local = AllocPair();
+        const AscendC::DataCopyExtParams copyParams =
+            OneBlockCopyParams(validLength);
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
-        if constexpr (RepeatSide == OperandSide::SELF) {
-            AscendC::DataCopyPad(
-                selfLocal, selfGm[sourceOffset], copyParams, padParams);
-            AscendC::DataCopyPad(
-                otherLocal, otherGm[outputOffset], copyParams, padParams);
-        } else {
-            AscendC::DataCopyPad(
-                selfLocal, selfGm[outputOffset], copyParams, padParams);
-            AscendC::DataCopyPad(
-                otherLocal, otherGm[sourceOffset], copyParams, padParams);
-        }
-        EnQue<OperandSide::SELF>(selfLocal);
-        EnQue<OperandSide::OTHER>(otherLocal);
+        const uint64_t selfOffset = SelectOperandValue<RepeatSide>(
+            sourceOffset, outputOffset);
+        const uint64_t otherOffset = SelectOperandValue<RepeatSide>(
+            outputOffset, sourceOffset);
+        CopyPadded<OperandSide::SELF>(
+            local.self, selfOffset, copyParams, padParams);
+        CopyPadded<OperandSide::OTHER>(
+            local.other, otherOffset, copyParams, padParams);
+        EnQuePair(local);
     }
 
     __aicore__ inline void LoadGeneralBroadcastPair(
@@ -588,28 +569,26 @@ public:
         const uint64_t *selfStride,
         const uint64_t *otherStride)
     {
-        AscendC::LocalTensor<T> selfLocal = Alloc<OperandSide::SELF>();
-        AscendC::LocalTensor<T> otherLocal = Alloc<OperandSide::OTHER>();
+        LocalPair local = AllocPair();
         for (uint32_t i = 0; i < tileLength; ++i) {
             if (i < validLength) {
                 // GENERAL 的逐元素 ND offset 是正确性 fallback，也是当前
                 // 已知 Scalar 热点；本轮只迁移所有权，不改变寻址算法。
                 const uint64_t outputOffset = offset + i;
-                selfLocal.SetValue(
+                local.self.SetValue(
                     i,
                     selfGm.GetValue(DenseBroadcastAddressing::Offset(
                         outputOffset, rank, outputShape, selfStride)));
-                otherLocal.SetValue(
+                local.other.SetValue(
                     i,
                     otherGm.GetValue(DenseBroadcastAddressing::Offset(
                         outputOffset, rank, outputShape, otherStride)));
             } else {
-                selfLocal.SetValue(i, static_cast<T>(0));
-                otherLocal.SetValue(i, static_cast<T>(0));
+                local.self.SetValue(i, static_cast<T>(0));
+                local.other.SetValue(i, static_cast<T>(0));
             }
         }
-        EnQue<OperandSide::SELF>(selfLocal);
-        EnQue<OperandSide::OTHER>(otherLocal);
+        EnQuePair(local);
     }
 
     template <OperandSide Side>
@@ -620,13 +599,8 @@ public:
         uint32_t mode)
     {
         AscendC::LocalTensor<T> local = Alloc<Side>();
-        AscendC::DataCopyExtParams copyParams{
-            1,
-            validLength * static_cast<uint32_t>(sizeof(T)),
-            0,
-            0,
-            0,
-        };
+        const AscendC::DataCopyExtParams copyParams =
+            OneBlockCopyParams(validLength);
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
         if (mode == INNER_RUN_CONTIGUOUS) {
             AscendC::DataCopyPad(
@@ -682,6 +656,44 @@ public:
     }
 
 private:
+    __aicore__ inline LocalPair AllocPair()
+    {
+        return {
+            Alloc<OperandSide::SELF>(),
+            Alloc<OperandSide::OTHER>(),
+        };
+    }
+
+    __aicore__ inline void EnQuePair(LocalPair local)
+    {
+        EnQue<OperandSide::SELF>(local.self);
+        EnQue<OperandSide::OTHER>(local.other);
+    }
+
+    __aicore__ inline AscendC::DataCopyExtParams OneBlockCopyParams(
+        uint32_t validLength)
+    {
+        // blockLen 以字节计；offset/validLength 仍以元素计。
+        return {
+            1,
+            validLength * static_cast<uint32_t>(sizeof(T)),
+            0,
+            0,
+            0,
+        };
+    }
+
+    template <OperandSide Side>
+    __aicore__ inline void CopyPadded(
+        AscendC::LocalTensor<T> destination,
+        uint64_t offset,
+        const AscendC::DataCopyExtParams &copyParams,
+        const AscendC::DataCopyPadExtParams<T> &padParams)
+    {
+        AscendC::DataCopyPad(
+            destination, Global<Side>()[offset], copyParams, padParams);
+    }
+
     template <OperandSide Side>
     __aicore__ inline AscendC::GlobalTensor<T> &Global()
     {
@@ -723,13 +735,8 @@ private:
             const uint32_t copyLength = remainingInPeriod < remaining
                 ? static_cast<uint32_t>(remainingInPeriod)
                 : remaining;
-            AscendC::DataCopyExtParams copyParams{
-                1,
-                copyLength * static_cast<uint32_t>(sizeof(T)),
-                0,
-                0,
-                0,
-            };
+            const AscendC::DataCopyExtParams copyParams =
+                OneBlockCopyParams(copyLength);
             AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
             AscendC::DataCopyPad(
                 destination[localOffset],
@@ -1124,17 +1131,56 @@ public:
 
     __aicore__ inline void Process()
     {
-        // 同 shape 的通用多 tile 路径。validLength 是本轮真实元素数，
-        // tileLength 是 UB/Vector 对齐长度；最后一轮通常二者不同。
+        ProcessDenseTiles<DenseTileLoader::CONTIGUOUS>();
+    }
+
+    template <DenseTileLoader Loader,
+              OperandSide PatternSide = OperandSide::SELF>
+    __aicore__ inline void ProcessDenseTiles()
+    {
+        // 连续、物化 scalar、GENERAL 和 repeat 共用一个 tile
+        // mainloop。Loader/PatternSide 是编译期 policy，不会在稳态
+        // 循环增加运行时路由。
         uint64_t offset = blockOffset;
         const uint64_t blockEnd = blockOffset + coreLength;
         while (offset < blockEnd) {
             const uint64_t remaining = blockEnd - offset;
-            const uint32_t validLength = remaining < tileLength
+            uint32_t validLength = remaining < tileLength
                 ? static_cast<uint32_t>(remaining)
                 : tileLength;
+            uint64_t sourceOffset = 0;
+            if constexpr (Loader == DenseTileLoader::UNALIGNED_REPEAT) {
+                const uint64_t period =
+                    inputTransport.template Length<PatternSide>();
+                sourceOffset = offset % period;
+                const uint64_t remainingInPeriod = period - sourceOffset;
+                if (remainingInPeriod < validLength) {
+                    validLength = static_cast<uint32_t>(remainingInPeriod);
+                }
+            }
 
-            inputTransport.LoadPair(offset, validLength);
+            if constexpr (Loader == DenseTileLoader::CONTIGUOUS) {
+                inputTransport.LoadPair(offset, validLength);
+            } else if constexpr (
+                Loader == DenseTileLoader::MATERIALIZED_SCALAR) {
+                inputTransport.template LoadScalarPair<PatternSide>(
+                    offset, validLength);
+            } else if constexpr (
+                Loader == DenseTileLoader::GENERAL_BROADCAST) {
+                inputTransport.LoadGeneralBroadcastPair(
+                    offset,
+                    validLength,
+                    rank,
+                    outputShape,
+                    selfStride,
+                    otherStride);
+            } else if constexpr (Loader == DenseTileLoader::FLAT_REPEAT) {
+                inputTransport.template LoadFlatRepeatPair<PatternSide>(
+                    offset, validLength);
+            } else {
+                inputTransport.template LoadUnalignedRepeatPair<PatternSide>(
+                    offset, sourceOffset, validLength);
+            }
             Compute();
             outputTransport.Copy(offset, validLength);
             offset += validLength;
@@ -1191,45 +1237,8 @@ public:
         }
 
         // BF16/INT8/INT32：每个 tile 在 UB 展开标量，另一侧连续搬入。
-        uint64_t offset = blockOffset;
-        const uint64_t blockEnd = blockOffset + coreLength;
-        while (offset < blockEnd) {
-            const uint64_t remaining = blockEnd - offset;
-            const uint32_t validLength = remaining < tileLength
-                ? static_cast<uint32_t>(remaining)
-                : tileLength;
-
-            inputTransport.template LoadScalarPair<ScalarSide>(
-                offset, validLength);
-            Compute();
-            outputTransport.Copy(offset, validLength);
-            offset += validLength;
-        }
-    }
-
-    __aicore__ inline void ProcessGeneralBroadcast()
-    {
-        // 任意合法广播的正确性保底路径。当前地址生成在 Scalar 上逐元素
-        // 进行，功能通用但开销较高，后续应继续拆分行/列等连续 pattern。
-        uint64_t offset = blockOffset;
-        const uint64_t blockEnd = blockOffset + coreLength;
-        while (offset < blockEnd) {
-            const uint64_t remaining = blockEnd - offset;
-            const uint32_t validLength = remaining < tileLength
-                ? static_cast<uint32_t>(remaining)
-                : tileLength;
-
-            inputTransport.LoadGeneralBroadcastPair(
-                offset,
-                validLength,
-                rank,
-                outputShape,
-                selfStride,
-                otherStride);
-            Compute();
-            outputTransport.Copy(offset, validLength);
-            offset += validLength;
-        }
+        ProcessDenseTiles<
+            DenseTileLoader::MATERIALIZED_SCALAR, ScalarSide>();
     }
 
     __aicore__ inline void ProcessInnerRunBroadcast()
@@ -1565,7 +1574,7 @@ public:
                 inputTransport.template DeQue<OperandSide::SELF>();
             AscendC::LocalTensor<T> otherLocal =
                 inputTransport.template DeQue<OperandSide::OTHER>();
-            ComputeInnerRunRow(
+            ComputeInnerRunRowOrdered<OperandSide::SELF>(
                 selfLocal,
                 otherLocal,
                 rowOutputOffset,
@@ -1575,55 +1584,6 @@ public:
             selfRunBase += selfPeriodRowStep;
             otherRunBase += otherPeriodRowStep;
             rowOutputOffset += innerRunLength;
-        }
-    }
-
-    template <OperandSide RepeatSide>
-    __aicore__ inline void ProcessFlatRepeat()
-    {
-        // RepeatSide 是可整块周期重复的连续 tensor，另一侧与输出等长。
-        uint64_t offset = blockOffset;
-        const uint64_t blockEnd = blockOffset + coreLength;
-        while (offset < blockEnd) {
-            const uint64_t remaining = blockEnd - offset;
-            const uint32_t validLength = remaining < tileLength
-                ? static_cast<uint32_t>(remaining)
-                : tileLength;
-
-            inputTransport.template LoadFlatRepeatPair<RepeatSide>(
-                offset, validLength);
-            Compute();
-            outputTransport.Copy(offset, validLength);
-            offset += validLength;
-        }
-    }
-
-    template <OperandSide RepeatSide>
-    __aicore__ inline void ProcessUnalignedRepeat()
-    {
-        // RepeatSide 的完整连续块会周期重复，但周期字节数不是 32B
-        // 的整数倍。每轮在周期边界前停下，并从 LocalTensor[0] 搬入。
-        uint64_t offset = blockOffset;
-        const uint64_t blockEnd = blockOffset + coreLength;
-        while (offset < blockEnd) {
-            const uint64_t period =
-                inputTransport.template Length<RepeatSide>();
-            const uint64_t sourceOffset = offset % period;
-            const uint64_t remainingInPeriod = period - sourceOffset;
-            const uint64_t remainingInBlock = blockEnd - offset;
-            uint64_t valid = remainingInBlock < remainingInPeriod
-                ? remainingInBlock
-                : remainingInPeriod;
-            if (valid > tileLength) {
-                valid = tileLength;
-            }
-            const uint32_t validLength = static_cast<uint32_t>(valid);
-
-            inputTransport.template LoadUnalignedRepeatPair<RepeatSide>(
-                offset, sourceOffset, validLength);
-            Compute();
-            outputTransport.Copy(offset, validLength);
-            offset += validLength;
         }
     }
 
@@ -1696,13 +1656,16 @@ private:
         uint64_t outputOffset,
         uint32_t validLength)
     {
-        if constexpr (FirstSide == OperandSide::SELF) {
-            ComputeInnerRunRow(
-                firstLocal, secondLocal, outputOffset, validLength);
-        } else {
-            ComputeInnerRunRow(
-                secondLocal, firstLocal, outputOffset, validLength);
-        }
+        // 尾 segment 只向上补到 Vector 的 256B count 约束，
+        // 不扩展到整个 UB tile。
+        const uint32_t computeLength = AlignUp(
+            validLength, ComputeAlignmentElements<T>());
+        AscendC::LocalTensor<uint8_t> outputLocal =
+            outputTransport.Alloc();
+        ComputeLoadedInputsOrderedTo<FirstSide>(
+            firstLocal, secondLocal, outputLocal, computeLength);
+        outputTransport.EnQue(outputLocal);
+        outputTransport.Copy(outputOffset, validLength);
     }
 
     template <OperandSide ScalarSide>
@@ -1790,21 +1753,6 @@ private:
         }
     }
 
-    __aicore__ inline void ComputeInnerRunRow(
-        AscendC::LocalTensor<T> selfLocal,
-        AscendC::LocalTensor<T> otherLocal,
-        uint64_t outputOffset,
-        uint32_t validLength)
-    {
-        // Vector count 接口按 256B 对齐，但最后一个 segment 不必继续计算
-        // 整个 UB tile。比如 FP16 的 3000 个有效元素只计算 3072 个，
-        // 而不是旧路径中的 8192 个。
-        const uint32_t computeLength = AlignUp(
-            validLength, ComputeAlignmentElements<T>());
-        ComputeLoadedInputs(selfLocal, otherLocal, computeLength);
-        outputTransport.Copy(outputOffset, validLength);
-    }
-
     __aicore__ inline void Compute()
     {
         AscendC::LocalTensor<T> selfLocal =
@@ -1838,20 +1786,9 @@ private:
     {
         AscendC::LocalTensor<uint8_t> outputLocal =
             outputTransport.Alloc();
-        ComputeLoadedScalarTo<ScalarSide>(
-            contiguousLocal, scalar, outputLocal, computeLength);
-        outputTransport.EnQue(outputLocal);
-    }
-
-    template <OperandSide ScalarSide>
-    __aicore__ inline void ComputeLoadedScalarTo(
-        AscendC::LocalTensor<T> contiguousLocal,
-        T scalar,
-        AscendC::LocalTensor<uint8_t> outputLocal,
-        uint32_t computeLength)
-    {
         compute.template CompareScalar<ScalarSide>(
             contiguousLocal, scalar, outputLocal, computeLength);
+        outputTransport.EnQue(outputLocal);
     }
 
     __aicore__ inline bool CanUseBatchedMte3FastPath(
@@ -1890,7 +1827,7 @@ private:
             for (uint32_t row = 0; row < batchRows; ++row) {
                 const T scalar =
                     inputTransport.template Value<ScalarSide>(scalarOffset);
-                ComputeLoadedScalarTo<ScalarSide>(
+                compute.template CompareScalar<ScalarSide>(
                     contiguousLocal,
                     scalar,
                     outputLocal[row * tileLength],
@@ -1970,7 +1907,8 @@ __aicore__ inline void RunGreaterKey(
         if constexpr (Key == GreaterTilingKey::GENERAL_BROADCAST) {
             op.template Init<KernelMetadata::BROADCAST>(
                 self, other, output, tilingData);
-            op.ProcessGeneralBroadcast();
+            op.template ProcessDenseTiles<
+                DenseTileLoader::GENERAL_BROADCAST>();
         } else if constexpr (Key == GreaterTilingKey::INNER_RUN) {
             op.template Init<KernelMetadata::INNER_RUN>(
                 self, other, output, tilingData);
@@ -1987,16 +1925,22 @@ __aicore__ inline void RunGreaterKey(
             } else if constexpr (Key == GreaterTilingKey::OTHER_SCALAR) {
                 op.template ProcessScalarBroadcast<OperandSide::OTHER>();
             } else if constexpr (Key == GreaterTilingKey::SELF_FLAT_REPEAT) {
-                op.template ProcessFlatRepeat<OperandSide::SELF>();
+                op.template ProcessDenseTiles<
+                    DenseTileLoader::FLAT_REPEAT, OperandSide::SELF>();
             } else if constexpr (
                 Key == GreaterTilingKey::OTHER_FLAT_REPEAT) {
-                op.template ProcessFlatRepeat<OperandSide::OTHER>();
+                op.template ProcessDenseTiles<
+                    DenseTileLoader::FLAT_REPEAT, OperandSide::OTHER>();
             } else if constexpr (
                 Key == GreaterTilingKey::SELF_UNALIGNED_REPEAT) {
-                op.template ProcessUnalignedRepeat<OperandSide::SELF>();
+                op.template ProcessDenseTiles<
+                    DenseTileLoader::UNALIGNED_REPEAT,
+                    OperandSide::SELF>();
             } else if constexpr (
                 Key == GreaterTilingKey::OTHER_UNALIGNED_REPEAT) {
-                op.template ProcessUnalignedRepeat<OperandSide::OTHER>();
+                op.template ProcessDenseTiles<
+                    DenseTileLoader::UNALIGNED_REPEAT,
+                    OperandSide::OTHER>();
             }
         }
     }
