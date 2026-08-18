@@ -77,8 +77,9 @@ __aicore__ inline void RunGreaterCompileProbe(
             return;
         }
         if (totalCount == 4 || totalCount == 5) {
-            tilingData.selfLength = 120;
-            tilingData.otherLength = 400;
+            const bool selfScalar = totalCount == 4;
+            tilingData.selfLength = selfScalar ? 120 : 400;
+            tilingData.otherLength = selfScalar ? 400 : 120;
             tilingData.totalLength = 12000;
             tilingData.tileLength = 128;
             tilingData.innerRunLength = 100;
@@ -90,7 +91,7 @@ __aicore__ inline void RunGreaterCompileProbe(
                 GreaterTilingKey::CROSS_PERIOD_SELF_SCALAR>;
             using OtherScalarPolicy = greater_kernel::KernelPolicy<
                 GreaterTilingKey::CROSS_PERIOD_OTHER_SCALAR>;
-            if (totalCount == 4) {
+            if (selfScalar) {
                 greater_kernel::KernelGreater<T, SelfScalarPolicy> crossSelf;
                 crossSelf.Init(x, other, out, tilingData);
                 crossSelf.Run();

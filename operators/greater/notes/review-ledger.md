@@ -615,6 +615,19 @@ key9 的每核源码级 issue。Device 按完整 `[R,N]` period 分核：dense p
 Host 模型、metadata 和 shell 静态证据，CANN compile、ON/OFF 完整 matrix、
 正反序 profile 和 instruction trace 均未完成，不构成正确性或性能结论。
 
+commit `34ce986c9e75b990bd7f0f8b5a9f7f113f4a04e3` 随后的同环境
+OFF -> ON 五次中位数 A/B 完成了 key18/19 第一轮真机验证。self scalar
+从 key9 `624.680 us` 降到 key18 `161.840 us`（`-74.092%`, `3.860x`），
+other scalar 从 key9 `576.180 us` 降到 key19 `161.900 us`
+（`-71.901%`, `3.559x`）。两方向 MTE2 active time 下降约 `96%`、MTE3
+下降约 `81%`、Scalar 下降约 `74%`，Vector 基本不变，与“保留逐行
+CompareScalar，只合并 period 级输入/输出生命周期”的设计一致。两个 long
+key9 control 和 key17 control 均下降；最短 key9 control 回退 `4.912%`，仍在
+预设约 5% 门槛内。共同决定是保留 key18/19 并进入干净官方打包；完整身份、
+逐项数据与证据路径见
+[`cross-scalar-period-ab.md`](cross-scalar-period-ab.md)。该结论仍不等于命中
+隐藏 Case2，官方总分必须单独记录。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
