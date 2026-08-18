@@ -588,9 +588,18 @@ Host 令 `paddedRepeatLength=AlignUp(repeatLength, 256B/typeSize)`，并只在
 GM 行写入 padded UB pitch；compact 侧只搬一个有效 repeat，再以合法的 padded
 `srcShape[1]` 做 Broadcast；Compare 覆盖完整 padded period，二维 MTE3 只把
 每行有效 bool 字节压回连续 GM。UB tail 从不映射到 GM，因此不能用 padding
-读取越界来换对齐。该实现仍需 CANN compile probe、ON 完整 matrix 和
-OFF/ON `materialized-period` suite 验证，在此之前 key16/17 不构成正确性或
-性能结论。
+读取越界来换对齐。该实现当时仍需 CANN compile probe、ON 完整 matrix 和
+OFF/ON `materialized-period` suite 验证。
+
+上述门禁随后在 commit `2815c204df04bfda2911abee5274ed8df5d59ca9`
+完成：物理 Ascend910B4 / CANN 8.5.0 上候选完整 matrix 通过 `410/410`，
+正反序各 5 次中位数均命中预期 key。两个顺序 `ON/OFF` 比值的几何平均显示，
+aligned other/self 分别下降 `74.892%/74.393%`（`3.983x/3.905x`），padded
+other/self 分别下降 `30.128%/30.147%`（均约 `1.43x`），key9 control 综合
+漂移为 `+0.705%`。共同决定是保留 key14--17；完整身份、流水归因和服务器
+证据路径见 [`materialized-period-forward-reverse.md`](materialized-period-forward-reverse.md)。
+这轮数据只属于 key14--17，不包含后续 key18/19，不能用于宣称
+cross-scalar-period 已通过真机验证。
 
 2026-08-18 新增默认关闭的 key18/19 cross-scalar-period 实验，目标是
 `(M,R,1) <-> (1,R,N)` 这一仍停留在 key9 的严格 layout class，而不是恢复
