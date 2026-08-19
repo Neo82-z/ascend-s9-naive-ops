@@ -2,6 +2,9 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+artifact_root="${ASCEND_S9_GREATER_ARTIFACT_ROOT:-${repo_root}}"
+mkdir -p "${artifact_root}"
+artifact_root="$(realpath "${artifact_root}")"
 case_dir=""
 profile_suite="case2"
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -318,7 +321,7 @@ print(digest)
 PY
 )
 
-profile_root="${repo_root}/profiles/greater/review-input/${experiment_label}/${profile_suite}-${timestamp}"
+profile_root="${artifact_root}/profiles/greater/review-input/${experiment_label}/${profile_suite}-${timestamp}"
 summary_csv="${profile_root}/profile-summary.csv"
 if [[ -e "${profile_root}" ]]; then
   echo "refusing to reuse profile output directory: ${profile_root}" >&2
@@ -392,6 +395,7 @@ env | LC_ALL=C sort | awk -F= '
   echo "commit=${commit}"
   echo "worktree=${state}"
   echo "experiment=${experiment_label}"
+  echo "artifact_root=${artifact_root}"
   echo "suite=${profile_suite}"
   echo "profile_repeats=${profile_repeats}"
   echo "profile_protocol=${profile_protocol}"

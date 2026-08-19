@@ -218,6 +218,7 @@ fi
 (
   cd "${clean_repo}"
   ASCEND_S9_EXPERIMENT_LABEL="${submission_configuration}-submission-${short_commit}" \
+  ASCEND_S9_GREATER_ARTIFACT_ROOT="${clean_repo}" \
   ASCEND_S9_SAVE_KERNEL_TEMPS="${submission_save_kernel_temps}" \
   ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH="${submission_int32_reused_row_batch}" \
     ./scripts/build-greater-experiment.sh 0 8 ON ON ON

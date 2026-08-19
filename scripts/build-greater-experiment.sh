@@ -2,6 +2,9 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+artifact_root="${ASCEND_S9_GREATER_ARTIFACT_ROOT:-${repo_root}}"
+mkdir -p "${artifact_root}"
+artifact_root="$(realpath "${artifact_root}")"
 if (( $# > 5 )); then
   echo "usage: $0 [core_cap] [batch_rows]" \
     "[inner_run_double_buffer] [materialized_period]" \
@@ -134,8 +137,8 @@ fi
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 run_id="${timestamp}-p$$"
 experiment_id="${experiment_base}-${run_id}"
-build_dir="${repo_root}/build/greater-910b-${experiment_id}"
-evidence_dir="${repo_root}/profiles/greater/review-input/${experiment_id}/build"
+build_dir="${artifact_root}/build/greater-910b-${experiment_id}"
+evidence_dir="${artifact_root}/profiles/greater/review-input/${experiment_id}/build"
 if [[ -e "${build_dir}" ]]; then
   echo "refusing to reuse experiment build directory: ${build_dir}" >&2
   exit 1
@@ -271,6 +274,7 @@ fi
   echo "worktree=clean"
   echo "experiment_base=${experiment_base}"
   echo "experiment=${experiment_id}"
+  echo "artifact_root=${artifact_root}"
   echo "run_id=${run_id}"
   echo "configuration=${config_label}"
   echo "cann_root=${ASCEND_S9_CAPTURED_CANN_ROOT}"
@@ -404,6 +408,7 @@ print(hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest())
 PY
 )
 {
+  printf 'export ASCEND_S9_GREATER_ARTIFACT_ROOT=%q\n' "${artifact_root}"
   printf 'export ASCEND_S9_EXPERIMENT_LABEL=%q\n' "${experiment_id}"
   printf 'export ASCEND_S9_LOCAL_OPP_ROOT=%q\n' "${install_root}"
   printf 'export ASCEND_S9_EXPERIMENT_BUILD_DIR=%q\n' "${build_dir}"

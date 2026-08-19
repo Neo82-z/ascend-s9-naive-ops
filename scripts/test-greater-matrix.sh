@@ -2,6 +2,9 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+artifact_root="${ASCEND_S9_GREATER_ARTIFACT_ROOT:-${repo_root}}"
+mkdir -p "${artifact_root}"
+artifact_root="$(realpath "${artifact_root}")"
 case_dir=""
 quick=0
 large=0
@@ -97,7 +100,7 @@ if [[ ! "${experiment_label}" =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "ASCEND_S9_EXPERIMENT_LABEL contains unsafe path characters" >&2
   exit 2
 fi
-correctness_root="${repo_root}/profiles/greater/review-input/${experiment_label}/correctness-${timestamp}"
+correctness_root="${artifact_root}/profiles/greater/review-input/${experiment_label}/correctness-${timestamp}"
 mkdir -p "${correctness_root}"
 git -C "${repo_root}" status --short --untracked-files=all \
   > "${correctness_root}/git-status.txt"
@@ -107,6 +110,7 @@ git -C "${repo_root}" diff --binary HEAD \
   > "${correctness_root}/environment.txt"
 {
   echo "experiment=${experiment_label}"
+  echo "artifact_root=${artifact_root}"
   echo "commit=$(git -C "${repo_root}" rev-parse --verify HEAD 2>/dev/null || echo uncommitted)"
   echo "case_dir=${case_dir}"
   echo "local_opp_root=${local_opp_root}"
