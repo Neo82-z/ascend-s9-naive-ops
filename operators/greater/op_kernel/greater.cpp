@@ -23,12 +23,14 @@ constexpr uint32_t DIAGNOSTIC_REPEAT_NONE = 0;
 constexpr uint32_t DIAGNOSTIC_REPEAT_PER_ROW = 1;
 constexpr uint32_t DIAGNOSTIC_REPEAT_REUSED_SELF = 2;
 constexpr uint32_t DIAGNOSTIC_REPEAT_REUSED_OTHER = 3;
+constexpr uint32_t DIAGNOSTIC_REPEAT_REUSED_SELF_OTHER_SCALAR = 4;
 constexpr uint32_t DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF =
     ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF;
 constexpr uint32_t DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS =
     ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS;
 static_assert(
-    DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF <= DIAGNOSTIC_REPEAT_REUSED_OTHER,
+    DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF <=
+        DIAGNOSTIC_REPEAT_REUSED_SELF_OTHER_SCALAR,
     "invalid INT32 key 9 diagnostic leaf");
 static_assert(
     DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS == 1 ||
@@ -1993,6 +1995,19 @@ public:
                         DIAGNOSTIC_REPEAT_REUSED_SELF) {
                     ProcessReusedInnerRunSegment<OperandSide::SELF>(
                         tile);
+                }
+                if constexpr (
+                    ComputePolicy::USE_EXACT_INT32_VECTOR &&
+                    DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF ==
+                        DIAGNOSTIC_REPEAT_REUSED_SELF_OTHER_SCALAR) {
+                    // Final OJ branch dye: the metadata mode is global for
+                    // the launch, so one conditional package distinguishes
+                    // scalar materialization from contiguous changing rows
+                    // without changing partitioning or the selected leaf.
+                    if (innerRunMetadata.otherMode == INNER_RUN_SCALAR) {
+                        ProcessReusedInnerRunSegment<OperandSide::SELF>(
+                            tile);
+                    }
                 }
                 return;
             }

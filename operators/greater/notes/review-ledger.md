@@ -682,6 +682,22 @@ blockDim、period/chunk、MTE2、MTE3 和 queue 生命周期不变；leaf amplif
 为 `(T4/T1-1)/3`。正式解释 OJ 结果前还必须确认 INT32 key9 对象确实增大，
 排除额外三次调用被 Bisheng 消除。
 
+compute-only x4 包的静态审计确认只有 INT32 对象改变：对象从 leaf probe 的
+`75240B` 增至 `79336B`，INT32 key9 符号从 `13408/13448B` 增至
+`19444B`，其余 dtype 和 INT32 其他 key 均逐字节或逐符号大小不变。OJ
+Case2 从未扰动的 `830.46 us` 增至 `2100.25 us`。按
+`T1=F+C, T4=F+4C` 估算，单次 exact compute 为 `423.26 us`，占基线
+`50.97%`，非 compute 部分约 `407.20 us`。因此 A（exact compare）与 B
+（逐行搬运/queue/MTE3）都是一级问题；只完全消除 A 的理想上限也只有约
+`2.04x`，不能单独接近 200us。
+
+最后一个 branch dye 只在已经确认的 INT32 key9 reused-self leaf 内、且
+`otherMode==INNER_RUN_SCALAR` 时把同一 executor 再执行一次。若 Case2 再次
+升到 reused-self amplification 的约 1.5ms，说明 changing OTHER 是逐行
+`GM GetValue + Duplicate`；若保持约 0.83ms，则在 Host metadata 只允许
+scalar/contiguous 两种 mode 的契约下确认 OTHER contiguous，应转向 2D MTE2
+与 batched MTE3。该染色不得与 compute x4 同时开启。
+
 一次诊断包的隔离官方验收在 kernel 启动前失败：CANN 报
 `storage_limit=199MB`，低于允许的 `200MB`，错误发生在 `aclInit`，不属于
 Greater correctness。提交控制器现将隔离 worktree 默认放到 `${TMPDIR:-/tmp}`，

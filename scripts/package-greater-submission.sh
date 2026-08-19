@@ -57,7 +57,8 @@ Options:
   --keep-worktree    preserve the isolated worktree after success
   --diagnostic-int32-key9-repeat-leaf LEAF
                      repeat one INT32 key 9 leaf: per-row, reused-self,
-                     or reused-other (default: none)
+                     reused-other, or reused-self-other-scalar
+                     (default: none)
   --diagnostic-int32-key9-compute-repeats COUNT
                      run the INT32 key 9 exact-vector body 1 or 4 times
                      without repeating MTE2/MTE3 (default: 1)
@@ -116,9 +117,9 @@ if [[ -z "${expected_physical_soc}" ]]; then
   exit 2
 fi
 case "${diagnostic_int32_key9_repeat_leaf}" in
-  none|per-row|reused-self|reused-other) ;;
+  none|per-row|reused-self|reused-other|reused-self-other-scalar) ;;
   *)
-    echo "INT32 key 9 diagnostic leaf must be none, per-row, reused-self, or reused-other" >&2
+    echo "INT32 key 9 diagnostic leaf probe is invalid" >&2
     exit 2
     ;;
 esac
