@@ -311,17 +311,24 @@ def choose_inner_run_tiling_key(
     )
 
 
-def apply_int32_key9_diagnostic_core_cap(
+def apply_int32_key9_per_row_diagnostic_core_cap(
     block_count: int,
     tiling_key: int,
     dtype: str,
     diagnostic_cap: int,
+    period_rows: int,
+    self_row_step: int,
+    other_row_step: int,
 ) -> int:
-    """Mirror the post-policy OJ identity probe in TilingFunc."""
+    """Mirror the post-policy per-row OJ identity probe in TilingFunc."""
+    per_row_only = period_rows == 1 or (
+        self_row_step != 0 and other_row_step != 0
+    )
     if (
         diagnostic_cap == 0
         or tiling_key != INNER_RUN_TILING_KEY
         or dtype != "int32"
+        or not per_row_only
     ):
         return block_count
     return max(min(block_count, diagnostic_cap), 1)
@@ -433,34 +440,53 @@ def assert_cursor_range_matches_general_broadcast(
 
 
 class InnerRunModelTest(unittest.TestCase):
-    def test_int32_key9_diagnostic_cap_is_strictly_scoped(self) -> None:
+    def test_int32_key9_per_row_diagnostic_cap_is_strictly_scoped(self) -> None:
+        def apply(
+            block_count: int = 40,
+            tiling_key: int = 9,
+            dtype: str = "int32",
+            diagnostic_cap: int = 4,
+            period_rows: int = 30,
+            self_row_step: int = 100,
+            other_row_step: int = 100,
+        ) -> int:
+            return apply_int32_key9_per_row_diagnostic_core_cap(
+                block_count,
+                tiling_key,
+                dtype,
+                diagnostic_cap,
+                period_rows,
+                self_row_step,
+                other_row_step,
+            )
+
+        self.assertEqual(apply(), 4)
+        self.assertEqual(apply(block_count=3), 3)
+        self.assertEqual(apply(diagnostic_cap=0), 40)
+        self.assertEqual(apply(dtype="float16"), 40)
+        self.assertEqual(apply(tiling_key=4), 40)
+        self.assertEqual(apply(self_row_step=0), 40)
+        self.assertEqual(apply(other_row_step=0), 40)
+        # A one-row period forces tile.rowCount=1, so the Device cannot enter
+        # either reused leaf even when one operand has rowStep=0.
         self.assertEqual(
-            apply_int32_key9_diagnostic_core_cap(40, 9, "int32", 4), 4
-        )
-        self.assertEqual(
-            apply_int32_key9_diagnostic_core_cap(3, 9, "int32", 4), 3
-        )
-        self.assertEqual(
-            apply_int32_key9_diagnostic_core_cap(40, 9, "int32", 0), 40
-        )
-        self.assertEqual(
-            apply_int32_key9_diagnostic_core_cap(40, 9, "float16", 4),
-            40,
-        )
-        self.assertEqual(
-            apply_int32_key9_diagnostic_core_cap(40, 4, "int32", 4), 40
+            apply(period_rows=1, self_row_step=0, other_row_step=100), 4
         )
 
     def test_int32_key9_diagnostic_cap_preserves_row_coverage(self) -> None:
-        metadata = derive_inner_run((2024, 30, 100), (2024, 1, 100))
+        metadata = derive_inner_run((2024, 30, 1), (1, 30, 100))
         self.assertIsNotNone(metadata)
         assert metadata is not None
-        block_count = apply_int32_key9_diagnostic_core_cap(
+        block_count = apply_int32_key9_per_row_diagnostic_core_cap(
             block_count=40,
             tiling_key=INNER_RUN_TILING_KEY,
             dtype="int32",
             diagnostic_cap=4,
+            period_rows=metadata.period_rows,
+            self_row_step=metadata.self_step,
+            other_row_step=metadata.other_step,
         )
+        self.assertEqual(block_count, 4)
         ranges = [
             core_row_range(metadata.run_count, block_count, block)
             for block in range(block_count)

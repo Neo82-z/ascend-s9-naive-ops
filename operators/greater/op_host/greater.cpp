@@ -9,8 +9,8 @@
 #ifndef ASCEND_S9_GREATER_INNER_RUN_CORE_CAP
 #define ASCEND_S9_GREATER_INNER_RUN_CORE_CAP 0
 #endif
-#ifndef ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_CORE_CAP
-#define ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_CORE_CAP 0
+#ifndef ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_PER_ROW_CORE_CAP
+#define ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_PER_ROW_CORE_CAP 0
 #endif
 #ifndef ASCEND_S9_GREATER_MTE3_BATCH_ROWS
 #define ASCEND_S9_GREATER_MTE3_BATCH_ROWS 8
@@ -42,10 +42,10 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr uint32_t INNER_RUN_CORE_CAP =
     ASCEND_S9_GREATER_INNER_RUN_CORE_CAP;
-// OJ 路径身份探针：只在 Host 已经最终选择 INT32 key 9 后降低启动核数。
-// 默认 0 完全关闭，不参与正常 Policy 选择，也不改变 tiling metadata。
-constexpr uint32_t DIAGNOSTIC_INT32_KEY9_CORE_CAP =
-    ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_CORE_CAP;
+// OJ 路径身份探针：只在 Host 已最终选择 INT32 key 9 且 metadata 保证
+// Device 必然进入 per-row executor 后降低启动核数。默认 0 完全关闭。
+constexpr uint32_t DIAGNOSTIC_INT32_KEY9_PER_ROW_CORE_CAP =
+    ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_PER_ROW_CORE_CAP;
 // 保留已有 CMake 参数名以便历史 r1/r4/r8 实验可复现；它现在同时限制
 // scalar key 9 的 MTE3 batch 和 key 10/11 的完整 period tile 行数。
 constexpr uint32_t INNER_RUN_BATCH_ROWS =
@@ -1150,18 +1150,26 @@ uint64_t GetInnerRunTilingKey(
         : GreaterTilingKey::INNER_RUN_REUSED_OTHER_PIPELINE);
 }
 
-uint32_t ApplyDiagnosticCoreCap(
+uint32_t ApplyInt32Key9PerRowDiagnosticCoreCap(
     uint32_t blockDim,
     uint64_t tilingKey,
-    ge::DataType dataType)
+    ge::DataType dataType,
+    const GreaterTilingData &tiling)
 {
-    if (DIAGNOSTIC_INT32_KEY9_CORE_CAP == 0 ||
+    // INT32 不会进入 CompareScalar。只要 period 永远是单行，或两侧
+    // rowStep 都非零，Device 在任意分核数下都只能执行 per-row leaf；
+    // 其余布局可能随 core rowCount 改走 reused leaf，不能混入本探针。
+    const bool perRowOnly = tiling.innerRunPeriodRowCount == 1 ||
+        (tiling.selfPeriodRowStep != 0 &&
+         tiling.otherPeriodRowStep != 0);
+    if (DIAGNOSTIC_INT32_KEY9_PER_ROW_CORE_CAP == 0 ||
         tilingKey != KeyValue(GreaterTilingKey::INNER_RUN) ||
-        dataType != ge::DT_INT32) {
+        dataType != ge::DT_INT32 || !perRowOnly) {
         return blockDim;
     }
     return std::max<uint32_t>(
-        std::min<uint32_t>(blockDim, DIAGNOSTIC_INT32_KEY9_CORE_CAP),
+        std::min<uint32_t>(
+            blockDim, DIAGNOSTIC_INT32_KEY9_PER_ROW_CORE_CAP),
         FALLBACK_BLOCK_DIM);
 }
 
@@ -1292,7 +1300,8 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
                 ? GetInnerRunTilingKey(*tiling, selfType, blockDim)
                 : GetTilingKey(pattern, useAlignedOneTile)));
     const uint32_t launchBlockDim =
-        ApplyDiagnosticCoreCap(blockDim, tilingKey, selfType);
+        ApplyInt32Key9PerRowDiagnosticCoreCap(
+            blockDim, tilingKey, selfType, *tiling);
     context->SetTilingKey(tilingKey);
     context->SetBlockDim(launchBlockDim);
     size_t *workspaceSizes = context->GetWorkspaceSizes(1);

@@ -22,10 +22,10 @@ set(
   "Maximum AIV cores for Greater INNER_RUN (0 uses all available cores)"
 )
 set(
-  ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_CORE_CAP
+  ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_PER_ROW_CORE_CAP
   "0"
   CACHE STRING
-  "Diagnostic AIV core cap applied only to INT32 Greater tiling key 9 (0 disables it)"
+  "Diagnostic AIV core cap applied only to the INT32 key 9 per-row executor (0 disables it)"
 )
 set(
   ASCEND_S9_GREATER_MTE3_BATCH_ROWS
@@ -77,10 +77,10 @@ if(ASCEND_S9_OPERATOR STREQUAL "greater")
       "ASCEND_S9_GREATER_INNER_RUN_CORE_CAP must be a non-negative integer"
     )
   endif()
-  if(NOT ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_CORE_CAP MATCHES "^[0-9]+$")
+  if(NOT ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_PER_ROW_CORE_CAP MATCHES "^[0-9]+$")
     message(
       FATAL_ERROR
-      "ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_CORE_CAP must be a non-negative integer"
+      "ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_PER_ROW_CORE_CAP must be a non-negative integer"
     )
   endif()
   if(NOT ASCEND_S9_GREATER_MTE3_BATCH_ROWS MATCHES "^(1|4|8)$")

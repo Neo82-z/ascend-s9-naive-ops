@@ -639,6 +639,17 @@ Device executor；默认值 0 保持正式配置不变。首个候选使用 cap=
 通过 Case2 是否产生远超计时噪声的延迟变化验证 `INT32 -> key9`，不是获取
 更好的成绩。未获得 OJ 结果前，不得把该假设记为已定位。
 
+首轮探针 commit `7f114873e640` 将上述联合路径从最多 40 核限到 4 核；OJ
+Case2 从 `827.91 us` 上升到 `7819.76 us`（`9.445x`），而 Case1/3/4/5
+分别为 `3.86/55.49/74.77/195.71 us`，没有同量级扰动。由此确认隐藏
+Case2 的 dtype 为 INT32、final key 为 9，且原路径接近随 40→4 核线性
+缩放；这尚未区分 key9 内的 reused 与 per-row executor，也不证明 exact
+INT32 Compare 本身就是主要瓶颈。第二轮将探针收窄为
+`ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_PER_ROW_CORE_CAP`：只有 period 恒为
+单行，或 self/other rowStep 均非零，使 Device 在任意核数下必然执行
+per-row leaf 时才限核。这样避免诊断本身通过改变 core rowCount 把 reused
+布局切换到另一 executor。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
