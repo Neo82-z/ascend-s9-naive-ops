@@ -311,6 +311,22 @@ def choose_inner_run_tiling_key(
     )
 
 
+def apply_int32_key9_diagnostic_core_cap(
+    block_count: int,
+    tiling_key: int,
+    dtype: str,
+    diagnostic_cap: int,
+) -> int:
+    """Mirror the post-policy OJ identity probe in TilingFunc."""
+    if (
+        diagnostic_cap == 0
+        or tiling_key != INNER_RUN_TILING_KEY
+        or dtype != "int32"
+    ):
+        return block_count
+    return max(min(block_count, diagnostic_cap), 1)
+
+
 def pipelined_tile_stream_order(
     row_count: int,
     batch_rows: int,
@@ -417,6 +433,47 @@ def assert_cursor_range_matches_general_broadcast(
 
 
 class InnerRunModelTest(unittest.TestCase):
+    def test_int32_key9_diagnostic_cap_is_strictly_scoped(self) -> None:
+        self.assertEqual(
+            apply_int32_key9_diagnostic_core_cap(40, 9, "int32", 4), 4
+        )
+        self.assertEqual(
+            apply_int32_key9_diagnostic_core_cap(3, 9, "int32", 4), 3
+        )
+        self.assertEqual(
+            apply_int32_key9_diagnostic_core_cap(40, 9, "int32", 0), 40
+        )
+        self.assertEqual(
+            apply_int32_key9_diagnostic_core_cap(40, 9, "float16", 4),
+            40,
+        )
+        self.assertEqual(
+            apply_int32_key9_diagnostic_core_cap(40, 4, "int32", 4), 40
+        )
+
+    def test_int32_key9_diagnostic_cap_preserves_row_coverage(self) -> None:
+        metadata = derive_inner_run((2024, 30, 100), (2024, 1, 100))
+        self.assertIsNotNone(metadata)
+        assert metadata is not None
+        block_count = apply_int32_key9_diagnostic_core_cap(
+            block_count=40,
+            tiling_key=INNER_RUN_TILING_KEY,
+            dtype="int32",
+            diagnostic_cap=4,
+        )
+        ranges = [
+            core_row_range(metadata.run_count, block_count, block)
+            for block in range(block_count)
+        ]
+        self.assertEqual(ranges[0][0], 0)
+        self.assertEqual(ranges[-1][1], metadata.run_count)
+        self.assertEqual(
+            sum(end - begin for begin, end in ranges), metadata.run_count
+        )
+        self.assertTrue(
+            all(left[1] == right[0] for left, right in zip(ranges, ranges[1:]))
+        )
+
     def assert_run(
         self,
         self_shape: tuple[int, ...],

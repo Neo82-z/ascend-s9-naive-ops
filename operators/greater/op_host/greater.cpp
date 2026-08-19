@@ -9,6 +9,9 @@
 #ifndef ASCEND_S9_GREATER_INNER_RUN_CORE_CAP
 #define ASCEND_S9_GREATER_INNER_RUN_CORE_CAP 0
 #endif
+#ifndef ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_CORE_CAP
+#define ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_CORE_CAP 0
+#endif
 #ifndef ASCEND_S9_GREATER_MTE3_BATCH_ROWS
 #define ASCEND_S9_GREATER_MTE3_BATCH_ROWS 8
 #endif
@@ -39,6 +42,10 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr uint32_t INNER_RUN_CORE_CAP =
     ASCEND_S9_GREATER_INNER_RUN_CORE_CAP;
+// OJ 路径身份探针：只在 Host 已经最终选择 INT32 key 9 后降低启动核数。
+// 默认 0 完全关闭，不参与正常 Policy 选择，也不改变 tiling metadata。
+constexpr uint32_t DIAGNOSTIC_INT32_KEY9_CORE_CAP =
+    ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_CORE_CAP;
 // 保留已有 CMake 参数名以便历史 r1/r4/r8 实验可复现；它现在同时限制
 // scalar key 9 的 MTE3 batch 和 key 10/11 的完整 period tile 行数。
 constexpr uint32_t INNER_RUN_BATCH_ROWS =
@@ -1143,6 +1150,21 @@ uint64_t GetInnerRunTilingKey(
         : GreaterTilingKey::INNER_RUN_REUSED_OTHER_PIPELINE);
 }
 
+uint32_t ApplyDiagnosticCoreCap(
+    uint32_t blockDim,
+    uint64_t tilingKey,
+    ge::DataType dataType)
+{
+    if (DIAGNOSTIC_INT32_KEY9_CORE_CAP == 0 ||
+        tilingKey != KeyValue(GreaterTilingKey::INNER_RUN) ||
+        dataType != ge::DT_INT32) {
+        return blockDim;
+    }
+    return std::max<uint32_t>(
+        std::min<uint32_t>(blockDim, DIAGNOSTIC_INT32_KEY9_CORE_CAP),
+        FALLBACK_BLOCK_DIM);
+}
+
 }  // namespace
 
 namespace optiling {
@@ -1269,8 +1291,10 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
             : (pattern == BroadcastPattern::INNER_RUN
                 ? GetInnerRunTilingKey(*tiling, selfType, blockDim)
                 : GetTilingKey(pattern, useAlignedOneTile)));
+    const uint32_t launchBlockDim =
+        ApplyDiagnosticCoreCap(blockDim, tilingKey, selfType);
     context->SetTilingKey(tilingKey);
-    context->SetBlockDim(blockDim);
+    context->SetBlockDim(launchBlockDim);
     size_t *workspaceSizes = context->GetWorkspaceSizes(1);
     workspaceSizes[0] = 0;
     return ge::GRAPH_SUCCESS;

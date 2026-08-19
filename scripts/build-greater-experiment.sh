@@ -13,11 +13,16 @@ mte3_batch_rows="${2:-1}"
 inner_run_double_buffer="${3:-OFF}"
 materialized_period="${4:-OFF}"
 cross_scalar_period="${5:-OFF}"
+diagnostic_int32_key9_core_cap="${ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_CORE_CAP:-0}"
 save_kernel_temps="${ASCEND_S9_SAVE_KERNEL_TEMPS:-ON}"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
 if [[ ! "${core_cap}" =~ ^[0-9]+$ ]]; then
   echo "core cap must be a non-negative integer" >&2
+  exit 2
+fi
+if [[ ! "${diagnostic_int32_key9_core_cap}" =~ ^[0-9]+$ ]]; then
+  echo "INT32 key 9 diagnostic core cap must be a non-negative integer" >&2
   exit 2
 fi
 if [[ "${mte3_batch_rows}" != "1" && \
@@ -117,6 +122,9 @@ fi
 if [[ "${cross_scalar_period}" == "ON" ]]; then
   config_label+="-cp1"
 fi
+if (( diagnostic_int32_key9_core_cap > 0 )); then
+  config_label+="-diag-int32-k9c${diagnostic_int32_key9_core_cap}"
+fi
 experiment_base="${ASCEND_S9_EXPERIMENT_LABEL:-${config_label}}"
 if [[ ! "${experiment_base}" =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "ASCEND_S9_EXPERIMENT_LABEL contains unsafe path characters" >&2
@@ -168,6 +176,7 @@ fi
   echo "${cmake_bin} --preset 910b-release -B ${build_dir}"
   echo "  -DASCEND_CANN_PACKAGE_PATH=${cann_root}"
   echo "  -DASCEND_S9_GREATER_INNER_RUN_CORE_CAP=${core_cap}"
+  echo "  -DASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_CORE_CAP=${diagnostic_int32_key9_core_cap}"
   echo "  -DASCEND_S9_GREATER_MTE3_BATCH_ROWS=${mte3_batch_rows}"
   echo "  -DASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER=${inner_run_double_buffer}"
   echo "  -DASCEND_S9_GREATER_MATERIALIZED_PERIOD=${materialized_period}"
@@ -181,6 +190,7 @@ fi
     -B "${build_dir}" \
     -DASCEND_CANN_PACKAGE_PATH="${cann_root}" \
     -DASCEND_S9_GREATER_INNER_RUN_CORE_CAP="${core_cap}" \
+    -DASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_CORE_CAP="${diagnostic_int32_key9_core_cap}" \
     -DASCEND_S9_GREATER_MTE3_BATCH_ROWS="${mte3_batch_rows}" \
     -DASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER="${inner_run_double_buffer}" \
     -DASCEND_S9_GREATER_MATERIALIZED_PERIOD="${materialized_period}" \
@@ -288,6 +298,7 @@ fi
   echo "cmake=${cmake_bin}"
   echo "build_dir=${build_dir}"
   echo "core_cap=${core_cap}"
+  echo "diagnostic_int32_key9_core_cap=${diagnostic_int32_key9_core_cap}"
   echo "mte3_batch_rows=${mte3_batch_rows}"
   echo "inner_run_double_buffer=${inner_run_double_buffer}"
   echo "materialized_period=${materialized_period}"

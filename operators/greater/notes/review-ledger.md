@@ -628,6 +628,17 @@ key9 control 和 key17 control 均下降；最短 key9 control 回退 `4.912%`�
 [`cross-scalar-period-ab.md`](cross-scalar-period-ab.md)。该结论仍不等于命中
 隐藏 Case2，官方总分必须单独记录。
 
+2026-08-19 官方提交 `5776180f6166` 的 Case2 为 `827.91 us`，与此前
+`823.5765/829.632 us` 基本处于同一量级；与此同时 key14--19 的公开布局
+probe 已有明显改善。这构成“Case2 长期未进入新增 Policy”的负面证据，但
+尚不能证明它具体属于 key9、key4 或某种 dtype。第一轮 OJ 身份探针因此只
+增加默认关闭的 `ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_CORE_CAP`：Host 在
+所有 Policy 决策完成后，仅当 dtype 为 INT32 且最终 tiling key 精确为 9 时
+将 launch blockDim 限到指定值。它不修改 key、metadata、tileLength 或
+Device executor；默认值 0 保持正式配置不变。首个候选使用 cap=4，目标是
+通过 Case2 是否产生远超计时噪声的延迟变化验证 `INT32 -> key9`，不是获取
+更好的成绩。未获得 OJ 结果前，不得把该假设记为已定位。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

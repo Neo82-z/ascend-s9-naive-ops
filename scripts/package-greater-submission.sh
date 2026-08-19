@@ -13,6 +13,7 @@ destination_root="${repo_root}/submissions"
 official_cases="auto"
 keep_worktree=0
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
+diagnostic_int32_key9_core_cap=0
 
 usage() {
   cat >&2 <<'EOF'
@@ -26,6 +27,8 @@ Options:
                      official runner cases: auto or comma-separated numbers
                      (default: auto-detect cases in test_op.py)
   --keep-worktree    preserve the isolated worktree after success
+  --diagnostic-int32-key9-core-cap N
+                     cap AIV cores only for INT32 tiling key 9 (default: 0)
   -h, --help         show this help
 EOF
 }
@@ -52,6 +55,10 @@ while [[ $# -gt 0 ]]; do
       keep_worktree=1
       shift
       ;;
+    --diagnostic-int32-key9-core-cap)
+      diagnostic_int32_key9_core_cap="${2:-}"
+      shift 2
+      ;;
     -h|--help)
       usage
       exit 0
@@ -70,6 +77,10 @@ if [[ -z "${case_dir}" || ! -f "${case_dir}/setup.py" || \
 fi
 if [[ -z "${expected_physical_soc}" ]]; then
   echo "set ASCEND_S9_EXPECTED_PHYSICAL_SOC explicitly (for example Ascend910B4)" >&2
+  exit 2
+fi
+if [[ ! "${diagnostic_int32_key9_core_cap}" =~ ^[0-9]+$ ]]; then
+  echo "INT32 key 9 diagnostic core cap must be a non-negative integer" >&2
   exit 2
 fi
 if [[ "${official_cases}" != "auto" && \
@@ -141,6 +152,7 @@ echo "commit=${resolved_commit}"
 echo "case_dir=${case_dir}"
 echo "destination=${destination_root}"
 echo "official_cases=${official_cases}"
+echo "diagnostic_int32_key9_core_cap=${diagnostic_int32_key9_core_cap}"
 echo "isolated_worktree=${clean_repo}"
 
 git -C "${repo_root}" worktree add --detach "${clean_repo}" "${resolved_commit}"
@@ -159,10 +171,15 @@ grep -qx '#define ASCEND_S9_GREATER_MTE3_BATCH_ROWS 8' \
 controller_root="${clean_repo}/profiles/greater/clean-submission-${run_id}"
 mkdir -p "${controller_root}"
 build_log="${controller_root}/build.log"
+submission_configuration="core0-mte3r8-db1-mp1-cp1"
+if (( diagnostic_int32_key9_core_cap > 0 )); then
+  submission_configuration+="-diag-int32-k9c${diagnostic_int32_key9_core_cap}"
+fi
 
 (
   cd "${clean_repo}"
-  ASCEND_S9_EXPERIMENT_LABEL="core0-mte3r8-db1-mp1-cp1-submission-${short_commit}" \
+  ASCEND_S9_EXPERIMENT_LABEL="${submission_configuration}-submission-${short_commit}" \
+  ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_CORE_CAP="${diagnostic_int32_key9_core_cap}" \
   ASCEND_S9_SAVE_KERNEL_TEMPS=ON \
     ./scripts/build-greater-experiment.sh 0 8 ON ON ON
 ) 2>&1 | tee "${build_log}"
@@ -188,6 +205,9 @@ source "${experiment_env}"
 
 cache="${ASCEND_S9_EXPERIMENT_BUILD_DIR}/CMakeCache.txt"
 grep -Eq '^ASCEND_S9_GREATER_INNER_RUN_CORE_CAP:[^=]+=0$' "${cache}"
+grep -Eq \
+  "^ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_CORE_CAP:[^=]+=${diagnostic_int32_key9_core_cap}$" \
+  "${cache}"
 grep -Eq '^ASCEND_S9_GREATER_MTE3_BATCH_ROWS:[^=]+=8$' "${cache}"
 grep -Eq \
   '^ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER:[^=]+=ON$' \
@@ -199,7 +219,10 @@ grep -Eq \
   '^ASCEND_S9_GREATER_CROSS_SCALAR_PERIOD:[^=]+=ON$' \
   "${cache}"
 grep -Fx "commit=${resolved_commit}" "${build_evidence}/build-identity.txt"
-grep -Fx 'configuration=core0-mte3r8-db1-mp1-cp1' \
+grep -Fx "configuration=${submission_configuration}" \
+  "${build_evidence}/build-identity.txt"
+grep -Fx \
+  "diagnostic_int32_key9_core_cap=${diagnostic_int32_key9_core_cap}" \
   "${build_evidence}/build-identity.txt"
 grep -Fx 'inner_run_double_buffer=ON' \
   "${build_evidence}/build-identity.txt"
@@ -471,7 +494,7 @@ archive_hash="$(sha256sum "${versioned_archive}" | awk '{print $1}')"
 cat > "${destination_stage}/PACKAGE_INFO.txt" <<EOF
 operator=greater
 commit=${resolved_commit}
-configuration=core0-mte3r8-db1-mp1-cp1
+configuration=${submission_configuration}
 correctness=${correctness_summary}
 official_total_us=${official_total_us}
 official_cases=${official_cases_resolved}
@@ -498,7 +521,7 @@ completed=1
 echo
 echo "CLEAN GREATER SUBMISSION READY"
 echo "commit=${resolved_commit}"
-echo "configuration=core0-mte3r8-db1-mp1-cp1"
+echo "configuration=${submission_configuration}"
 echo "correctness=${correctness_summary}"
 echo "official_cases=${official_cases_resolved}"
 echo "official_total_us=${official_total_us}"
