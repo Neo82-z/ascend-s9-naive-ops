@@ -104,6 +104,41 @@ __aicore__ inline void RunGreaterCompileProbe(
         }
     }
 
+    if constexpr (
+        greater_kernel::ComparePolicy<T>::USE_EXACT_INT32_VECTOR) {
+        // Force Bisheng to instantiate the key-9 INT32 single-buffer
+        // batchRows=2 executor.  The standalone probe is compile-only, so
+        // these synthetic bounds are never submitted to hardware.
+        if (totalCount == 6) {
+            tilingData.selfLength = 64;
+            tilingData.otherLength = 256;
+            tilingData.totalLength = 256;
+            tilingData.blockLength = 0;
+            tilingData.tileLength = 64;
+            tilingData.innerRunLength = 64;
+            tilingData.innerRunRowCount = 4;
+            tilingData.innerRunPeriodRowCount = 4;
+            tilingData.selfPeriodRowStep = 0;
+            tilingData.otherPeriodRowStep = 64;
+            tilingData.innerRunSegmentCount = 1;
+            tilingData.innerRunBatchRowCount = 2;
+            tilingData.rank = 2;
+            tilingData.innerRunPeriodAxis = 0;
+            tilingData.outputShape[0] = 4;
+            tilingData.outputShape[1] = 64;
+            tilingData.selfStride[0] = 0;
+            tilingData.selfStride[1] = 1;
+            tilingData.otherStride[0] = 64;
+            tilingData.otherStride[1] = 1;
+            using InnerRunPolicy = greater_kernel::KernelPolicy<
+                GreaterTilingKey::INNER_RUN>;
+            greater_kernel::KernelGreater<T, InnerRunPolicy> innerRun;
+            innerRun.Init(x, other, out, tilingData);
+            innerRun.Run();
+            return;
+        }
+    }
+
     greater_kernel::KernelGreater<T> op;
     op.Init(x, other, out, tilingData);
     op.Run();

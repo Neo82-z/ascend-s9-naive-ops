@@ -15,7 +15,7 @@ profile_protocol="greater-msprof-single-launch-v2"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--suite smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer|materialized-period|cross-scalar-period]" \
+  echo "usage: $0 --case-dir PATH [--suite smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|materialized-period|cross-scalar-period]" \
     >&2
 }
 
@@ -59,7 +59,7 @@ if [[ -z "${expected_physical_soc}" ]]; then
   exit 2
 fi
 case "${profile_suite}" in
-  smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer|materialized-period|cross-scalar-period) ;;
+  smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|materialized-period|cross-scalar-period) ;;
   *)
     usage
     exit 2
@@ -521,6 +521,16 @@ elif [[ "${profile_suite}" == "double-buffer" ]]; then
     "fp16-db-control-two-sided-3000|two-sided-2024x3000|float16"
     "fp16-db-control-reverse-3000|reverse-two-sided-2024x3000|float16"
     "fp16-db-control-3072|two-sided-2024x3072|float16"
+  )
+elif [[ "${profile_suite}" == "int32-row-batch" ]]; then
+  # The first pair remains key 9 in both builds; feature ON changes only the
+  # reused leaf from one row/slot to two.  The per-row key9 and dense key0
+  # probes must not change and catch unrelated INT32 codegen/runtime drift.
+  specs=(
+    "int32-row-batch-reuse-other|middle-axis-2024x30x100|int32"
+    "int32-row-batch-reuse-self|reverse-middle-axis-2024x30x100|int32"
+    "int32-row-batch-per-row-control|scalar-row-middle-2024x30x100|int32"
+    "int32-row-batch-dense-control|same-2024x3000|int32"
   )
 elif [[ "${profile_suite}" == "materialized-period" ]]; then
   # The first pair has a 32B-aligned compact repeat and must switch from

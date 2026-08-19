@@ -25,24 +25,16 @@ INT32 -> key 9 -> reused-self
 因此第一轮若产生收益，可以归因于 transaction、queue lifecycle 和行循环
 粒度；不能归因于 INT32 比较算法或流水重叠。
 
-## 编译期 Policy
+## key9 内的单 buffer 批处理
 
-预留两个对称 key，名称表达 layout 和调度语义，而不是隐藏 case：
+第一轮不增加 tiling key。Host 继续选择 key9，只通过
+`innerRunBatchRowCount=2` 表示严格门禁已经通过；默认值 1 保持原 row
+executor。Device 在已经存在的 reused-self/reused-other 对称路由内选择同一个
+`ProcessSingleBufferedReusedInnerRunRows<ReusedSide>` 模板。
 
-```text
-INT32_INNER_RUN_REUSED_SELF_PERIOD
-INT32_INNER_RUN_REUSED_OTHER_PERIOD
-```
-
-Policy 需要把两个互相独立的概念拆开：
-
-1. `ReusedSide`：SELF 或 OTHER；
-2. `BatchSchedule`：ROW、SINGLE_BUFFER_PERIOD、PIPELINED_PERIOD。
-
-现有 key 10/11 属于 `PIPELINED_PERIOD`，变化输入和输出的 queue depth 为 2；
-新的 INT32 key 属于 `SINGLE_BUFFER_PERIOD`，三个 queue depth 都为 1，但变化
-输入和输出的单个 slot 各容纳 `batchRows` 行。queue depth 和一个 slot 的行数
-不能继续由同一个 `InnerRunPipeline` 枚举隐式表达。
+现有 key 10/11 仍是 FP16/FP32 的双 buffer period tile；INT32 key9 的三个
+queue depth 都为 1，但变化输入和输出的单个 slot 各容纳两行。queue depth 和
+一个 slot 的行数是两个独立概念。
 
 ## Host 选择契约
 
@@ -54,12 +46,14 @@ Policy 需要把两个互相独立的概念拆开：
 - `changingRowStep >= innerRunLength`，相邻行不重叠；
 - `(changingRowStep - innerRunLength) * sizeof(int32_t)` 可由二维
   `DataCopyPad` 的 `srcStride` 表示；
+- 对多 segment，`innerRunLength - validLength` 可由 UB→GM
+  `DataCopyPad` 的字节级 `dstStride` 表示；
 - period 和每核稳定工作量至少容纳 2 行；
-- 在当前 `tileLength` 不变的前提下，至少有 `batchRows=2` 通过 UB 预算。
+- 在当前 `tileLength` 不变的前提下，固定 `batchRows=2` 通过 UB 预算。
 
-第一轮不为了扩大 batch 主动缩小 `tileLength`。缩小 tile 会增加 segment 数和
-exact compare 调用次数，破坏单变量归因。Host 从 `8, 4, 2` 依次选择最大的
-合法 batch；都不合法时保留 key 9 fallback。
+第一轮不为了启用 batch 主动缩小 `tileLength`，也不搜索 4/8 行。缩小 tile
+会增加 segment 数和 exact compare 调用次数，破坏单变量归因；batch 2 不合法
+时保留 key9 的单行 executor。
 
 令 `L=tileLength`、`B=batchRows`，INT32 single-buffer period 的已知 UB 预算为：
 
@@ -97,7 +91,9 @@ free reused row
 
 尾 batch 使用实际 `currentRows`。二维 MTE2 每个 block 只读取
 `validLength * sizeof(int32_t)`，UB-only padding 和 row pitch 不能导致 GM 越界；
-二维 MTE3 每行只写 `validLength` 个 bool。batch=1 尾部也走相同生命周期。
+二维 MTE3 每行只写 `validLength` 个 bool，并用 `runLength`
+作为 GM 行距，因而多 segment 不会紧密覆盖下一行。batch=1 尾部也走
+相同生命周期。
 
 ## 正确性与回退矩阵
 
@@ -113,15 +109,15 @@ Host model 和真机 matrix 至少覆盖：
 - 两侧都复用、两侧都变化、scalar mode、UB 不足和 stride 不可表达时回退 key 9；
 - 每个输出元素恰好写一次，任何 batch 都不跨 period 或 core。
 
-新 key 必须继续保留通用 key 9 fallback，并通过五 dtype CANN compile probe 与
-完整 correctness matrix 后才能 profile。
+`innerRunBatchRowCount=1` 必须继续保留原 key9 fallback。候选通过五 dtype CANN
+compile probe 与完整 correctness matrix 后才能 profile。
 
 ## A/B 与保留条件
 
 第一轮 A/B 只比较 feature OFF/ON：
 
 - 两个 INT32 reused-contiguous 对称 probe，各独立 profile 5 次取中位数；
-- 候选必须验证实际命中新 key，基线必须验证仍为 key 9；
+- Host model 必须验证候选写入 batch 2、基线保留 batch 1；两者 tiling key 都是 9；
 - 两个方向 Task Duration 都下降；
 - INT32 Vector/exact-compute 调用次数不变，Vector active time 不应出现结构性增加；
 - MTE2、MTE3、Scalar/queue 相关开销应与 transaction 数减少方向一致；

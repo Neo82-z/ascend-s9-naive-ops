@@ -15,6 +15,9 @@
 #ifndef ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER
 #define ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER 0
 #endif
+#ifndef ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH
+#define ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH 0
+#endif
 #ifndef ASCEND_S9_GREATER_MATERIALIZED_PERIOD
 #define ASCEND_S9_GREATER_MATERIALIZED_PERIOD 0
 #endif
@@ -45,6 +48,9 @@ constexpr uint32_t INNER_RUN_BATCH_ROWS =
     ASCEND_S9_GREATER_MTE3_BATCH_ROWS;
 constexpr bool INNER_RUN_DOUBLE_BUFFER_ENABLED =
     ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER != 0;
+constexpr bool INT32_REUSED_ROW_BATCH_ENABLED =
+    ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH != 0;
+constexpr uint32_t INT32_REUSED_ROW_BATCH_ROWS = 2;
 constexpr bool MATERIALIZED_PERIOD_ENABLED =
     ASCEND_S9_GREATER_MATERIALIZED_PERIOD != 0;
 constexpr bool CROSS_SCALAR_PERIOD_ENABLED =
@@ -1036,6 +1042,84 @@ uint64_t EstimateInnerRunDoubleBufferUbBytes(
         maskBytes + 2 * selectBytes;
 }
 
+uint64_t EstimateInt32SingleBufferRowBatchUbBytes(
+    const GreaterTilingData &tiling,
+    uint32_t batchRows)
+{
+    // Queue depth remains one.  The reused input owns one INT32 row; the
+    // changing input and bool output each own one batchRows-row slot.
+    // GreaterCompute<int32_t> additionally owns four packed masks, three
+    // INT32 scratch rows and five half rows (ones/select plus three exact-GT
+    // intermediates).  This is a source-level budget; the compiler UB report
+    // remains authoritative.
+    const uint64_t inputRowBytes =
+        static_cast<uint64_t>(tiling.tileLength) * sizeof(int32_t);
+    const uint64_t outputRowBytes =
+        AlignUp(tiling.tileLength, DATA_COPY_ALIGN_BYTES);
+    const uint64_t maskBytes = AlignUp(
+        CeilDiv(tiling.tileLength, 8), DATA_COPY_ALIGN_BYTES);
+    const uint64_t halfRowBytes =
+        static_cast<uint64_t>(tiling.tileLength) * sizeof(uint16_t);
+    return (4 + static_cast<uint64_t>(batchRows)) * inputRowBytes +
+        static_cast<uint64_t>(batchRows) * outputRowBytes +
+        4 * maskBytes + 5 * halfRowBytes;
+}
+
+void ConfigureInt32ReusedRowBatch(
+    GreaterTilingData &tiling,
+    ge::DataType dataType,
+    uint32_t blockDim)
+{
+    if (!INT32_REUSED_ROW_BATCH_ENABLED || dataType != ge::DT_INT32 ||
+        blockDim == 0 ||
+        tiling.selfInnerRunMode != INNER_RUN_CONTIGUOUS ||
+        tiling.otherInnerRunMode != INNER_RUN_CONTIGUOUS) {
+        return;
+    }
+
+    const bool reuseSelf = tiling.selfPeriodRowStep == 0 &&
+        tiling.otherPeriodRowStep != 0;
+    const bool reuseOther = tiling.otherPeriodRowStep == 0 &&
+        tiling.selfPeriodRowStep != 0;
+    if (reuseSelf == reuseOther) {
+        return;
+    }
+
+    const uint64_t minRowsPerCore = tiling.innerRunRowCount / blockDim;
+    if (tiling.innerRunPeriodRowCount < INT32_REUSED_ROW_BATCH_ROWS ||
+        minRowsPerCore < INT32_REUSED_ROW_BATCH_ROWS ||
+        EstimateInt32SingleBufferRowBatchUbBytes(
+            tiling, INT32_REUSED_ROW_BATCH_ROWS) >
+            INNER_RUN_FAST_PATH_UB_LIMIT) {
+        return;
+    }
+
+    const uint64_t changingRowStep = reuseSelf
+        ? tiling.otherPeriodRowStep
+        : tiling.selfPeriodRowStep;
+    if (changingRowStep < tiling.innerRunLength) {
+        return;
+    }
+
+    // AllocInnerRunRows expresses the gap after the actual segment length.
+    // The final segment can be shorter than tileLength, so validate the
+    // largest gap rather than only rowStep-innerRunLength.
+    const uint64_t tailLength = tiling.innerRunLength % tiling.tileLength;
+    const uint64_t shortestSegment = tailLength == 0
+        ? std::min<uint64_t>(tiling.innerRunLength, tiling.tileLength)
+        : tailLength;
+    const uint64_t maximumSourceGapElements =
+        changingRowStep - shortestSegment;
+    if (maximumSourceGapElements >
+            std::numeric_limits<uint32_t>::max() / sizeof(int32_t) ||
+        tiling.innerRunLength - shortestSegment >
+            std::numeric_limits<uint32_t>::max()) {
+        return;
+    }
+
+    tiling.innerRunBatchRowCount = INT32_REUSED_ROW_BATCH_ROWS;
+}
+
 void ConfigureScalarInnerRunOutputBatching(
     GreaterTilingData &tiling,
     ge::DataType dataType)
@@ -1102,6 +1186,7 @@ uint64_t GetInnerRunTilingKey(
     uint32_t blockDim)
 {
     ConfigureScalarInnerRunOutputBatching(tiling, dataType);
+    ConfigureInt32ReusedRowBatch(tiling, dataType, blockDim);
 
     if (!INNER_RUN_DOUBLE_BUFFER_ENABLED || blockDim == 0 ||
         tiling.innerRunSegmentCount != 1 ||

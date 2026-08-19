@@ -7,10 +7,12 @@ FP16, FP32, BF16, INT32, and INT8. It does not compile
 `GreaterTilingData` type as production. It is a compiler diagnostic target,
 not a runnable operator or submission artifact.
 
-All tiling-key-specific handlers, including the INNER_RUN and pipeline
-specializations, are validated by the production package build. They cannot be
-reliably concatenated into this key-0 probe because CANN compiles each
-`TILING_KEY_VAR` as a separate kernel specialization.
+The normal probe entry remains key 0.  Its INT32 source also contains one
+compile-only synthetic key-9 call so Bisheng instantiates the single-buffer
+reused-row batch executor added for INT32.  Other tiling-key-specific handlers,
+including the double-buffer pipeline specializations, are still validated by
+the production package build because CANN compiles each `TILING_KEY_VAR` as a
+separate kernel specialization.
 
 On the verified 910B2C machine:
 

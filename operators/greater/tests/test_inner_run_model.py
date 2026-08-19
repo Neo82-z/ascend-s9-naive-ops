@@ -13,6 +13,7 @@ import itertools
 import math
 import random
 import unittest
+from dataclasses import replace
 
 from operators.greater.pattern_model import (
     CONTIGUOUS,
@@ -269,6 +270,75 @@ def compare_scalar_ub_bytes(
     mask = math.ceil(math.ceil(tile_length / 8) / 32) * 32
     ones_and_select = 2 * tile_length * 2
     return input_queue + output_queue + mask + ones_and_select
+
+
+def int32_single_buffer_row_batch_ub_bytes(
+    tile_length: int, batch_rows: int
+) -> int:
+    """Mirror the exact Host UB budget for INT32 key-9 batching."""
+    input_row = tile_length * 4
+    output_row = math.ceil(tile_length / 32) * 32
+    mask = math.ceil(math.ceil(tile_length / 8) / 32) * 32
+    half_row = tile_length * 2
+    return (
+        (4 + batch_rows) * input_row
+        + batch_rows * output_row
+        + 4 * mask
+        + 5 * half_row
+    )
+
+
+def choose_int32_reused_row_batch(
+    metadata: RunMetadata,
+    tile_length: int,
+    block_count: int,
+    dtype: str,
+    enabled: bool,
+) -> int:
+    """Mirror ConfigureInt32ReusedRowBatch's strict batch-2 gate."""
+    batch_rows = 2
+    if (
+        not enabled
+        or dtype != "int32"
+        or block_count == 0
+        or metadata.self_mode != CONTIGUOUS
+        or metadata.other_mode != CONTIGUOUS
+    ):
+        return 1
+
+    reuse_self = metadata.self_step == 0 and metadata.other_step != 0
+    reuse_other = metadata.other_step == 0 and metadata.self_step != 0
+    if reuse_self == reuse_other:
+        return 1
+    if (
+        metadata.period_rows < batch_rows
+        or metadata.run_count // block_count < batch_rows
+        or int32_single_buffer_row_batch_ub_bytes(
+            tile_length, batch_rows
+        )
+        > INNER_RUN_DOUBLE_BUFFER_UB_LIMIT
+    ):
+        return 1
+
+    changing_step = (
+        metadata.other_step if reuse_self else metadata.self_step
+    )
+    if changing_step < metadata.run_length:
+        return 1
+    tail_length = metadata.run_length % tile_length
+    shortest_segment = (
+        min(metadata.run_length, tile_length)
+        if tail_length == 0
+        else tail_length
+    )
+    maximum_gap_bytes = (changing_step - shortest_segment) * 4
+    maximum_output_gap_bytes = metadata.run_length - shortest_segment
+    if (
+        maximum_gap_bytes > (1 << 32) - 1
+        or maximum_output_gap_bytes > (1 << 32) - 1
+    ):
+        return 1
+    return batch_rows
 
 
 def choose_inner_run_tiling_key(
@@ -624,6 +694,134 @@ class InnerRunModelTest(unittest.TestCase):
         # bool output rows, packed mask, and two half materialization buffers.
         self.assertEqual(compare_scalar_ub_bytes(8192, 2, 8), 115712)
         self.assertLess(compare_scalar_ub_bytes(8192, 2, 8), 128 * 1024)
+
+    def test_int32_single_buffer_batch2_gate_and_ub_budget(self) -> None:
+        reuse_other = derive_inner_run(
+            (2024, 30, 100), (2024, 1, 100)
+        )
+        reuse_self = derive_inner_run(
+            (2024, 1, 100), (2024, 30, 100)
+        )
+        assert reuse_other is not None and reuse_self is not None
+        tile_length = choose_inner_run_tile_length(
+            math.prod(reuse_self.output_shape), reuse_self.run_length, 4
+        )
+        block_count = choose_inner_run_block_count(
+            reuse_self, tile_length, 40
+        )
+        self.assertEqual(tile_length, 128)
+        for metadata in (reuse_self, reuse_other):
+            self.assertEqual(
+                choose_inner_run_tiling_key(
+                    metadata, tile_length, block_count, "int32", True
+                ),
+                INNER_RUN_TILING_KEY,
+            )
+            self.assertEqual(
+                choose_int32_reused_row_batch(
+                    metadata, tile_length, block_count, "int32", True
+                ),
+                2,
+            )
+
+        fallback_cases = (
+            ("disabled", reuse_self, "int32", False),
+            ("wrong-dtype", reuse_self, "float32", True),
+            ("both-reused", replace(reuse_self, other_step=0), "int32", True),
+            ("scalar-mode", replace(reuse_self, self_mode=SCALAR), "int32", True),
+            (
+                "overlapping-rows",
+                replace(reuse_self, other_step=reuse_self.run_length - 1),
+                "int32",
+                True,
+            ),
+            (
+                "unrepresentable-stride",
+                replace(reuse_self, other_step=(1 << 30) + 128),
+                "int32",
+                True,
+            ),
+        )
+        for name, metadata, dtype, enabled in fallback_cases:
+            with self.subTest(name=name):
+                self.assertEqual(
+                    choose_int32_reused_row_batch(
+                        metadata,
+                        tile_length,
+                        block_count,
+                        dtype,
+                        enabled,
+                    ),
+                    1,
+                )
+
+        multi_segment = derive_inner_run(
+            (80, 1, 9001), (80, 8, 9001)
+        )
+        assert multi_segment is not None
+        multi_segment_tile = choose_inner_run_tile_length(
+            math.prod(multi_segment.output_shape),
+            multi_segment.run_length,
+            4,
+        )
+        multi_segment_blocks = choose_inner_run_block_count(
+            multi_segment, multi_segment_tile, 40
+        )
+        self.assertEqual(multi_segment_tile, 4096)
+        # batchRows=2 does not fit at the unchanged 4096-element tile, so the
+        # general multi-segment layout safely retains the original row leaf.
+        self.assertEqual(
+            choose_int32_reused_row_batch(
+                multi_segment,
+                multi_segment_tile,
+                multi_segment_blocks,
+                "int32",
+                True,
+            ),
+            1,
+        )
+
+        self.assertEqual(
+            period_tile_groups(0, 5, period_row_count=5, batch_rows=2),
+            [(0, 2), (2, 2), (4, 1)],
+        )
+        self.assertEqual(
+            period_tile_groups(3, 10, period_row_count=5, batch_rows=2),
+            [(3, 2), (5, 2), (7, 2), (9, 1)],
+        )
+
+        # With the existing tile unchanged, 3584 INT32 elements are the
+        # largest 256B-aligned row that admits two changing/output rows under
+        # the conservative 128 KiB source-level budget.
+        self.assertEqual(int32_single_buffer_row_batch_ub_bytes(3584, 2), 130816)
+        self.assertLessEqual(
+            int32_single_buffer_row_batch_ub_bytes(3584, 2),
+            INNER_RUN_DOUBLE_BUFFER_UB_LIMIT,
+        )
+        self.assertGreater(
+            int32_single_buffer_row_batch_ub_bytes(3648, 2),
+            INNER_RUN_DOUBLE_BUFFER_UB_LIMIT,
+        )
+
+        maximum = derive_inner_run((40, 8, 4096), (40, 1, 4096))
+        assert maximum is not None
+        maximum_tile = choose_inner_run_tile_length(
+            math.prod(maximum.output_shape), maximum.run_length, 4
+        )
+        maximum_blocks = choose_inner_run_block_count(
+            maximum, maximum_tile, 40
+        )
+        self.assertEqual(maximum_tile, 4096)
+        self.assertEqual(
+            choose_int32_reused_row_batch(
+                maximum,
+                maximum_tile,
+                maximum_blocks,
+                "int32",
+                True,
+            ),
+            1,
+        )
 
     def test_path_local_double_buffer_gate_and_ub_budget(self) -> None:
         forward = derive_inner_run(

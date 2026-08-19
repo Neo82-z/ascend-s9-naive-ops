@@ -206,56 +206,56 @@ LARGE_CASES = (
         (32, 8, 96),
         (torch.float16, torch.float32),
     ),
-    # key 10/11 period-tile executor: one full 8-row tile followed by
-    # 5/6/7-row tails, plus a core partition that begins inside a period.
-    # Restrict to FP16/FP32 because other dtypes intentionally remain on key 9.
+    # FP16/FP32 key 10/11 and INT32 key-9 batch-2 executors: full batches,
+    # odd tails, and a core partition beginning inside a period.  INT32 stays
+    # on key 9 but uses a two-row single-buffer slot when that feature is ON.
     MatrixCase(
         "period-tile-reuse-other-tail5",
         (40, 13, 17),
         (40, 1, 17),
-        (torch.float16, torch.float32),
+        (torch.float16, torch.float32, torch.int32),
     ),
     MatrixCase(
         "period-tile-reuse-self-tail5",
         (40, 1, 17),
         (40, 13, 17),
-        (torch.float16, torch.float32),
+        (torch.float16, torch.float32, torch.int32),
     ),
     MatrixCase(
         "period-tile-reuse-other-tail6",
         (40, 14, 17),
         (40, 1, 17),
-        (torch.float16, torch.float32),
+        (torch.float16, torch.float32, torch.int32),
     ),
     MatrixCase(
         "period-tile-reuse-self-tail6",
         (40, 1, 17),
         (40, 14, 17),
-        (torch.float16, torch.float32),
+        (torch.float16, torch.float32, torch.int32),
     ),
     MatrixCase(
         "period-tile-reuse-other-tail7",
         (40, 15, 17),
         (40, 1, 17),
-        (torch.float16, torch.float32),
+        (torch.float16, torch.float32, torch.int32),
     ),
     MatrixCase(
         "period-tile-reuse-self-tail7",
         (40, 1, 17),
         (40, 15, 17),
-        (torch.float16, torch.float32),
+        (torch.float16, torch.float32, torch.int32),
     ),
     MatrixCase(
         "period-tile-reuse-other-core-period-split",
         (41, 13, 17),
         (41, 1, 17),
-        (torch.float16, torch.float32),
+        (torch.float16, torch.float32, torch.int32),
     ),
     MatrixCase(
         "period-tile-reuse-self-core-period-split",
         (41, 1, 17),
         (41, 13, 17),
-        (torch.float16, torch.float32),
+        (torch.float16, torch.float32, torch.int32),
     ),
     # Scalar-strip key9 fallback / key18-19 cross-period shapes.  Feature OFF
     # keeps key9; feature ON assigns complete periods and retains the dense side

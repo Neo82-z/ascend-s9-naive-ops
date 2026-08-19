@@ -14,6 +14,7 @@ official_cases="auto"
 keep_worktree=0
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 submission_save_kernel_temps="${ASCEND_S9_SUBMISSION_SAVE_KERNEL_TEMPS:-OFF}"
+submission_int32_reused_row_batch="${ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH:-OFF}"
 
 # The official runner starts msprof during the package acceptance check.  On
 # CANN 8.5, msprof's storage limit must be at least 200 MB.  Keep enough
@@ -129,6 +130,11 @@ if [[ "${submission_save_kernel_temps}" != "ON" && \
   echo "ASCEND_S9_SUBMISSION_SAVE_KERNEL_TEMPS must be ON or OFF" >&2
   exit 2
 fi
+if [[ "${submission_int32_reused_row_batch}" != "ON" && \
+      "${submission_int32_reused_row_batch}" != "OFF" ]]; then
+  echo "ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH must be ON or OFF" >&2
+  exit 2
+fi
 
 case_dir="$(realpath "${case_dir}")"
 mkdir -p "${destination_root}"
@@ -185,6 +191,7 @@ echo "case_dir=${case_dir}"
 echo "destination=${destination_root}"
 echo "official_cases=${official_cases}"
 echo "submission_save_kernel_temps=${submission_save_kernel_temps}"
+echo "submission_int32_reused_row_batch=${submission_int32_reused_row_batch}"
 echo "isolated_worktree=${clean_repo}"
 
 git -C "${repo_root}" worktree add --detach "${clean_repo}" "${resolved_commit}"
@@ -204,11 +211,15 @@ controller_root="${clean_repo}/profiles/greater/clean-submission-${run_id}"
 mkdir -p "${controller_root}"
 build_log="${controller_root}/build.log"
 submission_configuration="core0-mte3r8-db1-mp1-cp1"
+if [[ "${submission_int32_reused_row_batch}" == "ON" ]]; then
+  submission_configuration+="-i32rb1"
+fi
 
 (
   cd "${clean_repo}"
   ASCEND_S9_EXPERIMENT_LABEL="${submission_configuration}-submission-${short_commit}" \
   ASCEND_S9_SAVE_KERNEL_TEMPS="${submission_save_kernel_temps}" \
+  ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH="${submission_int32_reused_row_batch}" \
     ./scripts/build-greater-experiment.sh 0 8 ON ON ON
 ) 2>&1 | tee "${build_log}"
 
@@ -243,6 +254,9 @@ grep -Eq \
 grep -Eq \
   '^ASCEND_S9_GREATER_CROSS_SCALAR_PERIOD:[^=]+=ON$' \
   "${cache}"
+grep -Eq \
+  "^ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH:[^=]+=${submission_int32_reused_row_batch}$" \
+  "${cache}"
 grep -Fx "commit=${resolved_commit}" "${build_evidence}/build-identity.txt"
 grep -Fx "configuration=${submission_configuration}" \
   "${build_evidence}/build-identity.txt"
@@ -251,6 +265,8 @@ grep -Fx 'inner_run_double_buffer=ON' \
 grep -Fx 'materialized_period=ON' \
   "${build_evidence}/build-identity.txt"
 grep -Fx 'cross_scalar_period=ON' \
+  "${build_evidence}/build-identity.txt"
+grep -Fx "int32_reused_row_batch=${submission_int32_reused_row_batch}" \
   "${build_evidence}/build-identity.txt"
 test -s "${build_evidence}/run.sha256"
 test -s "${build_evidence}/source-files.sha256"
@@ -527,6 +543,7 @@ operator=greater
 commit=${resolved_commit}
 configuration=${submission_configuration}
 submission_save_kernel_temps=${submission_save_kernel_temps}
+int32_reused_row_batch=${submission_int32_reused_row_batch}
 correctness=${correctness_summary}
 official_total_us=${official_total_us}
 official_cases=${official_cases_resolved}

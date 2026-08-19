@@ -51,8 +51,10 @@ struct GreaterTilingData {
     // TilingFunc:
     //   innerRunSegmentCount        ->    ProcessInnerRunPeriodChunk
     //   innerRunBatchRowCount       ->    period tile 的最大逻辑行数；key 9
-    //                                    只批量 MTE3，key 10/11 同时批量
-    //                                    变化输入的 MTE2 和输出的 MTE3
+    //                                    的 scalar 路径只批量 MTE3，INT32
+    //                                    reused 路径以单 buffer 同时批量变化
+    //                                    输入的 MTE2 和输出的 MTE3；key
+    //                                    10/11 继续使用双 buffer period tile
     //
     // 不变量：
     // 1. totalLength = innerRunLength * innerRunRowCount；

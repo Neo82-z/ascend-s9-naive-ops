@@ -13,6 +13,7 @@ mte3_batch_rows="${2:-1}"
 inner_run_double_buffer="${3:-OFF}"
 materialized_period="${4:-OFF}"
 cross_scalar_period="${5:-OFF}"
+int32_reused_row_batch="${ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH:-OFF}"
 save_kernel_temps="${ASCEND_S9_SAVE_KERNEL_TEMPS:-ON}"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
@@ -39,6 +40,11 @@ fi
 if [[ "${cross_scalar_period}" != "ON" && \
       "${cross_scalar_period}" != "OFF" ]]; then
   echo "cross scalar period must be ON or OFF" >&2
+  exit 2
+fi
+if [[ "${int32_reused_row_batch}" != "ON" && \
+      "${int32_reused_row_batch}" != "OFF" ]]; then
+  echo "INT32 reused row batch must be ON or OFF" >&2
   exit 2
 fi
 if [[ "${save_kernel_temps}" != "ON" && "${save_kernel_temps}" != "OFF" ]]; then
@@ -117,6 +123,9 @@ fi
 if [[ "${cross_scalar_period}" == "ON" ]]; then
   config_label+="-cp1"
 fi
+if [[ "${int32_reused_row_batch}" == "ON" ]]; then
+  config_label+="-i32rb1"
+fi
 experiment_base="${ASCEND_S9_EXPERIMENT_LABEL:-${config_label}}"
 if [[ ! "${experiment_base}" =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "ASCEND_S9_EXPERIMENT_LABEL contains unsafe path characters" >&2
@@ -170,6 +179,7 @@ fi
   echo "  -DASCEND_S9_GREATER_INNER_RUN_CORE_CAP=${core_cap}"
   echo "  -DASCEND_S9_GREATER_MTE3_BATCH_ROWS=${mte3_batch_rows}"
   echo "  -DASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER=${inner_run_double_buffer}"
+  echo "  -DASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH=${int32_reused_row_batch}"
   echo "  -DASCEND_S9_GREATER_MATERIALIZED_PERIOD=${materialized_period}"
   echo "  -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD=${cross_scalar_period}"
   echo "  -DASCEND_S9_SAVE_KERNEL_TEMPS=${save_kernel_temps}"
@@ -183,6 +193,7 @@ fi
     -DASCEND_S9_GREATER_INNER_RUN_CORE_CAP="${core_cap}" \
     -DASCEND_S9_GREATER_MTE3_BATCH_ROWS="${mte3_batch_rows}" \
     -DASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER="${inner_run_double_buffer}" \
+    -DASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH="${int32_reused_row_batch}" \
     -DASCEND_S9_GREATER_MATERIALIZED_PERIOD="${materialized_period}" \
     -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD="${cross_scalar_period}" \
     -DASCEND_S9_SAVE_KERNEL_TEMPS="${save_kernel_temps}"
@@ -290,6 +301,7 @@ fi
   echo "core_cap=${core_cap}"
   echo "mte3_batch_rows=${mte3_batch_rows}"
   echo "inner_run_double_buffer=${inner_run_double_buffer}"
+  echo "int32_reused_row_batch=${int32_reused_row_batch}"
   echo "materialized_period=${materialized_period}"
   echo "cross_scalar_period=${cross_scalar_period}"
   echo "save_kernel_temps=${save_kernel_temps}"
