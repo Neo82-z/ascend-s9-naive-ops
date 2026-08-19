@@ -722,6 +722,15 @@ Greater correctness。提交控制器现将隔离 worktree 默认放到 `${TMPDI
 空间。需要汇编证据时仍可显式设置
 `ASCEND_S9_SUBMISSION_SAVE_KERNEL_TEMPS=ON`。
 
+`otherRowStep==0` 最终染色包的 OJ Case2 为 `829.58 us`，相对同轮
+`830.46 us` 基线只变化 `-0.88 us`（`-0.106%`）；静态审计已确认条件代码
+存在于 INT32 key9。由此排除 both-reused，最终锁定为
+`INT32 -> key9 -> reused-self -> other CONTIGUOUS -> otherRowStep != 0`。
+2026-08-19 在结论锁定后，CMake、Host/Kernel 构建参数、Device 重复执行、
+compute amplification、打包参数及其单元测试中的主动探针全部删除；本节只保留
+历史证据，不再提供可启用的诊断开关。下一轮正式设计记录在
+[`int32-reused-period-tile-plan.md`](int32-reused-period-tile-plan.md)。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

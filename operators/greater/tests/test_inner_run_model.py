@@ -311,22 +311,6 @@ def choose_inner_run_tiling_key(
     )
 
 
-def diagnostic_executor_call_count(
-    tiling_key: int,
-    dtype: str,
-    selected_leaf: str,
-    actual_leaf: str,
-) -> int:
-    """Return executor invocations after compile-time leaf amplification."""
-    diagnostic_hit = (
-        tiling_key == INNER_RUN_TILING_KEY
-        and dtype == "int32"
-        and selected_leaf != "none"
-        and selected_leaf == actual_leaf
-    )
-    return 2 if diagnostic_hit else 1
-
-
 def pipelined_tile_stream_order(
     row_count: int,
     batch_rows: int,
@@ -433,38 +417,6 @@ def assert_cursor_range_matches_general_broadcast(
 
 
 class InnerRunModelTest(unittest.TestCase):
-    def test_int32_key9_leaf_amplification_is_strictly_scoped(self) -> None:
-        leaves = ("per-row", "reused-self", "reused-other")
-        for selected_leaf in leaves:
-            for actual_leaf in leaves:
-                with self.subTest(
-                    selected_leaf=selected_leaf,
-                    actual_leaf=actual_leaf,
-                ):
-                    self.assertEqual(
-                        diagnostic_executor_call_count(
-                            tiling_key=9,
-                            dtype="int32",
-                            selected_leaf=selected_leaf,
-                            actual_leaf=actual_leaf,
-                        ),
-                        2 if selected_leaf == actual_leaf else 1,
-                    )
-        self.assertEqual(
-            diagnostic_executor_call_count(9, "int32", "none", "per-row"),
-            1,
-        )
-        self.assertEqual(
-            diagnostic_executor_call_count(
-                9, "float16", "per-row", "per-row"
-            ),
-            1,
-        )
-        self.assertEqual(
-            diagnostic_executor_call_count(4, "int32", "per-row", "per-row"),
-            1,
-        )
-
     def assert_run(
         self,
         self_shape: tuple[int, ...],

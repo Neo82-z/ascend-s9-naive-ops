@@ -13,8 +13,6 @@ destination_root="${repo_root}/submissions"
 official_cases="auto"
 keep_worktree=0
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
-diagnostic_int32_key9_repeat_leaf=none
-diagnostic_int32_key9_compute_repeats=1
 submission_save_kernel_temps="${ASCEND_S9_SUBMISSION_SAVE_KERNEL_TEMPS:-OFF}"
 
 # The official runner starts msprof during the package acceptance check.  On
@@ -55,13 +53,6 @@ Options:
                      official runner cases: auto or comma-separated numbers
                      (default: auto-detect cases in test_op.py)
   --keep-worktree    preserve the isolated worktree after success
-  --diagnostic-int32-key9-repeat-leaf LEAF
-                     repeat one INT32 key 9 leaf: per-row, reused-self,
-                     reused-other, or reused-self-other-zero-step
-                     (default: none)
-  --diagnostic-int32-key9-compute-repeats COUNT
-                     run the INT32 key 9 exact-vector body 1 or 4 times
-                     without repeating MTE2/MTE3 (default: 1)
   -h, --help         show this help
 EOF
 }
@@ -88,14 +79,6 @@ while [[ $# -gt 0 ]]; do
       keep_worktree=1
       shift
       ;;
-    --diagnostic-int32-key9-repeat-leaf)
-      diagnostic_int32_key9_repeat_leaf="${2:-}"
-      shift 2
-      ;;
-    --diagnostic-int32-key9-compute-repeats)
-      diagnostic_int32_key9_compute_repeats="${2:-}"
-      shift 2
-      ;;
     -h|--help)
       usage
       exit 0
@@ -114,23 +97,6 @@ if [[ -z "${case_dir}" || ! -f "${case_dir}/setup.py" || \
 fi
 if [[ -z "${expected_physical_soc}" ]]; then
   echo "set ASCEND_S9_EXPECTED_PHYSICAL_SOC explicitly (for example Ascend910B4)" >&2
-  exit 2
-fi
-case "${diagnostic_int32_key9_repeat_leaf}" in
-  none|per-row|reused-self|reused-other|reused-self-other-zero-step) ;;
-  *)
-    echo "INT32 key 9 diagnostic leaf probe is invalid" >&2
-    exit 2
-    ;;
-esac
-if [[ "${diagnostic_int32_key9_compute_repeats}" != "1" && \
-      "${diagnostic_int32_key9_compute_repeats}" != "4" ]]; then
-  echo "INT32 key 9 diagnostic compute repetitions must be 1 or 4" >&2
-  exit 2
-fi
-if [[ "${diagnostic_int32_key9_repeat_leaf}" != "none" && \
-      "${diagnostic_int32_key9_compute_repeats}" != "1" ]]; then
-  echo "INT32 key 9 leaf and compute probes are mutually exclusive" >&2
   exit 2
 fi
 if [[ "${official_cases}" != "auto" && \
@@ -218,8 +184,6 @@ echo "commit=${resolved_commit}"
 echo "case_dir=${case_dir}"
 echo "destination=${destination_root}"
 echo "official_cases=${official_cases}"
-echo "diagnostic_int32_key9_repeat_leaf=${diagnostic_int32_key9_repeat_leaf}"
-echo "diagnostic_int32_key9_compute_repeats=${diagnostic_int32_key9_compute_repeats}"
 echo "submission_save_kernel_temps=${submission_save_kernel_temps}"
 echo "isolated_worktree=${clean_repo}"
 
@@ -240,18 +204,10 @@ controller_root="${clean_repo}/profiles/greater/clean-submission-${run_id}"
 mkdir -p "${controller_root}"
 build_log="${controller_root}/build.log"
 submission_configuration="core0-mte3r8-db1-mp1-cp1"
-if [[ "${diagnostic_int32_key9_repeat_leaf}" != "none" ]]; then
-  submission_configuration+="-diag-int32-k9-repeat-${diagnostic_int32_key9_repeat_leaf}"
-fi
-if [[ "${diagnostic_int32_key9_compute_repeats}" != "1" ]]; then
-  submission_configuration+="-diag-int32-k9-compute-x${diagnostic_int32_key9_compute_repeats}"
-fi
 
 (
   cd "${clean_repo}"
   ASCEND_S9_EXPERIMENT_LABEL="${submission_configuration}-submission-${short_commit}" \
-  ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF="${diagnostic_int32_key9_repeat_leaf}" \
-  ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS="${diagnostic_int32_key9_compute_repeats}" \
   ASCEND_S9_SAVE_KERNEL_TEMPS="${submission_save_kernel_temps}" \
     ./scripts/build-greater-experiment.sh 0 8 ON ON ON
 ) 2>&1 | tee "${build_log}"
@@ -277,12 +233,6 @@ source "${experiment_env}"
 
 cache="${ASCEND_S9_EXPERIMENT_BUILD_DIR}/CMakeCache.txt"
 grep -Eq '^ASCEND_S9_GREATER_INNER_RUN_CORE_CAP:[^=]+=0$' "${cache}"
-grep -Eq \
-  "^ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF:[^=]+=${diagnostic_int32_key9_repeat_leaf}$" \
-  "${cache}"
-grep -Eq \
-  "^ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS:[^=]+=${diagnostic_int32_key9_compute_repeats}$" \
-  "${cache}"
 grep -Eq '^ASCEND_S9_GREATER_MTE3_BATCH_ROWS:[^=]+=8$' "${cache}"
 grep -Eq \
   '^ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER:[^=]+=ON$' \
@@ -295,12 +245,6 @@ grep -Eq \
   "${cache}"
 grep -Fx "commit=${resolved_commit}" "${build_evidence}/build-identity.txt"
 grep -Fx "configuration=${submission_configuration}" \
-  "${build_evidence}/build-identity.txt"
-grep -Fx \
-  "diagnostic_int32_key9_repeat_leaf=${diagnostic_int32_key9_repeat_leaf}" \
-  "${build_evidence}/build-identity.txt"
-grep -Fx \
-  "diagnostic_int32_key9_compute_repeats=${diagnostic_int32_key9_compute_repeats}" \
   "${build_evidence}/build-identity.txt"
 grep -Fx 'inner_run_double_buffer=ON' \
   "${build_evidence}/build-identity.txt"
@@ -582,7 +526,6 @@ cat > "${destination_stage}/PACKAGE_INFO.txt" <<EOF
 operator=greater
 commit=${resolved_commit}
 configuration=${submission_configuration}
-diagnostic_int32_key9_compute_repeats=${diagnostic_int32_key9_compute_repeats}
 submission_save_kernel_temps=${submission_save_kernel_temps}
 correctness=${correctness_summary}
 official_total_us=${official_total_us}
