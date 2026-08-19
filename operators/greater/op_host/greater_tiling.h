@@ -4,7 +4,7 @@
 #include <cstdint>
 
 constexpr uint32_t GREATER_MAX_DIMS = 8;
-constexpr uint32_t GREATER_MAX_INNER_RUN_BATCH_ROWS = 8;
+constexpr uint32_t GREATER_MAX_PIPELINED_INNER_RUN_BATCH_ROWS = 8;
 
 enum class GreaterTilingKey : uint64_t {
     CONTIGUOUS = 0,
@@ -54,7 +54,10 @@ struct GreaterTilingData {
     //                                    的 scalar 路径只批量 MTE3，INT32
     //                                    reused 路径以单 buffer 同时批量变化
     //                                    输入的 MTE2 和输出的 MTE3；key
-    //                                    10/11 继续使用双 buffer period tile
+    //                                    10/11 继续使用双 buffer period tile。
+    //                                    INT32 single-buffer batch 由实际 UB
+    //                                    和 period 动态决定，不受 r8 流水
+    //                                    实验上限约束
     //
     // 不变量：
     // 1. totalLength = innerRunLength * innerRunRowCount；

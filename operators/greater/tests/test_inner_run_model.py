@@ -294,9 +294,9 @@ def choose_int32_reused_row_batch(
     block_count: int,
     dtype: str,
     enabled: bool,
+    ub_bytes: int,
 ) -> int:
-    """Mirror ConfigureInt32ReusedRowBatch's strict batch-2 gate."""
-    batch_rows = 2
+    """Mirror the Host's period/core/UB-limited INT32 batch selection."""
     if (
         not enabled
         or dtype != "int32"
@@ -310,13 +310,15 @@ def choose_int32_reused_row_batch(
     reuse_other = metadata.other_step == 0 and metadata.self_step != 0
     if reuse_self == reuse_other:
         return 1
+    maximum_rows = min(
+        metadata.period_rows,
+        metadata.run_count // block_count,
+        (1 << 16) - 1,
+    )
     if (
-        metadata.period_rows < batch_rows
-        or metadata.run_count // block_count < batch_rows
-        or int32_single_buffer_row_batch_ub_bytes(
-            tile_length, batch_rows
-        )
-        > INNER_RUN_DOUBLE_BUFFER_UB_LIMIT
+        maximum_rows < 2
+        or int32_single_buffer_row_batch_ub_bytes(tile_length, 2)
+        > ub_bytes
     ):
         return 1
 
@@ -338,7 +340,20 @@ def choose_int32_reused_row_batch(
         or maximum_output_gap_bytes > (1 << 32) - 1
     ):
         return 1
-    return batch_rows
+    low = 2
+    high = maximum_rows
+    selected = 1
+    while low <= high:
+        middle = low + (high - low) // 2
+        if (
+            int32_single_buffer_row_batch_ub_bytes(tile_length, middle)
+            <= ub_bytes
+        ):
+            selected = middle
+            low = middle + 1
+        else:
+            high = middle - 1
+    return selected
 
 
 def choose_inner_run_tiling_key(
@@ -695,7 +710,8 @@ class InnerRunModelTest(unittest.TestCase):
         self.assertEqual(compare_scalar_ub_bytes(8192, 2, 8), 115712)
         self.assertLess(compare_scalar_ub_bytes(8192, 2, 8), 128 * 1024)
 
-    def test_int32_single_buffer_batch2_gate_and_ub_budget(self) -> None:
+    def test_int32_single_buffer_dynamic_batch_gate_and_ub_budget(self) -> None:
+        platform_ub_bytes = 192 * 1024
         reuse_other = derive_inner_run(
             (2024, 30, 100), (2024, 1, 100)
         )
@@ -719,9 +735,14 @@ class InnerRunModelTest(unittest.TestCase):
             )
             self.assertEqual(
                 choose_int32_reused_row_batch(
-                    metadata, tile_length, block_count, "int32", True
+                    metadata,
+                    tile_length,
+                    block_count,
+                    "int32",
+                    True,
+                    platform_ub_bytes,
                 ),
-                2,
+                30,
             )
 
         fallback_cases = (
@@ -751,6 +772,7 @@ class InnerRunModelTest(unittest.TestCase):
                         block_count,
                         dtype,
                         enabled,
+                        platform_ub_bytes,
                     ),
                     1,
                 )
@@ -768,8 +790,8 @@ class InnerRunModelTest(unittest.TestCase):
             multi_segment, multi_segment_tile, 40
         )
         self.assertEqual(multi_segment_tile, 4096)
-        # batchRows=2 does not fit at the unchanged 4096-element tile, so the
-        # general multi-segment layout safely retains the original row leaf.
+        # At a 4096-element INT32 tile, the actual 192 KiB platform budget
+        # admits four changing/output rows; periodRows=8 is no longer the cap.
         self.assertEqual(
             choose_int32_reused_row_batch(
                 multi_segment,
@@ -777,8 +799,9 @@ class InnerRunModelTest(unittest.TestCase):
                 multi_segment_blocks,
                 "int32",
                 True,
+                platform_ub_bytes,
             ),
-            1,
+            4,
         )
 
         self.assertEqual(
@@ -788,6 +811,14 @@ class InnerRunModelTest(unittest.TestCase):
         self.assertEqual(
             period_tile_groups(3, 10, period_row_count=5, batch_rows=2),
             [(3, 2), (5, 2), (7, 2), (9, 1)],
+        )
+        self.assertEqual(
+            period_tile_groups(0, 60, period_row_count=30, batch_rows=30),
+            [(0, 30), (30, 30)],
+        )
+        self.assertEqual(
+            period_tile_groups(17, 37, period_row_count=30, batch_rows=30),
+            [(17, 13), (30, 7)],
         )
 
         # With the existing tile unchanged, 3584 INT32 elements are the
@@ -819,6 +850,18 @@ class InnerRunModelTest(unittest.TestCase):
                 maximum_blocks,
                 "int32",
                 True,
+                platform_ub_bytes,
+            ),
+            4,
+        )
+        self.assertEqual(
+            choose_int32_reused_row_batch(
+                reuse_self,
+                tile_length,
+                block_count,
+                "int32",
+                True,
+                int32_single_buffer_row_batch_ub_bytes(tile_length, 2) - 1,
             ),
             1,
         )

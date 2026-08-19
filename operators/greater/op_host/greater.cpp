@@ -50,7 +50,6 @@ constexpr bool INNER_RUN_DOUBLE_BUFFER_ENABLED =
     ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER != 0;
 constexpr bool INT32_REUSED_ROW_BATCH_ENABLED =
     ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH != 0;
-constexpr uint32_t INT32_REUSED_ROW_BATCH_ROWS = 2;
 constexpr bool MATERIALIZED_PERIOD_ENABLED =
     ASCEND_S9_GREATER_MATERIALIZED_PERIOD != 0;
 constexpr bool CROSS_SCALAR_PERIOD_ENABLED =
@@ -65,7 +64,7 @@ constexpr uint64_t MATERIALIZED_PERIOD_KNOWN_UB_LIMIT = 64 * 1024;
 static_assert(
     INNER_RUN_BATCH_ROWS >= 1 &&
         INNER_RUN_BATCH_ROWS <=
-            GREATER_MAX_INNER_RUN_BATCH_ROWS,
+            GREATER_MAX_PIPELINED_INNER_RUN_BATCH_ROWS,
     "INNER_RUN batch rows exceed the supported period-tile cap");
 
 // Host 侧先按广播形态分类，再通过 tiling key 让 device 侧只执行对应路径。
@@ -1065,7 +1064,57 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(
         4 * maskBytes + 5 * halfRowBytes;
 }
 
+uint64_t GetPlatformUbBytes(gert::TilingContext *context)
+{
+    auto platform =
+        platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
+    uint64_t ubBytes = 0;
+    platform.GetCoreMemSize(platform_ascendc::CoreMemType::UB, ubBytes);
+    return ubBytes;
+}
+
+uint32_t ChooseInt32ReusedRowBatchRows(
+    const GreaterTilingData &tiling,
+    uint32_t blockDim,
+    uint64_t ubBytes)
+{
+    if (blockDim == 0 || ubBytes == 0) {
+        return 1;
+    }
+
+    // period 是广播基址保持线性递增的最大语义边界；core range 和
+    // DataCopyPad 的 uint16_t blockCount 再给出两个硬上限。实际 period
+    // chunk 或尾批不足 batchRows 时，Device 会自动缩短 currentRows。
+    const uint64_t minRowsPerCore = tiling.innerRunRowCount / blockDim;
+    const uint64_t maximumRows = std::min<uint64_t>(
+        std::min<uint64_t>(
+            tiling.innerRunPeriodRowCount, minRowsPerCore),
+        std::numeric_limits<uint16_t>::max());
+    if (maximumRows < 2 ||
+        EstimateInt32SingleBufferRowBatchUbBytes(tiling, 2) > ubBytes) {
+        return 1;
+    }
+
+    // UB 占用对 batchRows 单调递增。二分得到可容纳的最大整批，避免在
+    // 大 period 上逐行回退试算。compiler UB report 仍是正式构建门禁。
+    uint32_t low = 2;
+    uint32_t high = static_cast<uint32_t>(maximumRows);
+    uint32_t selected = 1;
+    while (low <= high) {
+        const uint32_t middle = low + (high - low) / 2;
+        if (EstimateInt32SingleBufferRowBatchUbBytes(tiling, middle) <=
+            ubBytes) {
+            selected = middle;
+            low = middle + 1;
+        } else {
+            high = middle - 1;
+        }
+    }
+    return selected;
+}
+
 void ConfigureInt32ReusedRowBatch(
+    gert::TilingContext *context,
     GreaterTilingData &tiling,
     ge::DataType dataType,
     uint32_t blockDim)
@@ -1082,15 +1131,6 @@ void ConfigureInt32ReusedRowBatch(
     const bool reuseOther = tiling.otherPeriodRowStep == 0 &&
         tiling.selfPeriodRowStep != 0;
     if (reuseSelf == reuseOther) {
-        return;
-    }
-
-    const uint64_t minRowsPerCore = tiling.innerRunRowCount / blockDim;
-    if (tiling.innerRunPeriodRowCount < INT32_REUSED_ROW_BATCH_ROWS ||
-        minRowsPerCore < INT32_REUSED_ROW_BATCH_ROWS ||
-        EstimateInt32SingleBufferRowBatchUbBytes(
-            tiling, INT32_REUSED_ROW_BATCH_ROWS) >
-            INNER_RUN_FAST_PATH_UB_LIMIT) {
         return;
     }
 
@@ -1117,7 +1157,8 @@ void ConfigureInt32ReusedRowBatch(
         return;
     }
 
-    tiling.innerRunBatchRowCount = INT32_REUSED_ROW_BATCH_ROWS;
+    tiling.innerRunBatchRowCount = ChooseInt32ReusedRowBatchRows(
+        tiling, blockDim, GetPlatformUbBytes(context));
 }
 
 void ConfigureScalarInnerRunOutputBatching(
@@ -1181,12 +1222,13 @@ uint32_t ChoosePipelinedInnerRunBatchRows(
 }
 
 uint64_t GetInnerRunTilingKey(
+    gert::TilingContext *context,
     GreaterTilingData &tiling,
     ge::DataType dataType,
     uint32_t blockDim)
 {
     ConfigureScalarInnerRunOutputBatching(tiling, dataType);
-    ConfigureInt32ReusedRowBatch(tiling, dataType, blockDim);
+    ConfigureInt32ReusedRowBatch(context, tiling, dataType, blockDim);
 
     if (!INNER_RUN_DOUBLE_BUFFER_ENABLED || blockDim == 0 ||
         tiling.innerRunSegmentCount != 1 ||
@@ -1352,7 +1394,7 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         : (useCrossScalarPeriod
             ? KeyValue(crossScalarPeriodKey)
             : (pattern == BroadcastPattern::INNER_RUN
-                ? GetInnerRunTilingKey(*tiling, selfType, blockDim)
+                ? GetInnerRunTilingKey(context, *tiling, selfType, blockDim)
                 : GetTilingKey(pattern, useAlignedOneTile)));
     context->SetTilingKey(tilingKey);
     context->SetBlockDim(blockDim);

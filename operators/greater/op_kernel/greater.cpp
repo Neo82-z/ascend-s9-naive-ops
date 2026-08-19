@@ -1572,10 +1572,10 @@ __aicore__ inline QueueInitPlan BuildQueueInitPlan(
         Policy::METADATA == KernelMetadata::INNER_RUN &&
         Policy::PIPELINE == InnerRunPipeline::NONE &&
         ComparePolicy<T>::USE_EXACT_INT32_VECTOR) {
-        // key 9 keeps queue depth one.  Host marks only the strict
-        // contiguous/reused INT32 layout with batchRows=2; enlarge the one
-        // changing-input slot on the matching side while the reused side
-        // remains one row.
+        // key 9 keeps queue depth one. Host marks only the strict
+        // contiguous/reused INT32 layout and derives batchRows from the
+        // platform UB, period and core range; enlarge only the changing-input
+        // slot while the reused side remains one row.
         if (batchRows > 1 &&
             tiling.selfPeriodRowStep == 0 &&
             tiling.otherPeriodRowStep != 0) {
