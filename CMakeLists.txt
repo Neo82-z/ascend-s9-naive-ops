@@ -22,10 +22,14 @@ set(
   "Maximum AIV cores for Greater INNER_RUN (0 uses all available cores)"
 )
 set(
-  ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_PER_ROW_CORE_CAP
-  "0"
+  ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF
+  "none"
   CACHE STRING
-  "Diagnostic AIV core cap applied only to the INT32 key 9 per-row executor (0 disables it)"
+  "INT32 key 9 executor to repeat once: none, per-row, reused-self, or reused-other"
+)
+set_property(
+  CACHE ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF
+  PROPERTY STRINGS none per-row reused-self reused-other
 )
 set(
   ASCEND_S9_GREATER_MTE3_BATCH_ROWS
@@ -48,6 +52,21 @@ option(
   "Enable the experimental Greater cross-broadcast scalar-period policy"
   OFF
 )
+
+if(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF STREQUAL "none")
+  set(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF_VALUE 0)
+elseif(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF STREQUAL "per-row")
+  set(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF_VALUE 1)
+elseif(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF STREQUAL "reused-self")
+  set(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF_VALUE 2)
+elseif(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF STREQUAL "reused-other")
+  set(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF_VALUE 3)
+else()
+  message(
+    FATAL_ERROR
+    "ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF must be none, per-row, reused-self, or reused-other"
+  )
+endif()
 
 if(ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER)
   set(ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER_VALUE 1)
@@ -75,12 +94,6 @@ if(ASCEND_S9_OPERATOR STREQUAL "greater")
     message(
       FATAL_ERROR
       "ASCEND_S9_GREATER_INNER_RUN_CORE_CAP must be a non-negative integer"
-    )
-  endif()
-  if(NOT ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_PER_ROW_CORE_CAP MATCHES "^[0-9]+$")
-    message(
-      FATAL_ERROR
-      "ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_PER_ROW_CORE_CAP must be a non-negative integer"
     )
   endif()
   if(NOT ASCEND_S9_GREATER_MTE3_BATCH_ROWS MATCHES "^(1|4|8)$")

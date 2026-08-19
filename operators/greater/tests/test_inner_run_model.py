@@ -311,27 +311,20 @@ def choose_inner_run_tiling_key(
     )
 
 
-def apply_int32_key9_per_row_diagnostic_core_cap(
-    block_count: int,
+def diagnostic_executor_call_count(
     tiling_key: int,
     dtype: str,
-    diagnostic_cap: int,
-    period_rows: int,
-    self_row_step: int,
-    other_row_step: int,
+    selected_leaf: str,
+    actual_leaf: str,
 ) -> int:
-    """Mirror the post-policy per-row OJ identity probe in TilingFunc."""
-    per_row_only = period_rows == 1 or (
-        self_row_step != 0 and other_row_step != 0
+    """Return executor invocations after compile-time leaf amplification."""
+    diagnostic_hit = (
+        tiling_key == INNER_RUN_TILING_KEY
+        and dtype == "int32"
+        and selected_leaf != "none"
+        and selected_leaf == actual_leaf
     )
-    if (
-        diagnostic_cap == 0
-        or tiling_key != INNER_RUN_TILING_KEY
-        or dtype != "int32"
-        or not per_row_only
-    ):
-        return block_count
-    return max(min(block_count, diagnostic_cap), 1)
+    return 2 if diagnostic_hit else 1
 
 
 def pipelined_tile_stream_order(
@@ -440,64 +433,36 @@ def assert_cursor_range_matches_general_broadcast(
 
 
 class InnerRunModelTest(unittest.TestCase):
-    def test_int32_key9_per_row_diagnostic_cap_is_strictly_scoped(self) -> None:
-        def apply(
-            block_count: int = 40,
-            tiling_key: int = 9,
-            dtype: str = "int32",
-            diagnostic_cap: int = 4,
-            period_rows: int = 30,
-            self_row_step: int = 100,
-            other_row_step: int = 100,
-        ) -> int:
-            return apply_int32_key9_per_row_diagnostic_core_cap(
-                block_count,
-                tiling_key,
-                dtype,
-                diagnostic_cap,
-                period_rows,
-                self_row_step,
-                other_row_step,
-            )
-
-        self.assertEqual(apply(), 4)
-        self.assertEqual(apply(block_count=3), 3)
-        self.assertEqual(apply(diagnostic_cap=0), 40)
-        self.assertEqual(apply(dtype="float16"), 40)
-        self.assertEqual(apply(tiling_key=4), 40)
-        self.assertEqual(apply(self_row_step=0), 40)
-        self.assertEqual(apply(other_row_step=0), 40)
-        # A one-row period forces tile.rowCount=1, so the Device cannot enter
-        # either reused leaf even when one operand has rowStep=0.
+    def test_int32_key9_leaf_amplification_is_strictly_scoped(self) -> None:
+        leaves = ("per-row", "reused-self", "reused-other")
+        for selected_leaf in leaves:
+            for actual_leaf in leaves:
+                with self.subTest(
+                    selected_leaf=selected_leaf,
+                    actual_leaf=actual_leaf,
+                ):
+                    self.assertEqual(
+                        diagnostic_executor_call_count(
+                            tiling_key=9,
+                            dtype="int32",
+                            selected_leaf=selected_leaf,
+                            actual_leaf=actual_leaf,
+                        ),
+                        2 if selected_leaf == actual_leaf else 1,
+                    )
         self.assertEqual(
-            apply(period_rows=1, self_row_step=0, other_row_step=100), 4
+            diagnostic_executor_call_count(9, "int32", "none", "per-row"),
+            1,
         )
-
-    def test_int32_key9_diagnostic_cap_preserves_row_coverage(self) -> None:
-        metadata = derive_inner_run((2024, 30, 1), (1, 30, 100))
-        self.assertIsNotNone(metadata)
-        assert metadata is not None
-        block_count = apply_int32_key9_per_row_diagnostic_core_cap(
-            block_count=40,
-            tiling_key=INNER_RUN_TILING_KEY,
-            dtype="int32",
-            diagnostic_cap=4,
-            period_rows=metadata.period_rows,
-            self_row_step=metadata.self_step,
-            other_row_step=metadata.other_step,
-        )
-        self.assertEqual(block_count, 4)
-        ranges = [
-            core_row_range(metadata.run_count, block_count, block)
-            for block in range(block_count)
-        ]
-        self.assertEqual(ranges[0][0], 0)
-        self.assertEqual(ranges[-1][1], metadata.run_count)
         self.assertEqual(
-            sum(end - begin for begin, end in ranges), metadata.run_count
+            diagnostic_executor_call_count(
+                9, "float16", "per-row", "per-row"
+            ),
+            1,
         )
-        self.assertTrue(
-            all(left[1] == right[0] for left, right in zip(ranges, ranges[1:]))
+        self.assertEqual(
+            diagnostic_executor_call_count(4, "int32", "per-row", "per-row"),
+            1,
         )
 
     def assert_run(

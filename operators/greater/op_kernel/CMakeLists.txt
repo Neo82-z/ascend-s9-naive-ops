@@ -6,6 +6,13 @@ if(ASCEND_S9_SAVE_KERNEL_TEMPS)
   )
 endif()
 
+npu_op_kernel_options(
+  greater_kernels
+  ALL
+  OPTIONS
+    -DASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF=${ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF_VALUE}
+)
+
 npu_op_kernel_sources(
   greater_kernels
   OP_TYPE Greater

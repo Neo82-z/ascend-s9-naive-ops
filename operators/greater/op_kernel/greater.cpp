@@ -1,6 +1,10 @@
 #include "kernel_operator.h"
 #include "../op_host/greater_tiling.h"
 
+#ifndef ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF
+#define ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF 0
+#endif
+
 namespace greater_kernel {
 
 // 普通路径保持单 buffer。Host 只把满足复用、行数和 UB 门槛的流水
@@ -12,6 +16,15 @@ constexpr uint32_t UB_ALIGN_BYTES = 32;
 constexpr uint32_t VECTOR_ALIGN_BYTES = 256;
 constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
+constexpr uint32_t DIAGNOSTIC_REPEAT_NONE = 0;
+constexpr uint32_t DIAGNOSTIC_REPEAT_PER_ROW = 1;
+constexpr uint32_t DIAGNOSTIC_REPEAT_REUSED_SELF = 2;
+constexpr uint32_t DIAGNOSTIC_REPEAT_REUSED_OTHER = 3;
+constexpr uint32_t DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF =
+    ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF;
+static_assert(
+    DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF <= DIAGNOSTIC_REPEAT_REUSED_OTHER,
+    "invalid INT32 key 9 diagnostic leaf");
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -1947,14 +1960,34 @@ public:
             if (innerRunMetadata.selfRowStep == 0 && tile.rowCount > 1) {
                 ProcessReusedInnerRunSegment<OperandSide::SELF>(
                     tile);
+                if constexpr (
+                    ComputePolicy::USE_EXACT_INT32_VECTOR &&
+                    DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF ==
+                        DIAGNOSTIC_REPEAT_REUSED_SELF) {
+                    ProcessReusedInnerRunSegment<OperandSide::SELF>(
+                        tile);
+                }
                 return;
             }
             if (innerRunMetadata.otherRowStep == 0 && tile.rowCount > 1) {
                 ProcessReusedInnerRunSegment<OperandSide::OTHER>(
                     tile);
+                if constexpr (
+                    ComputePolicy::USE_EXACT_INT32_VECTOR &&
+                    DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF ==
+                        DIAGNOSTIC_REPEAT_REUSED_OTHER) {
+                    ProcessReusedInnerRunSegment<OperandSide::OTHER>(
+                        tile);
+                }
                 return;
             }
             ProcessPerRowInnerRunSegment(tile);
+            if constexpr (
+                ComputePolicy::USE_EXACT_INT32_VECTOR &&
+                DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF ==
+                    DIAGNOSTIC_REPEAT_PER_ROW) {
+                ProcessPerRowInnerRunSegment(tile);
+            }
         }
     }
 

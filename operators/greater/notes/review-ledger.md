@@ -650,6 +650,20 @@ INT32 Compare 本身就是主要瓶颈。第二轮将探针收窄为
 per-row leaf 时才限核。这样避免诊断本身通过改变 core rowCount 把 reused
 布局切换到另一 executor。
 
+第二轮 per-row 探针 OJ Case2 为 `829.368 us`，恢复到未限核基线；其余
+Case1/3/4/5 为 `5.592/57.72/79.324/199.58 us`。因此 Case2 不属于上述
+“任意分核下必然 per-row”类。结合首轮已确认的 INT32 key9，可继续推出
+`innerRunPeriodRowCount > 1` 且至少一侧 period rowStep 为 0。但这仍不能
+直接推出实际动态叶子：key9 按每个 period chunk 的 `tile.rowCount > 1`
+选择 reused，改变 blockDim 会同时改变 core range、period 切分和叶子混合。
+因此后续不再用限核识别 executor。统一的默认关闭选项
+`ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF` 在 blockDim、metadata、
+partition 和分支判断全部不变的前提下，只把实际命中的 per-row、reused-self
+或 reused-other executor 原地再执行一次；第二次写回相同确定性结果。三个
+leaf 分别打包，哪个候选产生增量就证明真实执行包含哪个叶子；多个候选均有
+增量则表示 Case2 是混合叶子。完整 matrix 是重复写回及 queue 生命周期安全
+的必要门禁，未通过时不得提交 OJ。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
