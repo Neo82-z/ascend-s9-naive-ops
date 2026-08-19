@@ -14,6 +14,7 @@ inner_run_double_buffer="${3:-OFF}"
 materialized_period="${4:-OFF}"
 cross_scalar_period="${5:-OFF}"
 diagnostic_int32_key9_repeat_leaf="${ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF:-none}"
+diagnostic_int32_key9_compute_repeats="${ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS:-1}"
 save_kernel_temps="${ASCEND_S9_SAVE_KERNEL_TEMPS:-ON}"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
@@ -28,6 +29,16 @@ case "${diagnostic_int32_key9_repeat_leaf}" in
     exit 2
     ;;
 esac
+if [[ "${diagnostic_int32_key9_compute_repeats}" != "1" && \
+      "${diagnostic_int32_key9_compute_repeats}" != "4" ]]; then
+  echo "INT32 key 9 diagnostic compute repetitions must be 1 or 4" >&2
+  exit 2
+fi
+if [[ "${diagnostic_int32_key9_repeat_leaf}" != "none" && \
+      "${diagnostic_int32_key9_compute_repeats}" != "1" ]]; then
+  echo "INT32 key 9 leaf and compute probes are mutually exclusive" >&2
+  exit 2
+fi
 if [[ "${mte3_batch_rows}" != "1" && \
       "${mte3_batch_rows}" != "4" && \
       "${mte3_batch_rows}" != "8" ]]; then
@@ -128,6 +139,9 @@ fi
 if [[ "${diagnostic_int32_key9_repeat_leaf}" != "none" ]]; then
   config_label+="-diag-int32-k9-repeat-${diagnostic_int32_key9_repeat_leaf}"
 fi
+if [[ "${diagnostic_int32_key9_compute_repeats}" != "1" ]]; then
+  config_label+="-diag-int32-k9-compute-x${diagnostic_int32_key9_compute_repeats}"
+fi
 experiment_base="${ASCEND_S9_EXPERIMENT_LABEL:-${config_label}}"
 if [[ ! "${experiment_base}" =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "ASCEND_S9_EXPERIMENT_LABEL contains unsafe path characters" >&2
@@ -180,6 +194,7 @@ fi
   echo "  -DASCEND_CANN_PACKAGE_PATH=${cann_root}"
   echo "  -DASCEND_S9_GREATER_INNER_RUN_CORE_CAP=${core_cap}"
   echo "  -DASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF=${diagnostic_int32_key9_repeat_leaf}"
+  echo "  -DASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS=${diagnostic_int32_key9_compute_repeats}"
   echo "  -DASCEND_S9_GREATER_MTE3_BATCH_ROWS=${mte3_batch_rows}"
   echo "  -DASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER=${inner_run_double_buffer}"
   echo "  -DASCEND_S9_GREATER_MATERIALIZED_PERIOD=${materialized_period}"
@@ -194,6 +209,7 @@ fi
     -DASCEND_CANN_PACKAGE_PATH="${cann_root}" \
     -DASCEND_S9_GREATER_INNER_RUN_CORE_CAP="${core_cap}" \
     -DASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF="${diagnostic_int32_key9_repeat_leaf}" \
+    -DASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS="${diagnostic_int32_key9_compute_repeats}" \
     -DASCEND_S9_GREATER_MTE3_BATCH_ROWS="${mte3_batch_rows}" \
     -DASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER="${inner_run_double_buffer}" \
     -DASCEND_S9_GREATER_MATERIALIZED_PERIOD="${materialized_period}" \
@@ -302,6 +318,7 @@ fi
   echo "build_dir=${build_dir}"
   echo "core_cap=${core_cap}"
   echo "diagnostic_int32_key9_repeat_leaf=${diagnostic_int32_key9_repeat_leaf}"
+  echo "diagnostic_int32_key9_compute_repeats=${diagnostic_int32_key9_compute_repeats}"
   echo "mte3_batch_rows=${mte3_batch_rows}"
   echo "inner_run_double_buffer=${inner_run_double_buffer}"
   echo "materialized_period=${materialized_period}"

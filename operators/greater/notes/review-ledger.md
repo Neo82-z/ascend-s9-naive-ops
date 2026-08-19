@@ -664,6 +664,32 @@ leaf 分别打包，哪个候选产生增量就证明真实执行包含哪个叶
 增量则表示 Case2 是混合叶子。完整 matrix 是重复写回及 queue 生命周期安全
 的必要门禁，未通过时不得提交 OJ。
 
+Device 原地 leaf 探针随后给出了决定性结果。per-row 重复包的 OJ Case2 为
+`830.46 us`，与同轮未扰动范围一致；reused-self 重复包则升到
+`1528.62 us`，相对 `830.46 us` 增加 `698.16 us`（`1.841x`），其余四个
+case 未出现同量级变化。因此隐藏链路已经收敛为
+`INT32 -> key9 -> reused-self`；在 key9 的有序判断中，reused-self 命中后
+立即返回，所以无需再用 reused-other 包重复证明不可达分支。若暂按
+`T=F+R, T'=F+2R` 的加性模型，reused-self 整体 executor 约占原时延
+`84.1%`；流水重叠会使这个比例只是近似，不能解释为某个单独 stage 的精确
+占比。
+
+下一轮默认关闭的诊断变量只把 key9 INT32 的 `ComputeExactInt32Vector`
+从一次放大为四次。输入已经在 UB，输出仍只 enqueue/copy 一次，因此
+blockDim、period/chunk、MTE2、MTE3 和 queue 生命周期不变；leaf amplification
+与 compute amplification 在 CMake、构建脚本和 kernel static_assert 三层
+强制互斥。若基线为 `T1=F+C`、候选为 `T4=F+4C`，则 exact compute 占比估算
+为 `(T4/T1-1)/3`。正式解释 OJ 结果前还必须确认 INT32 key9 对象确实增大，
+排除额外三次调用被 Bisheng 消除。
+
+一次诊断包的隔离官方验收在 kernel 启动前失败：CANN 报
+`storage_limit=199MB`，低于允许的 `200MB`，错误发生在 `aclInit`，不属于
+Greater correctness。提交控制器现将隔离 worktree 默认放到 `${TMPDIR:-/tmp}`，
+最终 ZIP 和证据仍回写仓库 `submissions/`；同时默认关闭不影响来源/哈希审计
+的大体积 compiler temps，并在构建前和官方 msprof 前分别要求 2GiB/1GiB
+空间。需要汇编证据时仍可显式设置
+`ASCEND_S9_SUBMISSION_SAVE_KERNEL_TEMPS=ON`。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

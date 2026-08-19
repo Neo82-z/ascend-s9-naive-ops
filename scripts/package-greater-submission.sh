@@ -14,6 +14,34 @@ official_cases="auto"
 keep_worktree=0
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 diagnostic_int32_key9_repeat_leaf=none
+diagnostic_int32_key9_compute_repeats=1
+submission_save_kernel_temps="${ASCEND_S9_SUBMISSION_SAVE_KERNEL_TEMPS:-OFF}"
+
+# The official runner starts msprof during the package acceptance check.  On
+# CANN 8.5, msprof's storage limit must be at least 200 MB.  Keep enough
+# headroom for both the isolated build and the profiler instead of allowing a
+# nearly-full work filesystem to surface later as an aclInit failure.
+initial_free_kib_required=$((2 * 1024 * 1024))
+official_free_kib_required=$((1 * 1024 * 1024))
+
+require_free_space() {
+  local phase="$1"
+  local path="$2"
+  local required_kib="$3"
+  local available_kib
+
+  available_kib="$(df -Pk "${path}" | awk 'NR == 2 {print $4}')"
+  if [[ ! "${available_kib}" =~ ^[0-9]+$ ]]; then
+    echo "could not determine free space for ${path}" >&2
+    exit 1
+  fi
+  if (( available_kib < required_kib )); then
+    echo "Greater submission ${phase} requires at least $((required_kib / 1024)) MiB free under ${path}" >&2
+    echo "available_kib=${available_kib}" >&2
+    echo "Remove or quarantine old build/profile/failed-worktree artifacts, then retry." >&2
+    exit 1
+  fi
+}
 
 usage() {
   cat >&2 <<'EOF'
@@ -30,6 +58,9 @@ Options:
   --diagnostic-int32-key9-repeat-leaf LEAF
                      repeat one INT32 key 9 leaf: per-row, reused-self,
                      or reused-other (default: none)
+  --diagnostic-int32-key9-compute-repeats COUNT
+                     run the INT32 key 9 exact-vector body 1 or 4 times
+                     without repeating MTE2/MTE3 (default: 1)
   -h, --help         show this help
 EOF
 }
@@ -60,6 +91,10 @@ while [[ $# -gt 0 ]]; do
       diagnostic_int32_key9_repeat_leaf="${2:-}"
       shift 2
       ;;
+    --diagnostic-int32-key9-compute-repeats)
+      diagnostic_int32_key9_compute_repeats="${2:-}"
+      shift 2
+      ;;
     -h|--help)
       usage
       exit 0
@@ -87,6 +122,16 @@ case "${diagnostic_int32_key9_repeat_leaf}" in
     exit 2
     ;;
 esac
+if [[ "${diagnostic_int32_key9_compute_repeats}" != "1" && \
+      "${diagnostic_int32_key9_compute_repeats}" != "4" ]]; then
+  echo "INT32 key 9 diagnostic compute repetitions must be 1 or 4" >&2
+  exit 2
+fi
+if [[ "${diagnostic_int32_key9_repeat_leaf}" != "none" && \
+      "${diagnostic_int32_key9_compute_repeats}" != "1" ]]; then
+  echo "INT32 key 9 leaf and compute probes are mutually exclusive" >&2
+  exit 2
+fi
 if [[ "${official_cases}" != "auto" && \
       ! "${official_cases}" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]]; then
   echo "official case list is invalid: ${official_cases:-missing}" >&2
@@ -105,12 +150,18 @@ if [[ "${official_cases}" != "auto" ]]; then
 fi
 
 for required_command in \
-  git cmake python3 sha256sum unzip diff cmp realpath tar zip awk sed grep tee; do
+  git cmake python3 sha256sum unzip diff cmp realpath tar zip awk sed grep tee df; do
   if ! command -v "${required_command}" >/dev/null 2>&1; then
     echo "required command was not found: ${required_command}" >&2
     exit 1
   fi
 done
+
+if [[ "${submission_save_kernel_temps}" != "ON" && \
+      "${submission_save_kernel_temps}" != "OFF" ]]; then
+  echo "ASCEND_S9_SUBMISSION_SAVE_KERNEL_TEMPS must be ON or OFF" >&2
+  exit 2
+fi
 
 case_dir="$(realpath "${case_dir}")"
 mkdir -p "${destination_root}"
@@ -125,7 +176,12 @@ short_commit="$(
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 run_id="${timestamp}-p$$"
 
-work_base="${ASCEND_S9_SUBMISSION_WORK_ROOT:-$(dirname "${repo_root}")}"
+work_base="${ASCEND_S9_SUBMISSION_WORK_ROOT:-${TMPDIR:-/tmp}}"
+if [[ ! -d "${work_base}" || ! -w "${work_base}" ]]; then
+  echo "submission work root is not a writable directory: ${work_base}" >&2
+  exit 1
+fi
+require_free_space "build" "${work_base}" "${initial_free_kib_required}"
 workspace_parent="$(
   mktemp -d "${work_base}/.ascend-s9-greater-submit-${short_commit}.XXXXXX"
 )"
@@ -140,6 +196,11 @@ finish() {
   if [[ "${completed}" -eq 1 && "${keep_worktree}" -eq 0 && \
         "${worktree_added}" -eq 1 ]]; then
     cd "${repo_root}" || true
+    # CANN installers may leave read-only uninstall scripts in the isolated
+    # build.  They are disposable after the verified artifacts have been
+    # copied back, so make only this temporary worktree writable for cleanup.
+    chmod -R u+w "${clean_repo}/build" "${clean_repo}/profiles" \
+      2>/dev/null || true
     git -C "${repo_root}" worktree remove --force "${clean_repo}"
     rmdir "${workspace_parent}" 2>/dev/null || true
   elif [[ "${worktree_added}" -eq 1 ]]; then
@@ -157,6 +218,8 @@ echo "case_dir=${case_dir}"
 echo "destination=${destination_root}"
 echo "official_cases=${official_cases}"
 echo "diagnostic_int32_key9_repeat_leaf=${diagnostic_int32_key9_repeat_leaf}"
+echo "diagnostic_int32_key9_compute_repeats=${diagnostic_int32_key9_compute_repeats}"
+echo "submission_save_kernel_temps=${submission_save_kernel_temps}"
 echo "isolated_worktree=${clean_repo}"
 
 git -C "${repo_root}" worktree add --detach "${clean_repo}" "${resolved_commit}"
@@ -179,12 +242,16 @@ submission_configuration="core0-mte3r8-db1-mp1-cp1"
 if [[ "${diagnostic_int32_key9_repeat_leaf}" != "none" ]]; then
   submission_configuration+="-diag-int32-k9-repeat-${diagnostic_int32_key9_repeat_leaf}"
 fi
+if [[ "${diagnostic_int32_key9_compute_repeats}" != "1" ]]; then
+  submission_configuration+="-diag-int32-k9-compute-x${diagnostic_int32_key9_compute_repeats}"
+fi
 
 (
   cd "${clean_repo}"
   ASCEND_S9_EXPERIMENT_LABEL="${submission_configuration}-submission-${short_commit}" \
   ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF="${diagnostic_int32_key9_repeat_leaf}" \
-  ASCEND_S9_SAVE_KERNEL_TEMPS=ON \
+  ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS="${diagnostic_int32_key9_compute_repeats}" \
+  ASCEND_S9_SAVE_KERNEL_TEMPS="${submission_save_kernel_temps}" \
     ./scripts/build-greater-experiment.sh 0 8 ON ON ON
 ) 2>&1 | tee "${build_log}"
 
@@ -212,6 +279,9 @@ grep -Eq '^ASCEND_S9_GREATER_INNER_RUN_CORE_CAP:[^=]+=0$' "${cache}"
 grep -Eq \
   "^ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF:[^=]+=${diagnostic_int32_key9_repeat_leaf}$" \
   "${cache}"
+grep -Eq \
+  "^ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS:[^=]+=${diagnostic_int32_key9_compute_repeats}$" \
+  "${cache}"
 grep -Eq '^ASCEND_S9_GREATER_MTE3_BATCH_ROWS:[^=]+=8$' "${cache}"
 grep -Eq \
   '^ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER:[^=]+=ON$' \
@@ -228,6 +298,9 @@ grep -Fx "configuration=${submission_configuration}" \
 grep -Fx \
   "diagnostic_int32_key9_repeat_leaf=${diagnostic_int32_key9_repeat_leaf}" \
   "${build_evidence}/build-identity.txt"
+grep -Fx \
+  "diagnostic_int32_key9_compute_repeats=${diagnostic_int32_key9_compute_repeats}" \
+  "${build_evidence}/build-identity.txt"
 grep -Fx 'inner_run_double_buffer=ON' \
   "${build_evidence}/build-identity.txt"
 grep -Fx 'materialized_period=ON' \
@@ -236,7 +309,13 @@ grep -Fx 'cross_scalar_period=ON' \
   "${build_evidence}/build-identity.txt"
 test -s "${build_evidence}/run.sha256"
 test -s "${build_evidence}/source-files.sha256"
-test -s "${build_evidence}/compiler-temps.tar.gz"
+if [[ "${submission_save_kernel_temps}" == "ON" ]]; then
+  test -s "${build_evidence}/compiler-temps.tar.gz"
+else
+  grep -Fx 'save_kernel_temps=OFF' \
+    "${build_evidence}/build-identity.txt"
+  test ! -e "${build_evidence}/compiler-temps.tar.gz"
+fi
 test -s "${ASCEND_S9_EXPERIMENT_RUN_FILE}"
 
 # Inspect the source embedded in the self-extracting RUN. A clean build
@@ -364,6 +443,9 @@ correctness_evidence="$(
   sed -n 's/^Correctness evidence: //p' "${correctness_log}" | tail -1
 )"
 test -d "${correctness_evidence}"
+
+require_free_space \
+  "official profiling" "${work_base}" "${official_free_kib_required}"
 
 official_log="${controller_root}/official-suite.log"
 (
@@ -499,6 +581,8 @@ cat > "${destination_stage}/PACKAGE_INFO.txt" <<EOF
 operator=greater
 commit=${resolved_commit}
 configuration=${submission_configuration}
+diagnostic_int32_key9_compute_repeats=${diagnostic_int32_key9_compute_repeats}
+submission_save_kernel_temps=${submission_save_kernel_temps}
 correctness=${correctness_summary}
 official_total_us=${official_total_us}
 official_cases=${official_cases_resolved}

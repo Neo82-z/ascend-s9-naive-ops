@@ -4,6 +4,9 @@
 #ifndef ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF
 #define ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF 0
 #endif
+#ifndef ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS
+#define ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS 1
+#endif
 
 namespace greater_kernel {
 
@@ -22,9 +25,19 @@ constexpr uint32_t DIAGNOSTIC_REPEAT_REUSED_SELF = 2;
 constexpr uint32_t DIAGNOSTIC_REPEAT_REUSED_OTHER = 3;
 constexpr uint32_t DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF =
     ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF;
+constexpr uint32_t DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS =
+    ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS;
 static_assert(
     DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF <= DIAGNOSTIC_REPEAT_REUSED_OTHER,
     "invalid INT32 key 9 diagnostic leaf");
+static_assert(
+    DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS == 1 ||
+    DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS == 4,
+    "INT32 key 9 compute repetitions must be 1 or 4");
+static_assert(
+    DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF == DIAGNOSTIC_REPEAT_NONE ||
+    DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS == 1,
+    "INT32 key 9 diagnostic probes must not be combined");
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -84,6 +97,8 @@ enum class MainloopKind : uint8_t {
 
 template <GreaterTilingKey Key>
 struct KernelPolicy {
+    static constexpr bool IS_BASE_INNER_RUN =
+        Key == GreaterTilingKey::INNER_RUN;
     static constexpr bool IS_MATERIALIZED_PERIOD =
         Key == GreaterTilingKey::MATERIALIZED_PERIOD_SELF ||
         Key == GreaterTilingKey::MATERIALIZED_PERIOD_OTHER ||
@@ -1240,7 +1255,7 @@ private:
 
 // Vector owner：管理 Compare/Cast/Select 的全部 TBuf，并封装五 dtype 的
 // 数值语义。它不做 GM 寻址，也不拥有输入或输出 queue。
-template <typename T>
+template <typename T, bool AmplifyInt32Key9Compute = false>
 class GreaterCompute {
     using Policy = ComparePolicy<T>;
     using ComputeType = typename Policy::ComputeType;
@@ -1305,6 +1320,18 @@ public:
         if constexpr (Policy::USE_EXACT_INT32_VECTOR) {
             ComputeExactInt32Vector(
                 selfLocal, otherLocal, outputLocal, computeLength);
+            if constexpr (AmplifyInt32Key9Compute) {
+                // Diagnostic only: inputs are already resident in UB and the
+                // caller still enqueues/copies the output once.  Repeating the
+                // exact-vector body therefore amplifies Vector work without
+                // changing MTE2, MTE3, queue lifetime, tiling, or blockDim.
+                ComputeExactInt32Vector(
+                    selfLocal, otherLocal, outputLocal, computeLength);
+                ComputeExactInt32Vector(
+                    selfLocal, otherLocal, outputLocal, computeLength);
+                ComputeExactInt32Vector(
+                    selfLocal, otherLocal, outputLocal, computeLength);
+            }
         } else if constexpr (Policy::USE_EXACT_SCALAR) {
             for (uint32_t i = 0; i < computeLength; ++i) {
                 outputLocal.SetValue(
@@ -2384,7 +2411,10 @@ private:
     AscendC::TPipe pipe;
     InputTileIterator<T, Queues::SELF_DEPTH, Queues::OTHER_DEPTH>
         inputTransport;
-    GreaterCompute<T> compute;
+    GreaterCompute<
+        T,
+        (Policy::IS_BASE_INNER_RUN &&
+         DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS > 1)> compute;
     GreaterEpilogue<Queues::OUTPUT_DEPTH> outputTransport;
     AscendC::TBuf<AscendC::TPosition::VECCALC>
         materializedPeriodBuffer;

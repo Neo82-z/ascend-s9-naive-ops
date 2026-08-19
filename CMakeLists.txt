@@ -32,6 +32,16 @@ set_property(
   PROPERTY STRINGS none per-row reused-self reused-other
 )
 set(
+  ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS
+  "1"
+  CACHE STRING
+  "INT32 key 9 exact-vector compute repetitions (1 or 4)"
+)
+set_property(
+  CACHE ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS
+  PROPERTY STRINGS 1 4
+)
+set(
   ASCEND_S9_GREATER_MTE3_BATCH_ROWS
   "8"
   CACHE STRING
@@ -65,6 +75,22 @@ else()
   message(
     FATAL_ERROR
     "ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF must be none, per-row, reused-self, or reused-other"
+  )
+endif()
+
+if(NOT ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS MATCHES "^(1|4)$")
+  message(
+    FATAL_ERROR
+    "ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS must be 1 or 4"
+  )
+endif()
+if(
+  NOT ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF STREQUAL "none"
+  AND NOT ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS STREQUAL "1"
+)
+  message(
+    FATAL_ERROR
+    "INT32 key 9 leaf and compute amplification probes are mutually exclusive"
   )
 endif()
 
