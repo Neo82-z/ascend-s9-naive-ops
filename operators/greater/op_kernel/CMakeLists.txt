@@ -1,10 +1,18 @@
+# This experiment changes only the INT32 vector formula.  Host tiling keeps
+# the conservative legacy UB estimate so an ON/OFF profile has identical
+# block, period and batch-row decisions.
+set(
+  greater_kernel_compile_options
+  "-DASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE=${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE_VALUE}"
+)
 if(ASCEND_S9_SAVE_KERNEL_TEMPS)
-  npu_op_kernel_options(
-    greater_kernels
-    ALL
-    OPTIONS --save-temp-files
-  )
+  list(APPEND greater_kernel_compile_options --save-temp-files)
 endif()
+npu_op_kernel_options(
+  greater_kernels
+  ALL
+  OPTIONS ${greater_kernel_compile_options}
+)
 
 npu_op_kernel_sources(
   greater_kernels

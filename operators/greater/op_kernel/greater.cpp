@@ -1,6 +1,10 @@
 #include "kernel_operator.h"
 #include "../op_host/greater_tiling.h"
 
+#ifndef ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE
+#define ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE 0
+#endif
+
 namespace greater_kernel {
 
 // 普通路径保持单 buffer。Host 只把满足复用、行数和 UB 门槛的流水
@@ -12,6 +16,8 @@ constexpr uint32_t UB_ALIGN_BYTES = 32;
 constexpr uint32_t VECTOR_ALIGN_BYTES = 256;
 constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
+constexpr bool INT32_MAX_EQ_COMPARE_ENABLED =
+    ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE != 0;
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -1280,21 +1286,30 @@ public:
         }
 
         if constexpr (Policy::USE_EXACT_INT32_VECTOR) {
-            // tileLength=4096 时，该精确 INT32 路径连同 queues/common
-            // 临时区约占 126KiB；三个 scratch 仍按阶段复用。
             const uint32_t maskBytes =
                 AlignUp((tileLength + 7U) / 8U, UB_ALIGN_BYTES);
             const uint32_t int32Bytes = tileLength * sizeof(int32_t);
             const uint32_t halfBytes = tileLength * sizeof(half);
-            pipe.InitBuffer(int32NonNegativeAMaskBuffer, maskBytes);
-            pipe.InitBuffer(int32ZeroDiffMaskBuffer, maskBytes);
-            pipe.InitBuffer(int32NonNegativeDiffMaskBuffer, maskBytes);
-            pipe.InitBuffer(int32Scratch0Buffer, int32Bytes);
-            pipe.InitBuffer(int32Scratch1Buffer, int32Bytes);
-            pipe.InitBuffer(int32Scratch2Buffer, int32Bytes);
-            pipe.InitBuffer(int32ZeroHalfBuffer, halfBytes);
-            pipe.InitBuffer(int32SameSignResultBuffer, halfBytes);
-            pipe.InitBuffer(int32FinalResultBuffer, halfBytes);
+            if constexpr (INT32_MAX_EQ_COMPARE_ENABLED) {
+                pipe.InitBuffer(int32ZeroDiffMaskBuffer, maskBytes);
+                pipe.InitBuffer(int32Scratch0Buffer, int32Bytes);
+                pipe.InitBuffer(int32ZeroHalfBuffer, halfBytes);
+                pipe.InitBuffer(int32FinalResultBuffer, halfBytes);
+            } else {
+                // Legacy exact comparison needs sign masks and three int32
+                // scratch rows.  Keep it compiled as the default fallback
+                // in its original allocation order so OFF remains a clean
+                // comparison against the current champion.
+                pipe.InitBuffer(int32NonNegativeAMaskBuffer, maskBytes);
+                pipe.InitBuffer(int32ZeroDiffMaskBuffer, maskBytes);
+                pipe.InitBuffer(int32NonNegativeDiffMaskBuffer, maskBytes);
+                pipe.InitBuffer(int32Scratch0Buffer, int32Bytes);
+                pipe.InitBuffer(int32Scratch1Buffer, int32Bytes);
+                pipe.InitBuffer(int32Scratch2Buffer, int32Bytes);
+                pipe.InitBuffer(int32ZeroHalfBuffer, halfBytes);
+                pipe.InitBuffer(int32SameSignResultBuffer, halfBytes);
+                pipe.InitBuffer(int32FinalResultBuffer, halfBytes);
+            }
             AscendC::Duplicate(
                 int32ZeroHalfBuffer.Get<half>(),
                 static_cast<half>(0),
@@ -1404,6 +1419,79 @@ private:
     }
 
     __aicore__ inline void ComputeExactInt32Vector(
+        AscendC::LocalTensor<int32_t> selfLocal,
+        AscendC::LocalTensor<int32_t> otherLocal,
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        uint32_t computeLength)
+    {
+        if constexpr (INT32_MAX_EQ_COMPARE_ENABLED) {
+            ComputeExactInt32MaxEq(
+                selfLocal, otherLocal, outputLocal, computeLength);
+        } else {
+            ComputeExactInt32SignDiff(
+                selfLocal, otherLocal, outputLocal, computeLength);
+        }
+    }
+
+    // Signed max is exact over the full INT32 domain.  Therefore
+    // a > b iff max(a, b) == a and a != b.  Compare(EQ) is supported for
+    // int32 on 910B, so this avoids overflow-prone subtraction and reduces
+    // the hot vector chain from roughly fourteen API calls to six.
+    __aicore__ inline void ComputeExactInt32MaxEq(
+        AscendC::LocalTensor<int32_t> selfLocal,
+        AscendC::LocalTensor<int32_t> otherLocal,
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        uint32_t computeLength)
+    {
+        AscendC::LocalTensor<int32_t> maximum =
+            int32Scratch0Buffer.Get<int32_t>();
+        AscendC::LocalTensor<uint8_t> selfIsMaximumMask =
+            maskBuffer.Get<uint8_t>();
+        AscendC::LocalTensor<uint8_t> equalMask =
+            int32ZeroDiffMaskBuffer.Get<uint8_t>();
+
+        AscendC::Max(maximum, selfLocal, otherLocal, computeLength);
+        AscendC::Compare(
+            selfIsMaximumMask,
+            maximum,
+            selfLocal,
+            AscendC::CMPMODE::EQ,
+            computeLength);
+        AscendC::Compare(
+            equalMask,
+            selfLocal,
+            otherLocal,
+            AscendC::CMPMODE::EQ,
+            computeLength);
+
+        AscendC::LocalTensor<half> onesLocal = onesBuffer.Get<half>();
+        AscendC::LocalTensor<half> zeroHalf =
+            int32ZeroHalfBuffer.Get<half>();
+        AscendC::LocalTensor<half> temporary = selectBuffer.Get<half>();
+        AscendC::LocalTensor<half> finalResult =
+            int32FinalResultBuffer.Get<half>();
+        AscendC::Select(
+            temporary,
+            selfIsMaximumMask,
+            onesLocal,
+            static_cast<half>(0),
+            AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
+            computeLength);
+        AscendC::Select(
+            finalResult,
+            equalMask,
+            zeroHalf,
+            temporary,
+            AscendC::SELMODE::VSEL_TENSOR_TENSOR_MODE,
+            computeLength);
+        AscendC::Cast(
+            outputLocal,
+            finalResult,
+            AscendC::RoundMode::CAST_NONE,
+            computeLength);
+    }
+
+    __aicore__ inline void ComputeExactInt32SignDiff(
         AscendC::LocalTensor<int32_t> selfLocal,
         AscendC::LocalTensor<int32_t> otherLocal,
         AscendC::LocalTensor<uint8_t> outputLocal,
