@@ -15,6 +15,7 @@ keep_worktree=0
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 submission_save_kernel_temps="${ASCEND_S9_SUBMISSION_SAVE_KERNEL_TEMPS:-OFF}"
 submission_int32_reused_row_batch="${ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH:-OFF}"
+submission_int32_max_eq_compare="${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:-OFF}"
 
 # The official runner starts msprof during the package acceptance check.  On
 # CANN 8.5, msprof's storage limit must be at least 200 MB.  Keep enough
@@ -135,6 +136,11 @@ if [[ "${submission_int32_reused_row_batch}" != "ON" && \
   echo "ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH must be ON or OFF" >&2
   exit 2
 fi
+if [[ "${submission_int32_max_eq_compare}" != "ON" && \
+      "${submission_int32_max_eq_compare}" != "OFF" ]]; then
+  echo "ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE must be ON or OFF" >&2
+  exit 2
+fi
 
 case_dir="$(realpath "${case_dir}")"
 mkdir -p "${destination_root}"
@@ -192,6 +198,7 @@ echo "destination=${destination_root}"
 echo "official_cases=${official_cases}"
 echo "submission_save_kernel_temps=${submission_save_kernel_temps}"
 echo "submission_int32_reused_row_batch=${submission_int32_reused_row_batch}"
+echo "submission_int32_max_eq_compare=${submission_int32_max_eq_compare}"
 echo "isolated_worktree=${clean_repo}"
 
 git -C "${repo_root}" worktree add --detach "${clean_repo}" "${resolved_commit}"
@@ -214,6 +221,9 @@ submission_configuration="core0-mte3r8-db1-mp1-cp1"
 if [[ "${submission_int32_reused_row_batch}" == "ON" ]]; then
   submission_configuration+="-i32rb1"
 fi
+if [[ "${submission_int32_max_eq_compare}" == "ON" ]]; then
+  submission_configuration+="-i32maxeq1"
+fi
 
 (
   cd "${clean_repo}"
@@ -221,6 +231,7 @@ fi
   ASCEND_S9_GREATER_ARTIFACT_ROOT="${clean_repo}" \
   ASCEND_S9_SAVE_KERNEL_TEMPS="${submission_save_kernel_temps}" \
   ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH="${submission_int32_reused_row_batch}" \
+  ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE="${submission_int32_max_eq_compare}" \
     ./scripts/build-greater-experiment.sh 0 8 ON ON ON
 ) 2>&1 | tee "${build_log}"
 
@@ -258,6 +269,9 @@ grep -Eq \
 grep -Eq \
   "^ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH:[^=]+=${submission_int32_reused_row_batch}$" \
   "${cache}"
+grep -Eq \
+  "^ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:[^=]+=${submission_int32_max_eq_compare}$" \
+  "${cache}"
 grep -Fx "commit=${resolved_commit}" "${build_evidence}/build-identity.txt"
 grep -Fx "configuration=${submission_configuration}" \
   "${build_evidence}/build-identity.txt"
@@ -268,6 +282,8 @@ grep -Fx 'materialized_period=ON' \
 grep -Fx 'cross_scalar_period=ON' \
   "${build_evidence}/build-identity.txt"
 grep -Fx "int32_reused_row_batch=${submission_int32_reused_row_batch}" \
+  "${build_evidence}/build-identity.txt"
+grep -Fx "int32_max_eq_compare=${submission_int32_max_eq_compare}" \
   "${build_evidence}/build-identity.txt"
 test -s "${build_evidence}/run.sha256"
 test -s "${build_evidence}/source-files.sha256"
@@ -545,6 +561,7 @@ commit=${resolved_commit}
 configuration=${submission_configuration}
 submission_save_kernel_temps=${submission_save_kernel_temps}
 int32_reused_row_batch=${submission_int32_reused_row_batch}
+int32_max_eq_compare=${submission_int32_max_eq_compare}
 correctness=${correctness_summary}
 official_total_us=${official_total_us}
 official_cases=${official_cases_resolved}
