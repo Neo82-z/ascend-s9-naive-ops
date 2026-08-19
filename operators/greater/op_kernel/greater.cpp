@@ -23,14 +23,14 @@ constexpr uint32_t DIAGNOSTIC_REPEAT_NONE = 0;
 constexpr uint32_t DIAGNOSTIC_REPEAT_PER_ROW = 1;
 constexpr uint32_t DIAGNOSTIC_REPEAT_REUSED_SELF = 2;
 constexpr uint32_t DIAGNOSTIC_REPEAT_REUSED_OTHER = 3;
-constexpr uint32_t DIAGNOSTIC_REPEAT_REUSED_SELF_OTHER_SCALAR = 4;
+constexpr uint32_t DIAGNOSTIC_REPEAT_REUSED_SELF_OTHER_ZERO_STEP = 4;
 constexpr uint32_t DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF =
     ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF;
 constexpr uint32_t DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS =
     ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS;
 static_assert(
     DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF <=
-        DIAGNOSTIC_REPEAT_REUSED_SELF_OTHER_SCALAR,
+        DIAGNOSTIC_REPEAT_REUSED_SELF_OTHER_ZERO_STEP,
     "invalid INT32 key 9 diagnostic leaf");
 static_assert(
     DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS == 1 ||
@@ -1999,12 +1999,13 @@ public:
                 if constexpr (
                     ComputePolicy::USE_EXACT_INT32_VECTOR &&
                     DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF ==
-                        DIAGNOSTIC_REPEAT_REUSED_SELF_OTHER_SCALAR) {
-                    // Final OJ branch dye: the metadata mode is global for
-                    // the launch, so one conditional package distinguishes
-                    // scalar materialization from contiguous changing rows
-                    // without changing partitioning or the selected leaf.
-                    if (innerRunMetadata.otherMode == INNER_RUN_SCALAR) {
+                        DIAGNOSTIC_REPEAT_REUSED_SELF_OTHER_ZERO_STEP) {
+                    // Final OJ branch dye: CONTIGUOUS describes one run, while
+                    // rowStep determines whether the next logical row changes.
+                    // A zero step means both operands are reused; key9 still
+                    // selects this self-first leaf, which would otherwise
+                    // reload and recompute the identical OTHER row.
+                    if (innerRunMetadata.otherRowStep == 0) {
                         ProcessReusedInnerRunSegment<OperandSide::SELF>(
                             tile);
                     }

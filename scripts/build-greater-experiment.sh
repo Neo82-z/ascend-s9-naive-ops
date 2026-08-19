@@ -23,7 +23,7 @@ if [[ ! "${core_cap}" =~ ^[0-9]+$ ]]; then
   exit 2
 fi
 case "${diagnostic_int32_key9_repeat_leaf}" in
-  none|per-row|reused-self|reused-other|reused-self-other-scalar) ;;
+  none|per-row|reused-self|reused-other|reused-self-other-zero-step) ;;
   *)
     echo "INT32 key 9 diagnostic leaf probe is invalid" >&2
     exit 2

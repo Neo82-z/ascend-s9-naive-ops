@@ -698,6 +698,22 @@ Case2 从未扰动的 `830.46 us` 增至 `2100.25 us`。按
 scalar/contiguous 两种 mode 的契约下确认 OTHER contiguous，应转向 2D MTE2
 与 batched MTE3。该染色不得与 compute x4 同时开启。
 
+`otherMode==SCALAR` 染色包的 OJ Case2 为 `830.432 us`，相对未扰动
+`830.460 us` 只变化 `-0.028 us`（`-0.003%`）；静态审计已确认条件代码
+进入 INT32 key9，因此确认 changing OTHER 的 run 内模式为 CONTIGUOUS，而非
+逐行 `GM GetValue + Duplicate`。但 CONTIGUOUS 不代表跨行地址变化：Host
+`GetInnerRunTilingKey()` 明确把 `selfPeriodRowStep==0 &&
+otherPeriodRowStep==0` 留在 key9，Device 又先检查 self step，故 both-reused
+会伪装成 reused-self，并在循环中重复搬同一 OTHER、重复 exact compare，只有
+输出地址变化。
+
+最后一轮把已经完成使命的 scalar-mode 染色替换为
+`reused-self-other-zero-step`：正常执行 reused-self 后，仅当
+`otherRowStep==0` 再执行一次同一 executor。若 Case2 接近约 1.5ms，则新增
+both-reused executor 应成为最高优先级；若保持约 0.83ms，则确认 OTHER 真正
+逐行变化，进入 INT32 single-buffer 2D MTE2 / batched MTE3 设计。该判断完成后
+停止黑盒染色。
+
 一次诊断包的隔离官方验收在 kernel 启动前失败：CANN 报
 `storage_limit=199MB`，低于允许的 `200MB`，错误发生在 `aclInit`，不属于
 Greater correctness。提交控制器现将隔离 worktree 默认放到 `${TMPDIR:-/tmp}`，

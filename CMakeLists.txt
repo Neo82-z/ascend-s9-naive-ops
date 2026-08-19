@@ -25,12 +25,12 @@ set(
   ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF
   "none"
   CACHE STRING
-  "INT32 key 9 executor probe: none, per-row, reused-self, reused-other, or reused-self-other-scalar"
+  "INT32 key 9 executor probe: none, per-row, reused-self, reused-other, or reused-self-other-zero-step"
 )
 set_property(
   CACHE ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF
   PROPERTY STRINGS
-    none per-row reused-self reused-other reused-self-other-scalar
+    none per-row reused-self reused-other reused-self-other-zero-step
 )
 set(
   ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_COMPUTE_REPEATS
@@ -72,7 +72,7 @@ elseif(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF STREQUAL "reused-self
   set(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF_VALUE 2)
 elseif(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF STREQUAL "reused-other")
   set(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF_VALUE 3)
-elseif(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF STREQUAL "reused-self-other-scalar")
+elseif(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF STREQUAL "reused-self-other-zero-step")
   set(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_KEY9_REPEAT_LEAF_VALUE 4)
 else()
   message(
