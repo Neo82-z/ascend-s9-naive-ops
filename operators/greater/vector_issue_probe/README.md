@@ -15,7 +15,8 @@ changing rows:
 - `flat_count`: materialize the reused row eight times, then issue one
   `Max(..., 1024)` count call.
 
-The first gate is CANN 8.5 compilation with retained compiler intermediates:
+The first gate is CANN 8.5 fused compilation. Each target also asks Bisheng to
+write its auto-sync insertion log:
 
 ```bash
 ASCENDC_NPU_SOC=Ascend910B4 \
@@ -26,11 +27,15 @@ Use the concrete stepping of the available server (`Ascend910B2C`,
 `Ascend910B4`, and so on). This value affects only the standalone probe; the
 official Greater package continues to target generic `ascend910b`.
 
+The fused `bisheng -x asc` driver in CANN 8.5 does not accept the operator-build
+option `--save-temp-files`; that option belongs to the OPC/package pipeline and
+must not be forwarded directly by this standalone CMake target. The first gate
+therefore preserves the three objects, verbose build log, and auto-sync logs.
+
 Do not compare total Task duration yet: `flat_count` deliberately performs
-eight MTE2 copies to materialize the reused row. Inspect the retained compiler
-output first and compare the Vector instruction stream. The decisive question
-is whether `repeat_stride` becomes one multi-repeat Vector issue while keeping
-the reused source repeat stride at zero.
+eight MTE2 copies to materialize the reused row. The decisive first question is
+whether the explicit zero-repeat-stride source compiles. Dynamic Vector
+instruction counts require the later runnable simulator wrapper.
 
 Only after the three variants compile should a runnable simulator wrapper be
 added. The second-stage trace must verify correctness and compare dynamic

@@ -44,6 +44,15 @@ fi
 artifact_root="${ASCEND_S9_GREATER_ARTIFACT_ROOT:-${repo_root}}"
 build_dir="${artifact_root}/build/greater-vector-issue-probe-${npu_soc}"
 
+mkdir -p "${artifact_root}"
+available_kib="$(df -Pk "${artifact_root}" | awk 'NR == 2 {print $4}')"
+if [[ -z "${available_kib}" || "${available_kib}" -lt 262144 ]]; then
+  echo "vector issue probe requires at least 256 MiB free" >&2
+  echo "artifact_root=${artifact_root}" >&2
+  echo "available_kib=${available_kib:-unknown}" >&2
+  exit 1
+fi
+
 cmake \
   -S "${probe_source}" \
   -B "${build_dir}" \
@@ -61,6 +70,12 @@ for variant in "${variants[@]}"; do
     exit 1
   fi
   echo "${variant}_object=${artifact}"
+done
+
+for sync_log in "${build_dir}"/*.sync.log; do
+  if [[ -f "${sync_log}" ]]; then
+    echo "sync_log=${sync_log}"
+  fi
 done
 
 echo "VECTOR_ISSUE_PROBE_BUILD=${build_dir}"
