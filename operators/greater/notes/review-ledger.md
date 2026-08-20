@@ -759,6 +759,14 @@ word 表达 repeat stride。Compare 的每行 mask 按 32B 存放，所以正确
 `32/4=8`，与已通过 micro-probe 的参数一致。修复只改变这一参数，UB、MTE、
 分核和其他 stage 不变；仍须重新跑完整 matrix 验证推断。
 
+mask stride 修正后的 matrix 仍在同一位置、以同一 mismatch 数失败，说明第一个
+mode-1 Select 不是剩余根因，而是第二个 mode-2 Select 对 mask 的隐式推进。
+下一候选不再让 mode 2 跨 `int32 mask -> half data` 推导行距：两个 EQ mask 均
+用 mode 1 和显式 32B mask pitch 物化为 half，然后利用
+`greater = selfIsMaximum - equal`，最后 Cast。因为 `equal` 为真必然意味着
+`selfIsMaximum` 为真，结果严格属于 `{0,1}`。代价是每 strip 从六条变成七条
+Vector API，并增加每 batch row 128B half scratch；Host UB estimator 同步计入。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

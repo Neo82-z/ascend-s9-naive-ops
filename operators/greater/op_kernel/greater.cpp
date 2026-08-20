@@ -1330,6 +1330,12 @@ public:
                         ? int32BatchRows * INT32_VECTOR_REPEAT_ELEMENTS *
                             static_cast<uint32_t>(sizeof(half))
                         : halfBytes);
+                if (int32MultiRowVector) {
+                    pipe.InitBuffer(
+                        int32EqualResultBuffer,
+                        int32BatchRows * INT32_VECTOR_REPEAT_ELEMENTS *
+                            static_cast<uint32_t>(sizeof(half)));
+                }
             } else {
                 // Legacy exact comparison needs sign masks and three int32
                 // scratch rows.  Keep it compiled as the default fallback
@@ -1479,7 +1485,7 @@ private:
         // INT32 strip at a time instead: within a strip the reused operand has
         // repeat stride zero and every changing/scratch/output operand has a
         // fixed row stride.  The same two mask buffers are safely reused only
-        // after the complete six-stage chain for the previous strip.
+        // after the complete seven-stage chain for the previous strip.
         constexpr uint64_t activeMask = INT32_VECTOR_REPEAT_ELEMENTS;
         constexpr uint8_t int32StripBlocks =
             INT32_VECTOR_REPEAT_ELEMENTS * sizeof(int32_t) /
@@ -1510,9 +1516,9 @@ private:
         AscendC::LocalTensor<uint8_t> equalMask =
             int32ZeroDiffMaskBuffer.Get<uint8_t>();
         AscendC::LocalTensor<half> onesLocal = onesBuffer.Get<half>();
-        AscendC::LocalTensor<half> zeroHalf =
-            int32ZeroHalfBuffer.Get<half>();
         AscendC::LocalTensor<half> temporary = selectBuffer.Get<half>();
+        AscendC::LocalTensor<half> equalResult =
+            int32EqualResultBuffer.Get<half>();
         AscendC::LocalTensor<half> finalResult =
             int32FinalResultBuffer.Get<half>();
 
@@ -1583,22 +1589,36 @@ private:
                 repeats,
                 selectScalarParams);
 
-            const AscendC::BinaryRepeatParams selectTensorParams{
+            // Materialize the second packed mask with the same explicit
+            // VSEL mode-1 pitch.  VSEL mode 2 advances its mask implicitly;
+            // that is not compatible with Compare<int32>'s 32B-pitched mask
+            // rows when the selected tensor is half.  Since equality implies
+            // selfIsMaximum, (selfIsMaximum ? 1 : 0) - (equal ? 1 : 0)
+            // is exactly signed Greater and avoids that mixed-width mode.
+            AscendC::Select(
+                equalResult,
+                equalMask,
+                onesLocal[stripOffset],
+                static_cast<half>(0),
+                AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
+                activeMask,
+                repeats,
+                selectScalarParams);
+
+            const AscendC::BinaryRepeatParams subtractParams{
                 1,
                 1,
                 1,
                 halfStripBlocks,
-                0,
+                halfStripBlocks,
                 halfStripBlocks};
-            AscendC::Select(
+            AscendC::Sub(
                 finalResult,
-                equalMask,
-                zeroHalf[stripOffset],
                 temporary,
-                AscendC::SELMODE::VSEL_TENSOR_TENSOR_MODE,
+                equalResult,
                 activeMask,
                 repeats,
-                selectTensorParams);
+                subtractParams);
 
             const AscendC::UnaryRepeatParams castParams{
                 1,
@@ -1820,6 +1840,7 @@ private:
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32ZeroHalfBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32SameSignResultBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32FinalResultBuffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> int32EqualResultBuffer;
     bool int32MultiRowVector = false;
     uint32_t int32BatchRows = 1;
 };
