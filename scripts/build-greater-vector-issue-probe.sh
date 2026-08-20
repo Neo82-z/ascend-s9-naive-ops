@@ -67,6 +67,7 @@ variants=(
   flat_count
   int32_row_loop
   int32_flat_materialized
+  int32_ub_broadcast_flat
 )
 for variant in "${variants[@]}"; do
   target="greater_vector_issue_${variant}"

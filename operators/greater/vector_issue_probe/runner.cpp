@@ -132,7 +132,8 @@ std::string KernelName(const std::string &variant)
 {
     if (variant != "row_loop" && variant != "repeat_stride" &&
         variant != "flat_count" && variant != "int32_row_loop" &&
-        variant != "int32_flat_materialized") {
+        variant != "int32_flat_materialized" &&
+        variant != "int32_ub_broadcast_flat") {
         throw std::invalid_argument("unknown variant: " + variant);
     }
     return "greater_vector_issue_" + variant;

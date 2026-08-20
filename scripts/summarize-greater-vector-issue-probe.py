@@ -36,11 +36,12 @@ def summarize(path: Path) -> tuple[int, int, int, int, int, float, float]:
 
 
 def main() -> None:
-    if len(sys.argv) != 6:
+    if len(sys.argv) != 7:
         raise SystemExit(
             "usage: summarize-greater-vector-issue-probe.py "
             "ROW_LOOP_JSON REPEAT_STRIDE_JSON FLAT_COUNT_JSON "
-            "INT32_ROW_LOOP_JSON INT32_FLAT_MATERIALIZED_JSON"
+            "INT32_ROW_LOOP_JSON INT32_FLAT_MATERIALIZED_JSON "
+            "INT32_UB_BROADCAST_FLAT_JSON"
         )
     labels = (
         "row_loop",
@@ -48,6 +49,7 @@ def main() -> None:
         "flat_count",
         "int32_row_loop",
         "int32_flat_materialized",
+        "int32_ub_broadcast_flat",
     )
     print(
         "variant,vcmp_events,vsel_events,vconv_events,vmax_events,sync_events,"

@@ -14,6 +14,7 @@ constexpr uint32_t MASK_BYTES =
 enum class IssueMode : uint8_t {
     ROW_LOOP,
     FLAT_MATERIALIZED,
+    UB_BROADCAST_FLAT,
 };
 
 template <IssueMode Mode>
@@ -29,12 +30,14 @@ public:
             reinterpret_cast<__gm__ int32_t *>(changing));
         outputGm.SetGlobalBuffer(reinterpret_cast<__gm__ uint8_t *>(output));
 
-        // Both variants intentionally receive the same UB capacity.  The
-        // flat variant fills every reused row; the row-loop variant uses only
-        // the first row.  This keeps allocation differences out of the timing
-        // comparison while remaining well below 910B UB capacity.
+        constexpr uint32_t reusedQueueElements =
+            Mode == IssueMode::UB_BROADCAST_FLAT
+            ? ROW_LENGTH
+            : TOTAL_LENGTH;
         pipe.InitBuffer(
-            reusedQueue, 1, TOTAL_LENGTH * static_cast<uint32_t>(sizeof(int32_t)));
+            reusedQueue,
+            1,
+            reusedQueueElements * static_cast<uint32_t>(sizeof(int32_t)));
         pipe.InitBuffer(
             changingQueue, 1,
             TOTAL_LENGTH * static_cast<uint32_t>(sizeof(int32_t)));
@@ -53,6 +56,14 @@ public:
             TOTAL_LENGTH * static_cast<uint32_t>(sizeof(half)));
         pipe.InitBuffer(
             resultBuffer, TOTAL_LENGTH * static_cast<uint32_t>(sizeof(half)));
+        if constexpr (Mode == IssueMode::UB_BROADCAST_FLAT) {
+            // Broadcast requires disjoint source and destination tensors.
+            // The queue retains the single GM row while this TBuf owns the
+            // complete row-major rectangle consumed by the flat Max/EQ chain.
+            pipe.InitBuffer(
+                reusedMaterializedBuffer,
+                TOTAL_LENGTH * static_cast<uint32_t>(sizeof(int32_t)));
+        }
 
         AscendC::Duplicate(
             onesBuffer.Get<half>(), static_cast<half>(1), TOTAL_LENGTH);
@@ -153,6 +164,24 @@ private:
         if constexpr (Mode == IssueMode::FLAT_MATERIALIZED) {
             ComputeExactGreater(
                 reusedLocal, changingLocal, outputLocal, TOTAL_LENGTH);
+        } else if constexpr (Mode == IssueMode::UB_BROADCAST_FLAT) {
+            AscendC::LocalTensor<int32_t> materialized =
+                reusedMaterializedBuffer.Get<int32_t>();
+            const uint32_t destinationShape[2] = {
+                ROW_COUNT,
+                ROW_LENGTH,
+            };
+            const uint32_t sourceShape[2] = {
+                1,
+                ROW_LENGTH,
+            };
+            AscendC::Broadcast<int32_t, 2, 0>(
+                materialized,
+                reusedLocal,
+                destinationShape,
+                sourceShape);
+            ComputeExactGreater(
+                materialized, changingLocal, outputLocal, TOTAL_LENGTH);
         } else {
             for (uint32_t row = 0; row < ROW_COUNT; ++row) {
                 const uint32_t offset = row * ROW_LENGTH;
@@ -188,6 +217,7 @@ private:
     AscendC::TBuf<AscendC::TPosition::VECCALC> zeroBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> temporaryBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> resultBuffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> reusedMaterializedBuffer;
     AscendC::GlobalTensor<int32_t> reusedGm;
     AscendC::GlobalTensor<int32_t> changingGm;
     AscendC::GlobalTensor<uint8_t> outputGm;

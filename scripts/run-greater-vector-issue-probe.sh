@@ -48,6 +48,7 @@ variants=(
   flat_count
   int32_row_loop
   int32_flat_materialized
+  int32_ub_broadcast_flat
 )
 for variant in "${variants[@]}"; do
   target="greater_vector_issue_${variant}"
@@ -103,6 +104,7 @@ python3 "${repo_root}/scripts/summarize-greater-vector-issue-probe.py" \
   "${output_root}/flat_count/analysis.json" \
   "${output_root}/int32_row_loop/analysis.json" \
   "${output_root}/int32_flat_materialized/analysis.json" \
+  "${output_root}/int32_ub_broadcast_flat/analysis.json" \
   | tee "${output_root}/comparison.txt"
 
 echo "VECTOR_ISSUE_PROBE_TRACE=${output_root}"

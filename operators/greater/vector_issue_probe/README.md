@@ -15,17 +15,21 @@ reused row and eight changing rows, including packed-mask materialization:
 - `flat_count`: materialize the reused row eight times, then issue one
   count-based chain over 1024 elements.
 
-Two additional INT32 kernels reproduce the hot shape of the reused-row Case2
-proxy: 30 rows by 128 elements. Both use the exact six-stage
+Three additional INT32 kernels reproduce the hot shape of the reused-row Case2
+proxy: 30 rows by 128 elements. All three use the exact six-stage
 `Max -> EQ -> EQ -> Select -> Select -> Cast` lowering:
 
 - `int32_row_loop`: execute one count-based chain per logical row;
 - `int32_flat_materialized`: copy the reused row into all 30 UB rows, then
-  execute one count-based chain over the contiguous 3840-element region.
+  execute one count-based chain over the contiguous 3840-element region;
+- `int32_ub_broadcast_flat`: load the reused row once, expand it into a
+  disjoint 30-row TBuf with `Broadcast<int32_t, 2, 0>`, then execute the same
+  flat chain.
 
-The INT32 pair deliberately allocates the same roughly 80 KiB UB footprint.
-It answers whether eliminating per-row Vector issue can repay 30 reused-row
-materialization copies without relying on high-dimensional packed-mask ABI.
+The two flat variants answer whether eliminating per-row Vector issue can
+repay materialization, and whether replacing 30 small GM reads with one GM
+read plus UB Broadcast removes the MTE2 bottleneck without relying on
+high-dimensional packed-mask ABI.
 
 The first gate is CANN 8.5 fused compilation. Each target enables `-g` and asks
 Bisheng to write its auto-sync insertion log; CANN 8.5 rejects that logging
@@ -43,14 +47,14 @@ official Greater package continues to target generic `ascend910b`.
 The fused `bisheng -x asc` driver in CANN 8.5 does not accept the operator-build
 option `--save-temp-files`; that option belongs to the OPC/package pipeline and
 must not be forwarded directly by this standalone CMake target. The first gate
-therefore preserves the three objects, verbose build log, and auto-sync logs.
+therefore preserves every object, the verbose build log, and auto-sync logs.
 
 Do not compare total Task duration yet: `flat_count` deliberately performs
 eight MTE2 copies to materialize the reused row. The decisive compile-time
 questions are whether the explicit zero-repeat-stride sources compile and
 whether Compare's packed mask can be consumed across repeats by Select.
-The build also produces an ACL runner.  Run all three kernels on the physical
-NPU and compare every output byte with the same host oracle:
+The build also produces an ACL runner. Run all variants on the physical NPU
+and compare every output byte with the same host oracle:
 
 ```bash
 ASCENDC_NPU_SOC=Ascend910B4 \
