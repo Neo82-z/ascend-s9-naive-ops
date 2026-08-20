@@ -40,6 +40,7 @@ foreach(probe_variant IN LISTS vector_issue_variants)
       --npu-soc=${ASCENDC_NPU_SOC}
       --cce-auto-sync
       --cce-auto-sync-log=${CMAKE_CURRENT_BINARY_DIR}/${probe_target}.sync.log
+      -g
       -O3
       -std=c++17
   )

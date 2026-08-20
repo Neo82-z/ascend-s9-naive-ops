@@ -15,8 +15,9 @@ changing rows:
 - `flat_count`: materialize the reused row eight times, then issue one
   `Max(..., 1024)` count call.
 
-The first gate is CANN 8.5 fused compilation. Each target also asks Bisheng to
-write its auto-sync insertion log:
+The first gate is CANN 8.5 fused compilation. Each target enables `-g` and asks
+Bisheng to write its auto-sync insertion log; CANN 8.5 rejects that logging
+option when debug information is disabled:
 
 ```bash
 ASCENDC_NPU_SOC=Ascend910B4 \
