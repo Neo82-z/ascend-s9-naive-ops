@@ -273,28 +273,13 @@ def compare_scalar_ub_bytes(
 
 
 def int32_single_buffer_row_batch_ub_bytes(
-    tile_length: int,
-    batch_rows: int,
-    multi_row_vector: bool = False,
+    tile_length: int, batch_rows: int
 ) -> int:
     """Mirror the exact Host UB budget for INT32 key-9 batching."""
     input_row = tile_length * 4
     output_row = math.ceil(tile_length / 32) * 32
     mask = math.ceil(math.ceil(tile_length / 8) / 32) * 32
     half_row = tile_length * 2
-    if (
-        multi_row_vector
-        and tile_length % 64 == 0
-        and tile_length // 8 <= 255
-    ):
-        strip_scratch_per_row = 256 + 2 * 128 + 2 * 32
-        return (
-            input_row
-            + batch_rows * input_row
-            + batch_rows * output_row
-            + 2 * half_row
-            + batch_rows * strip_scratch_per_row
-        )
     return (
         (4 + batch_rows) * input_row
         + batch_rows * output_row
@@ -310,7 +295,6 @@ def choose_int32_reused_row_batch(
     dtype: str,
     enabled: bool,
     ub_bytes: int,
-    multi_row_vector: bool = False,
 ) -> int:
     """Mirror the Host's period/core/UB-limited INT32 batch selection."""
     if (
@@ -326,21 +310,14 @@ def choose_int32_reused_row_batch(
     reuse_other = metadata.other_step == 0 and metadata.self_step != 0
     if reuse_self == reuse_other:
         return 1
-    multi_row_eligible = (
-        multi_row_vector
-        and tile_length % 64 == 0
-        and tile_length // 8 <= 255
-    )
     maximum_rows = min(
         metadata.period_rows,
         metadata.run_count // block_count,
-        (1 << 8) - 1 if multi_row_eligible else (1 << 16) - 1,
+        (1 << 16) - 1,
     )
     if (
         maximum_rows < 2
-        or int32_single_buffer_row_batch_ub_bytes(
-            tile_length, 2, multi_row_eligible
-        )
+        or int32_single_buffer_row_batch_ub_bytes(tile_length, 2)
         > ub_bytes
     ):
         return 1
@@ -369,9 +346,7 @@ def choose_int32_reused_row_batch(
     while low <= high:
         middle = low + (high - low) // 2
         if (
-            int32_single_buffer_row_batch_ub_bytes(
-                tile_length, middle, multi_row_eligible
-            )
+            int32_single_buffer_row_batch_ub_bytes(tile_length, middle)
             <= ub_bytes
         ):
             selected = middle
@@ -379,21 +354,6 @@ def choose_int32_reused_row_batch(
         else:
             high = middle - 1
     return selected
-
-
-def int32_multi_row_strip_plan(
-    compute_length: int,
-    row_count: int,
-    row_pitch: int,
-) -> list[tuple[int, int, int, int, int, int]]:
-    """Model strip offset/repeats and key row strides."""
-    assert compute_length % 64 == 0
-    assert row_pitch % 64 == 0
-    assert 1 <= row_count <= 255
-    return [
-        (strip, row_count, 0, row_pitch // 8, row_pitch // 32, 8)
-        for strip in range(0, compute_length, 64)
-    ]
 
 
 def choose_inner_run_tiling_key(
@@ -904,89 +864,6 @@ class InnerRunModelTest(unittest.TestCase):
                 int32_single_buffer_row_batch_ub_bytes(tile_length, 2) - 1,
             ),
             1,
-        )
-
-    def test_int32_multi_row_vector_strip_plan_and_ub_budget(self) -> None:
-        platform_ub_bytes = 192 * 1024
-        reuse_self = derive_inner_run(
-            (2024, 1, 100), (2024, 30, 100)
-        )
-        assert reuse_self is not None
-        tile_length = choose_inner_run_tile_length(
-            math.prod(reuse_self.output_shape), reuse_self.run_length, 4
-        )
-        block_count = choose_inner_run_block_count(
-            reuse_self, tile_length, 40
-        )
-        self.assertEqual(tile_length, 128)
-        self.assertEqual(
-            int32_multi_row_strip_plan(128, 30, 128),
-            [
-                (0, 30, 0, 16, 4, 8),
-                (64, 30, 0, 16, 4, 8),
-            ],
-        )
-        self.assertEqual(
-            int32_single_buffer_row_batch_ub_bytes(
-                tile_length, 30, multi_row_vector=True
-            ),
-            37504,
-        )
-        self.assertEqual(
-            choose_int32_reused_row_batch(
-                reuse_self,
-                tile_length,
-                block_count,
-                "int32",
-                True,
-                platform_ub_bytes,
-                multi_row_vector=True,
-            ),
-            30,
-        )
-
-        # input repeatStride is uint8_t.  A 4096-element input row needs 512
-        # 32B blocks, so the feature retains the existing row-wise executor
-        # and its existing UB model for this layout.
-        wide = derive_inner_run((80, 1, 9001), (80, 8, 9001))
-        assert wide is not None
-        wide_tile = choose_inner_run_tile_length(
-            math.prod(wide.output_shape), wide.run_length, 4
-        )
-        wide_blocks = choose_inner_run_block_count(wide, wide_tile, 40)
-        self.assertEqual(wide_tile, 4096)
-        self.assertEqual(
-            choose_int32_reused_row_batch(
-                wide,
-                wide_tile,
-                wide_blocks,
-                "int32",
-                True,
-                platform_ub_bytes,
-                multi_row_vector=True,
-            ),
-            4,
-        )
-
-        # Even with an artificial large UB, one high-dimensional call never
-        # exceeds the uint8_t repeatTimes field.
-        many_rows = replace(
-            reuse_self,
-            run_count=300,
-            period_rows=300,
-            period_count=1,
-        )
-        self.assertEqual(
-            choose_int32_reused_row_batch(
-                many_rows,
-                tile_length,
-                1,
-                "int32",
-                True,
-                1 << 30,
-                multi_row_vector=True,
-            ),
-            255,
         )
 
     def test_path_local_double_buffer_gate_and_ub_budget(self) -> None:

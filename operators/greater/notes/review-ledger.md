@@ -734,62 +734,25 @@ compute amplification、打包参数及其单元测试中的主动探针全部�
 INT32 single-buffer period row batch 随后把本地 `reuse-self/reuse-other`
 探针从约 `848 us` 降到约 `740 us`（固定 batch=2），动态 batch 覆盖完整
 `periodRows=30` 后进一步降到约 `512 us`；六阶段 Max/EQ 精确比较又降到约
-`271 us`，四阶段 lowering 原型约 `196--197 us`。OJ 的六阶段黄金包则把
-Case2 从约 `830 us` 稳定降到约 `445 us`，说明隐藏布局确实命中上述路径，
-但本地代理的四阶段大幅改善没有转化为 OJ 收益，故黄金版本仍保留六阶段。
+`271 us`。OJ 六阶段黄金包把 Case2 从约 `830 us` 稳定降到约 `445 us`，因此
+截至 2026-08-20 仍以“动态 period row batch + 逐行六阶段 Max/EQ”为正确基线。
 
-2026-08-20 的独立 FP16 `8 x 128` micro-probe 首次直接验证 period 内多行
-Vector 发射能力。逐行、repeat-stride、flat-count 三种实现均正确；simulator
-分别观察到 `Compare/Select/Cast` 动态事件 `8/8/8`、`1/1/1`、`1/1/1`，
-Vector active time 为 `0.658/0.125/0.122 us`，同步事件为 `54/19/19`。
-因此下一轮只在已经批量化 MTE2/MTE3 的 INT32 key9 reused leaf 内实验
-strip-major repeat-stride：每个 64-element INT32 strip 发射一次完整六阶段链，
-复用输入 repeat stride 为 0，变化输入和输出按 UB row pitch 前进。该候选保持
-key、分核、period cursor、queue depth 和 MTE 调度不变；默认关闭，并在
-tile/stride/repeat 或 UB 约束不满足时回到现有逐行六阶段实现。服务器首先验证
-CANN 8.5 高维 INT32 Max/EQ 与 half Select/Cast 编译、compiler UB report 和
-新增的 65/100-element 双方向尾部 correctness，完成这些门禁前不声称性能收益。
+独立 FP16 `8 x 128` micro-probe 验证了普通 Compare/Select/Cast 的多行发射：
+row-loop、repeat-stride、flat-count 均正确，simulator 的三类动态事件分别为
+`8/8/8`、`1/1/1`、`1/1/1`。随后尝试把该思路迁移到 INT32 六阶段链，但
+多-repeat `Compare<int32>` 的 packed mask 从第 2 行开始错误；调整 mask stride、
+逐行消费 mask、交换左右 source 槽位均未改变 mismatch。操作级二分证明多-repeat
+Max 本身双方向正确，故问题收敛到 INT32 Compare packed-mask 的生成/布局契约，
+而不是 MTE、period cursor、rowPitch、Max 或 stride-zero source 槽位。
 
-首个服务器候选成功编译，但 matrix 在 INT32 `(2,3,17) x (2,1,17)` 的
-第三个 reused repeat 首次失败。该最小反例的 `tileLength=64`、`batchRows=3`，
-没有跨 batch、跨 segment 或 64-element 尾 strip，因而把问题收敛到 packed
-mask 的行步进。原实现错误地把 VSEL mode 1 的 `src1RepStride` 当作 half
-数据行 block stride（4）；C220 接口在该模式把 mask 作为 src1，并以 4B mask
-word 表达 repeat stride。Compare 的每行 mask 按 32B 存放，所以正确值固定为
-`32/4=8`，与已通过 micro-probe 的参数一致。修复只改变这一参数，UB、MTE、
-分核和其他 stage 不变；仍须重新跑完整 matrix 验证推断。
-
-mask stride 修正后的 matrix 仍在同一位置、以同一 mismatch 数失败，说明第一个
-mode-1 Select 不是剩余根因，而是第二个 mode-2 Select 对 mask 的隐式推进。
-下一候选不再让 mode 2 跨 `int32 mask -> half data` 推导行距：两个 EQ mask 均
-用 mode 1 和显式 32B mask pitch 物化为 half，然后利用
-`greater = selfIsMaximum - equal`，最后 Cast。因为 `equal` 为真必然意味着
-`selfIsMaximum` 为真，结果严格属于 `{0,1}`。代价是每 strip 从六条变成七条
-Vector API，并增加每 batch row 128B half scratch；Host UB estimator 同步计入。
-
-行数扫描给出了更强的反证：两个复用方向都在 `rows=2` 的第 2 行开始失败；
-`rows=3/4/5/8/30` 也普遍只有第 1 行稳定正确，错误行大量归零或不匹配任何
-expected row。因此它不是奇数尾、第三 repeat、某一 operand stride 或单个
-mode-2 Select 的问题，而是 C220 上 `Compare<int32>` 多-repeat packed mask 到
-`Select<half>` 多-repeat消费之间的跨宽度布局契约。下一版停止猜测该 ABI：仅把
-`Max + Compare + Compare` 合并为三次多行发射，随后对每个 32B mask row 使用
-已经验证的 count-based `Select + Select + Cast`。issue 数由 `6R` 降为
-`3 + 3R`；这是一条收益较小但可验证、fallback 不变的 hybrid。
-
-hybrid 在服务器上使正向最小例通过，但反向
-`(2,1,17) x (2,3,17)` 仍从第 2 行失败。这把剩余问题从 packed-mask 消费进一步
-收敛到高维 `Max/Compare` 的左右 source 槽位不对称。由于 Max 和 EQ 均可交换，
-下一最小修正把两种广播方向规范化为同一参数布局：Max 固定为
-`Max(changing, reused)`，相等比较固定为 `EQ(reused, changing)`，逻辑 SELF 与
-maximum 的 EQ 也固定让 SELF 位于 src0。该修正不改变 UB、MTE、分核、key 或
-fallback；是否解决 C220 行间错误仍只由双方向服务器 correctness 判定。
-
-canonical operand 版本在反向最小例上以完全相同的 mismatch 再次失败，排除了
-零 repeat-stride 所在 source 槽位这一解释。下一轮不再猜 stride 或 mask ABI，
-而做操作级二分：只保留一次多行 Max，两次 Compare 与 Select/Cast 全部恢复为
-逐行 count 接口。它把 issue 数从 `6R` 降为 `1 + 5R`，但主要目的不是性能，
-而是区分“多行 INT32 Max/结果布局失败”和“多行 INT32 Compare packed-mask
-生成失败”。两种结论都以双方向 correctness 为门禁。
+仅保留多行 Max 的候选虽正确，却在 `2024 x 30 x 100` probe 上把 Task 从黄金版
+约 `271 us` 增至 `421--423 us`，Vector 从约 `169 us` 增至约 `294 us`。原因是
+对齐后的 128 元素行含两个 64-element INT32 strip：黄金版每 batch 发射 `6R`
+次 Vector API，而 Max-only 变为 `2 * (1 + 5R)`；`R=30` 时即从 180 增至
+302 次，与 Vector 实测增幅吻合。因此正式代码撤掉整个
+`INT32_MULTI_ROW_VECTOR` feature，恢复六阶段黄金路径；下一方向只在独立 probe
+验证“UB 物化 reused rows 后按连续 flat count 发射”，通过 correctness、UB 和
+至少 8% Task 门禁前不再进入 Greater 主路径。
 
 ## 回退实验、异常与猜想
 

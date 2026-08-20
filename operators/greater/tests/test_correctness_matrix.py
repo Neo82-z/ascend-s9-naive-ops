@@ -257,33 +257,6 @@ LARGE_CASES = (
         (41, 13, 17),
         (torch.float16, torch.float32, torch.int32),
     ),
-    # INT32 strip-major multi-row Vector: 100 elements require two 64-element
-    # strips, while 65 stresses a nearly-empty second strip.  Both operand
-    # orientations must preserve the reused-source zero repeat stride.
-    MatrixCase(
-        "int32-multi-row-reuse-other-two-strips",
-        (40, 30, 100),
-        (40, 1, 100),
-        (torch.int32,),
-    ),
-    MatrixCase(
-        "int32-multi-row-reuse-self-two-strips",
-        (40, 1, 100),
-        (40, 30, 100),
-        (torch.int32,),
-    ),
-    MatrixCase(
-        "int32-multi-row-reuse-other-tail-strip",
-        (40, 13, 65),
-        (40, 1, 65),
-        (torch.int32,),
-    ),
-    MatrixCase(
-        "int32-multi-row-reuse-self-tail-strip",
-        (40, 1, 65),
-        (40, 13, 65),
-        (torch.int32,),
-    ),
     # Scalar-strip key9 fallback / key18-19 cross-period shapes.  Feature OFF
     # keeps key9; feature ON assigns complete periods and retains the dense side
     # across all periods owned by one core.  Period 13/14/15/16 and outer 40/41

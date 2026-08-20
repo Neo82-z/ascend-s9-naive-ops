@@ -8,20 +8,6 @@ set(
   CACHE STRING
   "Concrete SoC passed to the CANN 8.5 fused Ascend C compiler"
 )
-option(
-  ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE
-  "Compile the INT32 Max/EQ implementation"
-  OFF
-)
-option(
-  ASCEND_S9_GREATER_INT32_MULTI_ROW_VECTOR
-  "Compile the INT32 strip-major multi-row implementation"
-  OFF
-)
-if(ASCEND_S9_GREATER_INT32_MULTI_ROW_VECTOR AND
-   NOT ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE)
-  message(FATAL_ERROR "INT32 multi-row Vector requires Max/EQ compare")
-endif()
 
 if(NOT DEFINED ENV{ASCEND_HOME_PATH})
   message(FATAL_ERROR "Source the CANN 8.5.0 set_env.sh before configuring")
@@ -57,11 +43,5 @@ foreach(probe_variant IN LISTS greater_probe_variants)
       --cce-auto-sync
       -O3
       -std=c++17
-  )
-  target_compile_definitions(
-    ${probe_target}
-    PRIVATE
-      ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE=$<BOOL:${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE}>
-      ASCEND_S9_GREATER_INT32_MULTI_ROW_VECTOR=$<BOOL:${ASCEND_S9_GREATER_INT32_MULTI_ROW_VECTOR}>
   )
 endforeach()

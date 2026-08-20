@@ -18,7 +18,6 @@ materialized_period="${4:-OFF}"
 cross_scalar_period="${5:-OFF}"
 int32_reused_row_batch="${ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH:-OFF}"
 int32_max_eq_compare="${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:-OFF}"
-int32_multi_row_vector="${ASCEND_S9_GREATER_INT32_MULTI_ROW_VECTOR:-OFF}"
 save_kernel_temps="${ASCEND_S9_SAVE_KERNEL_TEMPS:-ON}"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
@@ -55,17 +54,6 @@ fi
 if [[ "${int32_max_eq_compare}" != "ON" && \
       "${int32_max_eq_compare}" != "OFF" ]]; then
   echo "INT32 Max/EQ compare must be ON or OFF" >&2
-  exit 2
-fi
-if [[ "${int32_multi_row_vector}" != "ON" && \
-      "${int32_multi_row_vector}" != "OFF" ]]; then
-  echo "INT32 multi-row Vector must be ON or OFF" >&2
-  exit 2
-fi
-if [[ "${int32_multi_row_vector}" == "ON" && \
-      ("${int32_reused_row_batch}" != "ON" || \
-       "${int32_max_eq_compare}" != "ON") ]]; then
-  echo "INT32 multi-row Vector requires row batch and Max/EQ ON" >&2
   exit 2
 fi
 if [[ "${save_kernel_temps}" != "ON" && "${save_kernel_temps}" != "OFF" ]]; then
@@ -150,9 +138,6 @@ fi
 if [[ "${int32_max_eq_compare}" == "ON" ]]; then
   config_label+="-i32maxeq1"
 fi
-if [[ "${int32_multi_row_vector}" == "ON" ]]; then
-  config_label+="-i32mrv1"
-fi
 experiment_base="${ASCEND_S9_EXPERIMENT_LABEL:-${config_label}}"
 if [[ ! "${experiment_base}" =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "ASCEND_S9_EXPERIMENT_LABEL contains unsafe path characters" >&2
@@ -208,7 +193,6 @@ fi
   echo "  -DASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER=${inner_run_double_buffer}"
   echo "  -DASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH=${int32_reused_row_batch}"
   echo "  -DASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE=${int32_max_eq_compare}"
-  echo "  -DASCEND_S9_GREATER_INT32_MULTI_ROW_VECTOR=${int32_multi_row_vector}"
   echo "  -DASCEND_S9_GREATER_MATERIALIZED_PERIOD=${materialized_period}"
   echo "  -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD=${cross_scalar_period}"
   echo "  -DASCEND_S9_SAVE_KERNEL_TEMPS=${save_kernel_temps}"
@@ -224,7 +208,6 @@ fi
     -DASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER="${inner_run_double_buffer}" \
     -DASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH="${int32_reused_row_batch}" \
     -DASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE="${int32_max_eq_compare}" \
-    -DASCEND_S9_GREATER_INT32_MULTI_ROW_VECTOR="${int32_multi_row_vector}" \
     -DASCEND_S9_GREATER_MATERIALIZED_PERIOD="${materialized_period}" \
     -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD="${cross_scalar_period}" \
     -DASCEND_S9_SAVE_KERNEL_TEMPS="${save_kernel_temps}"
@@ -335,7 +318,6 @@ fi
   echo "inner_run_double_buffer=${inner_run_double_buffer}"
   echo "int32_reused_row_batch=${int32_reused_row_batch}"
   echo "int32_max_eq_compare=${int32_max_eq_compare}"
-  echo "int32_multi_row_vector=${int32_multi_row_vector}"
   echo "materialized_period=${materialized_period}"
   echo "cross_scalar_period=${cross_scalar_period}"
   echo "save_kernel_temps=${save_kernel_temps}"
