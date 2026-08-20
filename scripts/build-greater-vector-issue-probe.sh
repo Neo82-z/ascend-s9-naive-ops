@@ -78,4 +78,11 @@ for sync_log in "${build_dir}"/*.sync.log; do
   fi
 done
 
+runner="${build_dir}/out/bin/greater_vector_issue_runner"
+if [[ ! -x "${runner}" ]]; then
+  echo "probe runner is missing: ${runner}" >&2
+  exit 1
+fi
+echo "vector_issue_runner=${runner}"
+
 echo "VECTOR_ISSUE_PROBE_BUILD=${build_dir}"

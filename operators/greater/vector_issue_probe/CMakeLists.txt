@@ -45,3 +45,28 @@ foreach(probe_variant IN LISTS vector_issue_variants)
       -std=c++17
   )
 endforeach()
+
+add_executable(
+  greater_vector_issue_runner
+  "${CMAKE_CURRENT_SOURCE_DIR}/runner.cpp"
+)
+target_compile_options(
+  greater_vector_issue_runner
+  PRIVATE
+    -O2
+    -std=c++17
+    -D_GLIBCXX_USE_CXX11_ABI=0
+    -Wall
+    -Werror
+)
+target_link_libraries(
+  greater_vector_issue_runner
+  PRIVATE
+    host_intf_pub
+    ascendcl
+)
+set_target_properties(
+  greater_vector_issue_runner
+  PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_INSTALL_PREFIX}/bin"
+)

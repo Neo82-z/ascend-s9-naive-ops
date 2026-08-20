@@ -37,10 +37,24 @@ Do not compare total Task duration yet: `flat_count` deliberately performs
 eight MTE2 copies to materialize the reused row. The decisive compile-time
 questions are whether the explicit zero-repeat-stride sources compile and
 whether Compare's packed mask can be consumed across repeats by Select.
-Dynamic Vector instruction counts and mask-layout correctness require the
-later runnable simulator wrapper.
+The build also produces an ACL runner.  Run all three kernels on the physical
+NPU and compare every output byte with the same host oracle:
 
-Only after the three variants compile should a runnable simulator wrapper be
-added. The second-stage trace must verify correctness and compare dynamic
-Vector instruction counts; object size and source-level API count are not
-performance evidence.
+```bash
+ASCENDC_NPU_SOC=Ascend910B4 \
+ASCEND_S9_GREATER_ARTIFACT_ROOT=/cache/ma-user/ascend-s9-naive-ops \
+  ./scripts/run-greater-vector-issue-probe.sh
+```
+
+After correctness passes, collect one simulator launch per variant:
+
+```bash
+ASCENDC_NPU_SOC=Ascend910B4 \
+ASCEND_S9_GREATER_ARTIFACT_ROOT=/cache/ma-user/ascend-s9-naive-ops \
+  ./scripts/run-greater-vector-issue-probe.sh --trace
+```
+
+The trace script compares dynamic `VCMP`, `VSEL`, and `VCONV` event counts,
+Vector active time, synchronization events, and total kernel span.  Auto-sync
+logs list source insertion sites rather than loop-expanded dynamic barriers;
+object size and source-level API count are likewise not performance evidence.
