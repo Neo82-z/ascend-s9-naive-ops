@@ -1488,6 +1488,13 @@ private:
             INT32_VECTOR_REPEAT_ELEMENTS * sizeof(half) /
             UB_ALIGN_BYTES;
         constexpr uint8_t maskRowBlocks = 1;
+        // Compare stores every repeat in one 32B-aligned packed-mask row.
+        // VSEL mode 1 interprets its mask operand through src1 and expresses
+        // that repeat stride in 4B mask words, not in half data blocks.  The
+        // FP16 micro-probe's value 8 was therefore a mask-row pitch, not an
+        // accidental consequence of processing 128 half elements.
+        constexpr uint8_t vselMaskRowWords =
+            UB_ALIGN_BYTES / sizeof(uint32_t);
         const uint8_t repeats = static_cast<uint8_t>(rowCount);
         const uint8_t inputRowBlocks = static_cast<uint8_t>(
             rowPitch * sizeof(int32_t) / UB_ALIGN_BYTES);
@@ -1565,7 +1572,7 @@ private:
                 1,
                 halfStripBlocks,
                 0,
-                halfStripBlocks};
+                vselMaskRowWords};
             AscendC::Select(
                 temporary,
                 selfIsMaximumMask,

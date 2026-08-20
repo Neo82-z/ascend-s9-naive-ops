@@ -750,6 +750,15 @@ tile/stride/repeat 或 UB 约束不满足时回到现有逐行六阶段实现。
 CANN 8.5 高维 INT32 Max/EQ 与 half Select/Cast 编译、compiler UB report 和
 新增的 65/100-element 双方向尾部 correctness，完成这些门禁前不声称性能收益。
 
+首个服务器候选成功编译，但 matrix 在 INT32 `(2,3,17) x (2,1,17)` 的
+第三个 reused repeat 首次失败。该最小反例的 `tileLength=64`、`batchRows=3`，
+没有跨 batch、跨 segment 或 64-element 尾 strip，因而把问题收敛到 packed
+mask 的行步进。原实现错误地把 VSEL mode 1 的 `src1RepStride` 当作 half
+数据行 block stride（4）；C220 接口在该模式把 mask 作为 src1，并以 4B mask
+word 表达 repeat stride。Compare 的每行 mask 按 32B 存放，所以正确值固定为
+`32/4=8`，与已通过 micro-probe 的参数一致。修复只改变这一参数，UB、MTE、
+分核和其他 stage 不变；仍须重新跑完整 matrix 验证推断。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

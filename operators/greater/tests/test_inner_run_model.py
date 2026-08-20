@@ -385,13 +385,13 @@ def int32_multi_row_strip_plan(
     compute_length: int,
     row_count: int,
     row_pitch: int,
-) -> list[tuple[int, int, int, int, int]]:
-    """Model strip offset/repeats and reused/changing/output strides."""
+) -> list[tuple[int, int, int, int, int, int]]:
+    """Model strip offset/repeats and key row strides."""
     assert compute_length % 64 == 0
     assert row_pitch % 64 == 0
     assert 1 <= row_count <= 255
     return [
-        (strip, row_count, 0, row_pitch // 8, row_pitch // 32)
+        (strip, row_count, 0, row_pitch // 8, row_pitch // 32, 8)
         for strip in range(0, compute_length, 64)
     ]
 
@@ -922,8 +922,8 @@ class InnerRunModelTest(unittest.TestCase):
         self.assertEqual(
             int32_multi_row_strip_plan(128, 30, 128),
             [
-                (0, 30, 0, 16, 4),
-                (64, 30, 0, 16, 4),
+                (0, 30, 0, 16, 4, 8),
+                (64, 30, 0, 16, 4, 8),
             ],
         )
         self.assertEqual(
