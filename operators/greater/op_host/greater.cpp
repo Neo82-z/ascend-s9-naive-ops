@@ -18,8 +18,8 @@
 #ifndef ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH
 #define ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH 0
 #endif
-#ifndef ASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION
-#define ASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION 0
+#ifndef ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT
+#define ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT 0
 #endif
 #ifndef ASCEND_S9_GREATER_MATERIALIZED_PERIOD
 #define ASCEND_S9_GREATER_MATERIALIZED_PERIOD 0
@@ -53,8 +53,8 @@ constexpr bool INNER_RUN_DOUBLE_BUFFER_ENABLED =
     ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER != 0;
 constexpr bool INT32_REUSED_ROW_BATCH_ENABLED =
     ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH != 0;
-constexpr bool INT32_FLAT_MATERIALIZATION_ENABLED =
-    ASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION != 0;
+constexpr bool INT32_UB_BROADCAST_FLAT_ENABLED =
+    ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT != 0;
 constexpr bool MATERIALIZED_PERIOD_ENABLED =
     ASCEND_S9_GREATER_MATERIALIZED_PERIOD != 0;
 constexpr bool CROSS_SCALAR_PERIOD_ENABLED =
@@ -1050,14 +1050,16 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(
     const GreaterTilingData &tiling,
     uint32_t batchRows)
 {
-    if (INT32_FLAT_MATERIALIZATION_ENABLED) {
-        // Flat materialization gives both input queues one row-pitched batch
-        // slot, then runs one Max/EQ chain over the complete UB rectangle.
-        // The six-stage INT32 lowering owns one int32 maximum tensor, two
-        // packed masks and four half tensors (ones, temporary, zero, final).
-        // Queue depth remains one; compiler UB reports remain authoritative.
+    if (INT32_UB_BROADCAST_FLAT_ENABLED) {
+        // The reused input queue retains one row. A disjoint TBuf broadcasts
+        // it to a flat batch; the changing/output queues remain row-pitched.
+        // The six-stage lowering owns one int32 maximum, two packed masks and
+        // four half tensors (ones, temporary, zero, final). Queue depth stays
+        // one; compiler UB reports remain authoritative.
         const uint64_t flatElements =
             static_cast<uint64_t>(tiling.tileLength) * batchRows;
+        const uint64_t reusedRowBytes =
+            static_cast<uint64_t>(tiling.tileLength) * sizeof(int32_t);
         const uint64_t flatInputBytes =
             flatElements * sizeof(int32_t);
         const uint64_t flatOutputBytes =
@@ -1067,7 +1069,7 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(
             CeilDiv(flatElements, 8), DATA_COPY_ALIGN_BYTES);
         const uint64_t flatHalfBytes =
             flatElements * sizeof(uint16_t);
-        return 3 * flatInputBytes + flatOutputBytes +
+        return reusedRowBytes + 3 * flatInputBytes + flatOutputBytes +
             2 * flatMaskBytes + 4 * flatHalfBytes;
     }
 

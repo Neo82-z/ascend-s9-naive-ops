@@ -796,6 +796,24 @@ flat count，只允许在独立 micro-probe 中验证“一次 GM load + disjoin
 Broadcast/复制”；它必须同时保持 correctness、显著压低 MTE2 且超过 8% Task
 门禁，才可再次进入 Greater 主路径。
 
+后续独立 `int32_ub_broadcast_flat` probe 通过该门禁。物理 910B4、同次构建、
+warmup 20、1000 次 launch 下，row-loop、repeated-GM flat、UB-Broadcast flat
+分别为 `5.22550 us`、`2.67067 us`、`3.40536 us`，三者均零 mismatch；
+UB-Broadcast 相对 row-loop 下降约 `34.83%`。单次 simulator trace 显示
+MTE2 仅有两条 `MOV_OUT_TO_UB`（复用行一次、changing rectangle 一次），MTE3
+仅一条 `MOV_UB_TO_OUT`；六阶段链仍为 `VMAX/VCMPV/VSEL/VCONV = 1/2/2/1`。
+Scalar、MTE2、Vector、MTE3 active union 分别约为
+`1.067/0.482/1.098/0.562 us`，kernel span `2.219 us`。Broadcast 内部产生
+`MOVEV/MOVEMASK/VOR` 与 14 个 Vector barrier，但没有退化成 30 次 GM MTE2。
+
+因此主路径移除 repeated-GM executor，并把实验身份重命名为 default-OFF
+`INT32_UB_BROADCAST_FLAT`。新 executor 只扩大 changing/output queue 与 flat
+compute scratch；复用 queue 始终保留单行，独立 TBuf 承载 Broadcast 结果。
+Host UB 模型相应计入“单行复用输入 + changing flat + materialized flat + maximum
+flat + output/mask/half scratch”：`tileLength=128, batchRows=30` 为 `82,112 B`，
+`tileLength=4096` 在 192 KiB 下仍只选择 batch 2。完整目标机 correctness 和
+正式 `int32-row-batch` profile 仍是进入 OJ 前的最终门禁。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

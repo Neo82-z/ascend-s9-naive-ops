@@ -257,17 +257,17 @@ LARGE_CASES = (
         (41, 13, 17),
         (torch.float16, torch.float32, torch.int32),
     ),
-    # INT32 flat-materialization candidate: tileLength=128 equals the row
-    # pitch, period 31 admits a full batch plus core/period tails, and both
-    # operand orders exercise the same compile-time executor.
+    # INT32 UB-broadcast flat candidate: tileLength=128 equals the row pitch,
+    # period 31 admits a full batch plus core/period tails, and both operand
+    # orders exercise the same compile-time executor.
     MatrixCase(
-        "int32-flat-reuse-other-period31",
+        "int32-ub-broadcast-flat-reuse-other-period31",
         (41, 31, 100),
         (41, 1, 100),
         (torch.int32,),
     ),
     MatrixCase(
-        "int32-flat-reuse-self-period31",
+        "int32-ub-broadcast-flat-reuse-self-period31",
         (41, 1, 100),
         (41, 31, 100),
         (torch.int32,),

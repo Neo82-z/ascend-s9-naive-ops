@@ -275,16 +275,23 @@ def compare_scalar_ub_bytes(
 def int32_single_buffer_row_batch_ub_bytes(
     tile_length: int,
     batch_rows: int,
-    flat_materialization: bool = False,
+    ub_broadcast_flat: bool = False,
 ) -> int:
     """Mirror the exact Host UB budget for INT32 key-9 batching."""
-    if flat_materialization:
+    if ub_broadcast_flat:
         flat_elements = tile_length * batch_rows
+        reused_row = tile_length * 4
         flat_input = flat_elements * 4
         flat_output = math.ceil(tile_length / 32) * 32 * batch_rows
         flat_mask = math.ceil(math.ceil(flat_elements / 8) / 32) * 32
         flat_half = flat_elements * 2
-        return 3 * flat_input + flat_output + 2 * flat_mask + 4 * flat_half
+        return (
+            reused_row
+            + 3 * flat_input
+            + flat_output
+            + 2 * flat_mask
+            + 4 * flat_half
+        )
 
     input_row = tile_length * 4
     output_row = math.ceil(tile_length / 32) * 32
@@ -305,7 +312,7 @@ def choose_int32_reused_row_batch(
     dtype: str,
     enabled: bool,
     ub_bytes: int,
-    flat_materialization: bool = False,
+    ub_broadcast_flat: bool = False,
 ) -> int:
     """Mirror the Host's period/core/UB-limited INT32 batch selection."""
     if (
@@ -329,7 +336,7 @@ def choose_int32_reused_row_batch(
     if (
         maximum_rows < 2
         or int32_single_buffer_row_batch_ub_bytes(
-            tile_length, 2, flat_materialization
+            tile_length, 2, ub_broadcast_flat
         )
         > ub_bytes
     ):
@@ -360,7 +367,7 @@ def choose_int32_reused_row_batch(
         middle = low + (high - low) // 2
         if (
             int32_single_buffer_row_batch_ub_bytes(
-                tile_length, middle, flat_materialization
+                tile_length, middle, ub_broadcast_flat
             )
             <= ub_bytes
         ):
@@ -767,19 +774,19 @@ class InnerRunModelTest(unittest.TestCase):
                     "int32",
                     True,
                     platform_ub_bytes,
-                    flat_materialization=True,
+                    ub_broadcast_flat=True,
                 ),
                 30,
             )
 
         # At the Case2-like 128-element row, the complete 30-row rectangle
-        # occupies only 81,600 bytes even after both input queues and the
-        # six-stage Max/EQ scratch are expanded to the flat count.
+        # occupies only 82,112 bytes including one reused source row, its
+        # disjoint broadcast destination and the flat six-stage scratch.
         self.assertEqual(
             int32_single_buffer_row_batch_ub_bytes(
-                128, 30, flat_materialization=True
+                128, 30, ub_broadcast_flat=True
             ),
-            81600,
+            82112,
         )
 
         fallback_cases = (
@@ -850,7 +857,7 @@ class InnerRunModelTest(unittest.TestCase):
                 "int32",
                 True,
                 platform_ub_bytes,
-                flat_materialization=True,
+                ub_broadcast_flat=True,
             ),
             2,
         )
@@ -924,9 +931,9 @@ class InnerRunModelTest(unittest.TestCase):
                 "int32",
                 True,
                 int32_single_buffer_row_batch_ub_bytes(
-                    tile_length, 2, flat_materialization=True
+                    tile_length, 2, ub_broadcast_flat=True
                 ) - 1,
-                flat_materialization=True,
+                ub_broadcast_flat=True,
             ),
             1,
         )

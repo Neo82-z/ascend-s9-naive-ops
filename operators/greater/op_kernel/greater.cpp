@@ -4,8 +4,8 @@
 #ifndef ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE
 #define ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE 0
 #endif
-#ifndef ASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION
-#define ASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION 0
+#ifndef ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT
+#define ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT 0
 #endif
 
 namespace greater_kernel {
@@ -21,8 +21,8 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr bool INT32_MAX_EQ_COMPARE_ENABLED =
     ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE != 0;
-constexpr bool INT32_FLAT_MATERIALIZATION_ENABLED =
-    ASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION != 0;
+constexpr bool INT32_UB_BROADCAST_FLAT_ENABLED =
+    ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT != 0;
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -1100,32 +1100,6 @@ public:
         return local;
     }
 
-    template <OperandSide Side>
-    __aicore__ inline AscendC::LocalTensor<T> AllocRepeatedInnerRunRows(
-        uint64_t runBase,
-        uint64_t segmentOffset,
-        uint32_t rowCount,
-        uint32_t validLength)
-    {
-        // Materialize the reused GM row into every row-pitched UB slot.  This
-        // deliberately uses ordinary DataCopyPad calls instead of Vector
-        // repeat-stride semantics: the independent micro-probe proved the
-        // resulting flat count chain, while the multi-row mask experiment did
-        // not establish a correct strided mask contract on CANN 8.5/910B.
-        AscendC::LocalTensor<T> local = Alloc<Side>();
-        const AscendC::DataCopyExtParams copyParams =
-            OneBlockCopyParams(validLength);
-        AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
-        for (uint32_t row = 0; row < rowCount; ++row) {
-            AscendC::DataCopyPad(
-                local[row * tileLength],
-                Global<Side>()[runBase + segmentOffset],
-                copyParams,
-                padParams);
-        }
-        return local;
-    }
-
     template <OperandSide DenseSide>
     __aicore__ inline void LoadCrossPeriodDenseRows(
         uint32_t rowCount,
@@ -1296,7 +1270,7 @@ public:
     {
         uint32_t vectorLength = tileLength;
         if constexpr (Policy::USE_EXACT_INT32_VECTOR &&
-                      INT32_FLAT_MATERIALIZATION_ENABLED) {
+                      INT32_UB_BROADCAST_FLAT_ENABLED) {
             vectorLength *= batchRows;
         }
         if constexpr (!Policy::USE_EXACT_SCALAR) {
@@ -1352,6 +1326,14 @@ public:
                 static_cast<half>(0),
                 vectorLength);
         }
+        if constexpr (Policy::USE_EXACT_INT32_VECTOR &&
+                      INT32_UB_BROADCAST_FLAT_ENABLED) {
+            if (batchRows > 1) {
+                pipe.InitBuffer(
+                    int32ReusedMaterializedBuffer,
+                    vectorLength * sizeof(int32_t));
+            }
+        }
     }
 
     __aicore__ inline void CompareInputs(
@@ -1404,6 +1386,29 @@ public:
             }
             MaterializeMask(maskLocal, outputLocal, computeLength);
         }
+    }
+
+    __aicore__ inline AscendC::LocalTensor<T> BroadcastReusedRows(
+        AscendC::LocalTensor<T> reusedRow,
+        uint32_t rowCount,
+        uint32_t rowLength)
+    {
+        AscendC::LocalTensor<T> materialized =
+            int32ReusedMaterializedBuffer.Get<T>();
+        const uint32_t destinationShape[2] = {
+            rowCount,
+            rowLength,
+        };
+        const uint32_t sourceShape[2] = {
+            1,
+            rowLength,
+        };
+        AscendC::Broadcast<T, 2, 0>(
+            materialized,
+            reusedRow,
+            destinationShape,
+            sourceShape);
+        return materialized;
     }
 
     template <OperandSide ScalarSide>
@@ -1639,6 +1644,8 @@ private:
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32ZeroHalfBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32SameSignResultBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32FinalResultBuffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC>
+        int32ReusedMaterializedBuffer;
 };
 
 template <typename T, typename Policy>
@@ -1699,15 +1706,9 @@ __aicore__ inline QueueInitPlan BuildQueueInitPlan(
         ComparePolicy<T>::USE_EXACT_INT32_VECTOR) {
         // key 9 keeps queue depth one. Host marks only the strict
         // contiguous/reused INT32 layout and derives batchRows from the
-        // platform UB, period and core range. The golden row-wise path grows
-        // only the changing slot; flat materialization grows both inputs so
-        // one ordinary count can cover the complete rectangle.
-        if constexpr (INT32_FLAT_MATERIALIZATION_ENABLED) {
-            if (batchRows > 1) {
-                plan.selfBatchRows = batchRows;
-                plan.otherBatchRows = batchRows;
-            }
-        } else if (batchRows > 1 &&
+        // platform UB, period and core range. Both row-wise and UB-broadcast
+        // paths grow only the changing slot; the reused queue retains one row.
+        if (batchRows > 1 &&
             tiling.selfPeriodRowStep == 0 &&
             tiling.otherPeriodRowStep != 0) {
             plan.otherBatchRows = batchRows;
@@ -2134,8 +2135,8 @@ public:
     {
         if constexpr (ComparePolicy<T>::USE_EXACT_INT32_VECTOR) {
             if (innerRunMetadata.batchRowCount > 1) {
-                if constexpr (INT32_FLAT_MATERIALIZATION_ENABLED) {
-                    ProcessFlatMaterializedReusedInnerRunRows<ReusedSide>(
+                if constexpr (INT32_UB_BROADCAST_FLAT_ENABLED) {
+                    ProcessUbBroadcastFlatReusedInnerRunRows<ReusedSide>(
                         tile);
                 } else {
                     ProcessSingleBufferedReusedInnerRunRows<ReusedSide>(
@@ -2190,14 +2191,13 @@ public:
     }
 
     template <OperandSide ReusedSide>
-    __aicore__ inline void ProcessFlatMaterializedReusedInnerRunRows(
+    __aicore__ inline void ProcessUbBroadcastFlatReusedInnerRunRows(
         const InnerRunTileWork &tile)
     {
-        // One queue slot holds a complete row-pitched batch on each side.
-        // The reused row is explicitly replicated during MTE2, allowing the
-        // existing exact six-stage Max/EQ lowering to consume one contiguous
-        // count.  MTE3 remains a single 2D copy and writes only validLength
-        // bytes from every row, so padded UB elements never escape to GM.
+        // Load the reused row once, expand it into a disjoint TBuf with one UB
+        // Broadcast, then run the existing six-stage Max/EQ over a contiguous
+        // rectangle. Changing input and output retain one 2D DMA per batch.
+        // MTE3 writes only validLength bytes, so UB padding never reaches GM.
         constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
         const uint64_t reusedBase = SelectOperandValue<ReusedSide>(
             tile.selfBase, tile.otherBase);
@@ -2205,6 +2205,16 @@ public:
             tile.selfBase, tile.otherBase);
         const uint64_t changingRowStep =
             innerRunMetadata.template RowStep<ChangingSide>();
+
+        AscendC::LocalTensor<T> reusedProduced =
+            inputTransport.template AllocInnerRun<ReusedSide>(
+                reusedBase,
+                tile.segmentOffset,
+                tile.validLength,
+                innerRunMetadata.template Mode<ReusedSide>());
+        inputTransport.template EnQue<ReusedSide>(reusedProduced);
+        AscendC::LocalTensor<T> reusedLocal =
+            inputTransport.template DeQue<ReusedSide>();
 
         uint64_t completedRows = 0;
         while (completedRows < tile.rowCount) {
@@ -2214,12 +2224,6 @@ public:
                     ? remainingRows
                     : innerRunMetadata.batchRowCount);
 
-            AscendC::LocalTensor<T> reusedProduced =
-                inputTransport.template AllocRepeatedInnerRunRows<ReusedSide>(
-                    reusedBase,
-                    tile.segmentOffset,
-                    currentRows,
-                    tile.validLength);
             AscendC::LocalTensor<T> changingProduced =
                 inputTransport.template AllocInnerRunRows<ChangingSide>(
                     changingBase,
@@ -2227,20 +2231,19 @@ public:
                     currentRows,
                     changingRowStep,
                     tile.validLength);
-            inputTransport.template EnQue<ReusedSide>(reusedProduced);
             inputTransport.template EnQue<ChangingSide>(changingProduced);
-            AscendC::LocalTensor<T> reusedLocal =
-                inputTransport.template DeQue<ReusedSide>();
             AscendC::LocalTensor<T> changingLocal =
                 inputTransport.template DeQue<ChangingSide>();
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
+            AscendC::LocalTensor<T> materializedReused =
+                compute.BroadcastReusedRows(
+                    reusedLocal, currentRows, tileLength);
             ComputeLoadedInputsOrderedTo<ReusedSide>(
-                reusedLocal,
+                materializedReused,
                 changingLocal,
                 outputLocal,
                 currentRows * tileLength);
-            inputTransport.template Free<ReusedSide>(reusedLocal);
             inputTransport.template Free<ChangingSide>(changingLocal);
             outputTransport.EnQue(outputLocal);
             outputTransport.CopyStridedRows(
@@ -2255,6 +2258,7 @@ public:
                 static_cast<uint64_t>(currentRows) * changingRowStep;
             completedRows += currentRows;
         }
+        inputTransport.template Free<ReusedSide>(reusedLocal);
     }
 
     template <OperandSide ReusedSide>

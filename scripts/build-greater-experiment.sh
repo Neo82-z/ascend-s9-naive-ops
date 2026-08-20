@@ -18,7 +18,7 @@ materialized_period="${4:-OFF}"
 cross_scalar_period="${5:-OFF}"
 int32_reused_row_batch="${ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH:-OFF}"
 int32_max_eq_compare="${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:-OFF}"
-int32_flat_materialization="${ASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION:-OFF}"
+int32_ub_broadcast_flat="${ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT:-OFF}"
 save_kernel_temps="${ASCEND_S9_SAVE_KERNEL_TEMPS:-ON}"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
@@ -57,15 +57,15 @@ if [[ "${int32_max_eq_compare}" != "ON" && \
   echo "INT32 Max/EQ compare must be ON or OFF" >&2
   exit 2
 fi
-if [[ "${int32_flat_materialization}" != "ON" && \
-      "${int32_flat_materialization}" != "OFF" ]]; then
-  echo "INT32 flat materialization must be ON or OFF" >&2
+if [[ "${int32_ub_broadcast_flat}" != "ON" && \
+      "${int32_ub_broadcast_flat}" != "OFF" ]]; then
+  echo "INT32 UB-broadcast flat mode must be ON or OFF" >&2
   exit 2
 fi
-if [[ "${int32_flat_materialization}" == "ON" && \
+if [[ "${int32_ub_broadcast_flat}" == "ON" && \
       ( "${int32_reused_row_batch}" != "ON" || \
         "${int32_max_eq_compare}" != "ON" ) ]]; then
-  echo "INT32 flat materialization requires row batching and Max/EQ" >&2
+  echo "INT32 UB-broadcast flat mode requires row batching and Max/EQ" >&2
   exit 2
 fi
 if [[ "${save_kernel_temps}" != "ON" && "${save_kernel_temps}" != "OFF" ]]; then
@@ -150,8 +150,8 @@ fi
 if [[ "${int32_max_eq_compare}" == "ON" ]]; then
   config_label+="-i32maxeq1"
 fi
-if [[ "${int32_flat_materialization}" == "ON" ]]; then
-  config_label+="-i32flat1"
+if [[ "${int32_ub_broadcast_flat}" == "ON" ]]; then
+  config_label+="-i32ubflat1"
 fi
 experiment_base="${ASCEND_S9_EXPERIMENT_LABEL:-${config_label}}"
 if [[ ! "${experiment_base}" =~ ^[A-Za-z0-9._-]+$ ]]; then
@@ -208,7 +208,7 @@ fi
   echo "  -DASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER=${inner_run_double_buffer}"
   echo "  -DASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH=${int32_reused_row_batch}"
   echo "  -DASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE=${int32_max_eq_compare}"
-  echo "  -DASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION=${int32_flat_materialization}"
+  echo "  -DASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT=${int32_ub_broadcast_flat}"
   echo "  -DASCEND_S9_GREATER_MATERIALIZED_PERIOD=${materialized_period}"
   echo "  -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD=${cross_scalar_period}"
   echo "  -DASCEND_S9_SAVE_KERNEL_TEMPS=${save_kernel_temps}"
@@ -224,7 +224,7 @@ fi
     -DASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER="${inner_run_double_buffer}" \
     -DASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH="${int32_reused_row_batch}" \
     -DASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE="${int32_max_eq_compare}" \
-    -DASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION="${int32_flat_materialization}" \
+    -DASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT="${int32_ub_broadcast_flat}" \
     -DASCEND_S9_GREATER_MATERIALIZED_PERIOD="${materialized_period}" \
     -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD="${cross_scalar_period}" \
     -DASCEND_S9_SAVE_KERNEL_TEMPS="${save_kernel_temps}"
@@ -335,7 +335,7 @@ fi
   echo "inner_run_double_buffer=${inner_run_double_buffer}"
   echo "int32_reused_row_batch=${int32_reused_row_batch}"
   echo "int32_max_eq_compare=${int32_max_eq_compare}"
-  echo "int32_flat_materialization=${int32_flat_materialization}"
+  echo "int32_ub_broadcast_flat=${int32_ub_broadcast_flat}"
   echo "materialized_period=${materialized_period}"
   echo "cross_scalar_period=${cross_scalar_period}"
   echo "save_kernel_temps=${save_kernel_temps}"
