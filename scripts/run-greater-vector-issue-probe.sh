@@ -42,7 +42,13 @@ if [[ ! -x "${runner}" ]]; then
   exit 1
 fi
 
-variants=(row_loop repeat_stride flat_count)
+variants=(
+  row_loop
+  repeat_stride
+  flat_count
+  int32_row_loop
+  int32_flat_materialized
+)
 for variant in "${variants[@]}"; do
   target="greater_vector_issue_${variant}"
   object="${build_dir}/out/fatbin/${target}/${target}.o"
@@ -95,6 +101,8 @@ python3 "${repo_root}/scripts/summarize-greater-vector-issue-probe.py" \
   "${output_root}/row_loop/analysis.json" \
   "${output_root}/repeat_stride/analysis.json" \
   "${output_root}/flat_count/analysis.json" \
+  "${output_root}/int32_row_loop/analysis.json" \
+  "${output_root}/int32_flat_materialized/analysis.json" \
   | tee "${output_root}/comparison.txt"
 
 echo "VECTOR_ISSUE_PROBE_TRACE=${output_root}"

@@ -7,6 +7,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -14,6 +15,10 @@ namespace {
 constexpr uint32_t kRowCount = 8;
 constexpr uint32_t kRowLength = 128;
 constexpr uint32_t kTotalLength = kRowCount * kRowLength;
+constexpr uint32_t kInt32RowCount = 30;
+constexpr uint32_t kInt32RowLength = 128;
+constexpr uint32_t kInt32TotalLength =
+    kInt32RowCount * kInt32RowLength;
 
 // Exact IEEE-754 half encodings for the integers -4 through 4.  Restricting
 // the probe to exactly representable finite values keeps the host oracle
@@ -22,6 +27,78 @@ constexpr uint16_t kHalfBits[] = {
     0xc400, 0xc200, 0xc000, 0xbc00, 0x0000,
     0x3c00, 0x4000, 0x4200, 0x4400,
 };
+
+constexpr int32_t kInt32Values[] = {
+    INT32_MIN,
+    INT32_MIN + 1,
+    -1000000007,
+    -65537,
+    -1,
+    0,
+    1,
+    65537,
+    1000000007,
+    INT32_MAX - 1,
+    INT32_MAX,
+};
+
+struct ProbeData {
+    std::vector<uint8_t> reused;
+    std::vector<uint8_t> changing;
+    std::vector<uint8_t> expected;
+};
+
+template <typename T>
+std::vector<uint8_t> ToBytes(const std::vector<T> &values)
+{
+    std::vector<uint8_t> bytes(values.size() * sizeof(T));
+    std::memcpy(bytes.data(), values.data(), bytes.size());
+    return bytes;
+}
+
+ProbeData BuildFp16Data()
+{
+    std::vector<uint16_t> reused(kRowLength);
+    std::vector<uint16_t> changing(kTotalLength);
+    std::vector<uint8_t> expected(kTotalLength);
+
+    for (uint32_t column = 0; column < kRowLength; ++column) {
+        const int32_t reusedLevel =
+            static_cast<int32_t>((column * 5 + 3) % 9) - 4;
+        reused[column] = kHalfBits[reusedLevel + 4];
+        for (uint32_t row = 0; row < kRowCount; ++row) {
+            const uint32_t offset = row * kRowLength + column;
+            const int32_t changingLevel =
+                static_cast<int32_t>((row * 7 + column * 2 + 1) % 9) - 4;
+            changing[offset] = kHalfBits[changingLevel + 4];
+            expected[offset] = reusedLevel > changingLevel ? 1 : 0;
+        }
+    }
+    return {ToBytes(reused), ToBytes(changing), std::move(expected)};
+}
+
+ProbeData BuildInt32Data()
+{
+    constexpr uint32_t valueCount =
+        sizeof(kInt32Values) / sizeof(kInt32Values[0]);
+    std::vector<int32_t> reused(kInt32RowLength);
+    std::vector<int32_t> changing(kInt32TotalLength);
+    std::vector<uint8_t> expected(kInt32TotalLength);
+
+    for (uint32_t column = 0; column < kInt32RowLength; ++column) {
+        const int32_t reusedValue =
+            kInt32Values[(column * 5 + 3) % valueCount];
+        reused[column] = reusedValue;
+        for (uint32_t row = 0; row < kInt32RowCount; ++row) {
+            const uint32_t offset = row * kInt32RowLength + column;
+            const int32_t changingValue =
+                kInt32Values[(row * 7 + column * 2 + 1) % valueCount];
+            changing[offset] = changingValue;
+            expected[offset] = reusedValue > changingValue ? 1 : 0;
+        }
+    }
+    return {ToBytes(reused), ToBytes(changing), std::move(expected)};
+}
 
 void CheckAcl(aclError status, const char *expression)
 {
@@ -54,10 +131,18 @@ int32_t DeviceId()
 std::string KernelName(const std::string &variant)
 {
     if (variant != "row_loop" && variant != "repeat_stride" &&
-        variant != "flat_count") {
+        variant != "flat_count" && variant != "int32_row_loop" &&
+        variant != "int32_flat_materialized") {
         throw std::invalid_argument("unknown variant: " + variant);
     }
     return "greater_vector_issue_" + variant;
+}
+
+ProbeData BuildProbeData(const std::string &variant)
+{
+    return variant.rfind("int32_", 0) == 0
+        ? BuildInt32Data()
+        : BuildFp16Data();
 }
 
 }  // namespace
@@ -81,23 +166,8 @@ int main(int argc, char **argv)
             throw std::invalid_argument("iterations must be positive");
         }
 
-        std::vector<uint16_t> reused(kRowLength);
-        std::vector<uint16_t> changing(kTotalLength);
-        std::vector<uint8_t> expected(kTotalLength);
-        std::vector<uint8_t> actual(kTotalLength, 0xff);
-
-        for (uint32_t column = 0; column < kRowLength; ++column) {
-            const int32_t reusedLevel =
-                static_cast<int32_t>((column * 5 + 3) % 9) - 4;
-            reused[column] = kHalfBits[reusedLevel + 4];
-            for (uint32_t row = 0; row < kRowCount; ++row) {
-                const uint32_t offset = row * kRowLength + column;
-                const int32_t changingLevel =
-                    static_cast<int32_t>((row * 7 + column * 2 + 1) % 9) - 4;
-                changing[offset] = kHalfBits[changingLevel + 4];
-                expected[offset] = reusedLevel > changingLevel ? 1 : 0;
-            }
-        }
+        ProbeData data = BuildProbeData(variant);
+        std::vector<uint8_t> actual(data.expected.size(), 0xff);
 
         CHECK_ACL(aclInit(nullptr));
         const int32_t deviceId = DeviceId();
@@ -108,8 +178,8 @@ int main(int argc, char **argv)
         void *reusedDevice = nullptr;
         void *changingDevice = nullptr;
         void *outputDevice = nullptr;
-        const size_t reusedBytes = reused.size() * sizeof(uint16_t);
-        const size_t changingBytes = changing.size() * sizeof(uint16_t);
+        const size_t reusedBytes = data.reused.size();
+        const size_t changingBytes = data.changing.size();
         const size_t outputBytes = actual.size() * sizeof(uint8_t);
         void *reusedHost = nullptr;
         void *changingHost = nullptr;
@@ -117,8 +187,8 @@ int main(int argc, char **argv)
         CHECK_ACL(aclrtMallocHost(&reusedHost, reusedBytes));
         CHECK_ACL(aclrtMallocHost(&changingHost, changingBytes));
         CHECK_ACL(aclrtMallocHost(&outputHost, outputBytes));
-        std::memcpy(reusedHost, reused.data(), reusedBytes);
-        std::memcpy(changingHost, changing.data(), changingBytes);
+        std::memcpy(reusedHost, data.reused.data(), reusedBytes);
+        std::memcpy(changingHost, data.changing.data(), changingBytes);
         CHECK_ACL(aclrtMalloc(
             &reusedDevice, reusedBytes, ACL_MEM_MALLOC_HUGE_FIRST));
         CHECK_ACL(aclrtMalloc(
@@ -171,7 +241,7 @@ int main(int argc, char **argv)
         size_t mismatchCount = 0;
         size_t firstMismatch = 0;
         for (size_t index = 0; index < actual.size(); ++index) {
-            if (actual[index] != expected[index]) {
+            if (actual[index] != data.expected[index]) {
                 if (mismatchCount == 0) {
                     firstMismatch = index;
                 }
@@ -189,7 +259,8 @@ int main(int argc, char **argv)
                   << " mismatches=" << mismatchCount;
         if (mismatchCount != 0) {
             std::cout << " first_mismatch=" << firstMismatch
-                      << " expected=" << static_cast<uint32_t>(expected[firstMismatch])
+                      << " expected="
+                      << static_cast<uint32_t>(data.expected[firstMismatch])
                       << " actual=" << static_cast<uint32_t>(actual[firstMismatch]);
         }
         std::cout << '\n';

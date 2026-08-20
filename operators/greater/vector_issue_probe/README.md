@@ -4,9 +4,9 @@ This directory is an independent compiler micro-probe. It is not linked into
 Greater, does not add a tiling key, and is not copied by the official
 submission packager.
 
-The probe fixes the workload at FP16, 8 rows, and 128 elements per row. Three
-kernels compute the same elementwise Greater result between one reused row and
-eight changing rows, including packed-mask materialization:
+The original probe fixes the workload at FP16, 8 rows, and 128 elements per
+row. Three kernels compute the same elementwise Greater result between one
+reused row and eight changing rows, including packed-mask materialization:
 
 - `row_loop`: eight `Compare -> Select -> Cast` chains;
 - `repeat_stride`: one high-dimensional chain with `repeatTimes=8`, zero
@@ -14,6 +14,18 @@ eight changing rows, including packed-mask materialization:
   and outputs;
 - `flat_count`: materialize the reused row eight times, then issue one
   count-based chain over 1024 elements.
+
+Two additional INT32 kernels reproduce the hot shape of the reused-row Case2
+proxy: 30 rows by 128 elements. Both use the exact six-stage
+`Max -> EQ -> EQ -> Select -> Select -> Cast` lowering:
+
+- `int32_row_loop`: execute one count-based chain per logical row;
+- `int32_flat_materialized`: copy the reused row into all 30 UB rows, then
+  execute one count-based chain over the contiguous 3840-element region.
+
+The INT32 pair deliberately allocates the same roughly 80 KiB UB footprint.
+It answers whether eliminating per-row Vector issue can repay 30 reused-row
+materialization copies without relying on high-dimensional packed-mask ABI.
 
 The first gate is CANN 8.5 fused compilation. Each target enables `-g` and asks
 Bisheng to write its auto-sync insertion log; CANN 8.5 rejects that logging
@@ -54,7 +66,8 @@ ASCEND_S9_GREATER_ARTIFACT_ROOT=/cache/ma-user/ascend-s9-naive-ops \
   ./scripts/run-greater-vector-issue-probe.sh --trace
 ```
 
-The trace script compares dynamic `VCMP`, `VSEL`, and `VCONV` event counts,
-Vector active time, synchronization events, and total kernel span.  Auto-sync
-logs list source insertion sites rather than loop-expanded dynamic barriers;
-object size and source-level API count are likewise not performance evidence.
+The trace script compares dynamic `VMAX`, `VCMP`, `VSEL`, and `VCONV` event
+counts, Vector active time, synchronization events, and total kernel span.
+Auto-sync logs list source insertion sites rather than loop-expanded dynamic
+barriers; object size and source-level API count are likewise not performance
+evidence.

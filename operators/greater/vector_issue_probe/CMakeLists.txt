@@ -30,7 +30,14 @@ if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
   )
 endif()
 
-set(vector_issue_variants row_loop repeat_stride flat_count)
+set(
+  vector_issue_variants
+  row_loop
+  repeat_stride
+  flat_count
+  int32_row_loop
+  int32_flat_materialized
+)
 foreach(probe_variant IN LISTS vector_issue_variants)
   set(probe_target "greater_vector_issue_${probe_variant}")
   ascendc_fatbin_library(${probe_target} "${probe_target}.asc")

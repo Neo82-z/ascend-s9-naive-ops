@@ -61,7 +61,13 @@ cmake \
   -DASCENDC_NPU_SOC="${npu_soc}"
 cmake --build "${build_dir}" --verbose
 
-variants=(row_loop repeat_stride flat_count)
+variants=(
+  row_loop
+  repeat_stride
+  flat_count
+  int32_row_loop
+  int32_flat_materialized
+)
 for variant in "${variants[@]}"; do
   target="greater_vector_issue_${variant}"
   artifact="${build_dir}/out/fatbin/${target}/${target}.o"
