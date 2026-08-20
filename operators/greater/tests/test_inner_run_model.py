@@ -287,7 +287,7 @@ def int32_single_buffer_row_batch_ub_bytes(
         and tile_length % 64 == 0
         and tile_length // 8 <= 255
     ):
-        strip_scratch_per_row = 256 + 3 * 128 + 2 * 32
+        strip_scratch_per_row = 256 + 2 * 128 + 2 * 32
         return (
             input_row
             + batch_rows * input_row
@@ -930,7 +930,7 @@ class InnerRunModelTest(unittest.TestCase):
             int32_single_buffer_row_batch_ub_bytes(
                 tile_length, 30, multi_row_vector=True
             ),
-            41344,
+            37504,
         )
         self.assertEqual(
             choose_int32_reused_row_batch(

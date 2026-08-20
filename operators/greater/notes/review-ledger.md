@@ -767,6 +767,15 @@ mode-1 Select 不是剩余根因，而是第二个 mode-2 Select 对 mask 的隐
 `selfIsMaximum` 为真，结果严格属于 `{0,1}`。代价是每 strip 从六条变成七条
 Vector API，并增加每 batch row 128B half scratch；Host UB estimator 同步计入。
 
+行数扫描给出了更强的反证：两个复用方向都在 `rows=2` 的第 2 行开始失败；
+`rows=3/4/5/8/30` 也普遍只有第 1 行稳定正确，错误行大量归零或不匹配任何
+expected row。因此它不是奇数尾、第三 repeat、某一 operand stride 或单个
+mode-2 Select 的问题，而是 C220 上 `Compare<int32>` 多-repeat packed mask 到
+`Select<half>` 多-repeat消费之间的跨宽度布局契约。下一版停止猜测该 ABI：仅把
+`Max + Compare + Compare` 合并为三次多行发射，随后对每个 32B mask row 使用
+已经验证的 count-based `Select + Select + Cast`。issue 数由 `6R` 降为
+`3 + 3R`；这是一条收益较小但可验证、fallback 不变的 hybrid。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

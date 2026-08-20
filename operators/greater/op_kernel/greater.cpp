@@ -1330,12 +1330,6 @@ public:
                         ? int32BatchRows * INT32_VECTOR_REPEAT_ELEMENTS *
                             static_cast<uint32_t>(sizeof(half))
                         : halfBytes);
-                if (int32MultiRowVector) {
-                    pipe.InitBuffer(
-                        int32EqualResultBuffer,
-                        int32BatchRows * INT32_VECTOR_REPEAT_ELEMENTS *
-                            static_cast<uint32_t>(sizeof(half)));
-                }
             } else {
                 // Legacy exact comparison needs sign masks and three int32
                 // scratch rows.  Keep it compiled as the default fallback
@@ -1484,28 +1478,18 @@ private:
         // row as [0..63], [64..127], [0..63], ... .  Traverse one 64-element
         // INT32 strip at a time instead: within a strip the reused operand has
         // repeat stride zero and every changing/scratch/output operand has a
-        // fixed row stride.  The same two mask buffers are safely reused only
-        // after the complete seven-stage chain for the previous strip.
+        // fixed row stride.  Max and both INT32 Compare operations are issued
+        // once for all rows.  Packed INT32 masks are then consumed row-wise by
+        // the established Select/Cast lowering: C220 does not preserve their
+        // 32B row layout when a half VSEL chain also uses repeatTime > 1.
         constexpr uint64_t activeMask = INT32_VECTOR_REPEAT_ELEMENTS;
         constexpr uint8_t int32StripBlocks =
             INT32_VECTOR_REPEAT_ELEMENTS * sizeof(int32_t) /
             UB_ALIGN_BYTES;
-        constexpr uint8_t halfStripBlocks =
-            INT32_VECTOR_REPEAT_ELEMENTS * sizeof(half) /
-            UB_ALIGN_BYTES;
         constexpr uint8_t maskRowBlocks = 1;
-        // Compare stores every repeat in one 32B-aligned packed-mask row.
-        // VSEL mode 1 interprets its mask operand through src1 and expresses
-        // that repeat stride in 4B mask words, not in half data blocks.  The
-        // FP16 micro-probe's value 8 was therefore a mask-row pitch, not an
-        // accidental consequence of processing 128 half elements.
-        constexpr uint8_t vselMaskRowWords =
-            UB_ALIGN_BYTES / sizeof(uint32_t);
         const uint8_t repeats = static_cast<uint8_t>(rowCount);
         const uint8_t inputRowBlocks = static_cast<uint8_t>(
             rowPitch * sizeof(int32_t) / UB_ALIGN_BYTES);
-        const uint8_t outputRowBlocks = static_cast<uint8_t>(
-            rowPitch * sizeof(uint8_t) / UB_ALIGN_BYTES);
         const uint8_t selfRowBlocks = SelfReused ? 0 : inputRowBlocks;
         const uint8_t otherRowBlocks = SelfReused ? inputRowBlocks : 0;
 
@@ -1516,9 +1500,9 @@ private:
         AscendC::LocalTensor<uint8_t> equalMask =
             int32ZeroDiffMaskBuffer.Get<uint8_t>();
         AscendC::LocalTensor<half> onesLocal = onesBuffer.Get<half>();
+        AscendC::LocalTensor<half> zeroHalf =
+            int32ZeroHalfBuffer.Get<half>();
         AscendC::LocalTensor<half> temporary = selectBuffer.Get<half>();
-        AscendC::LocalTensor<half> equalResult =
-            int32EqualResultBuffer.Get<half>();
         AscendC::LocalTensor<half> finalResult =
             int32FinalResultBuffer.Get<half>();
 
@@ -1572,66 +1556,31 @@ private:
                 repeats,
                 equalParams);
 
-            const AscendC::BinaryRepeatParams selectScalarParams{
-                1,
-                1,
-                1,
-                halfStripBlocks,
-                0,
-                vselMaskRowWords};
-            AscendC::Select(
-                temporary,
-                selfIsMaximumMask,
-                onesLocal[stripOffset],
-                static_cast<half>(0),
-                AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
-                activeMask,
-                repeats,
-                selectScalarParams);
-
-            // Materialize the second packed mask with the same explicit
-            // VSEL mode-1 pitch.  VSEL mode 2 advances its mask implicitly;
-            // that is not compatible with Compare<int32>'s 32B-pitched mask
-            // rows when the selected tensor is half.  Since equality implies
-            // selfIsMaximum, (selfIsMaximum ? 1 : 0) - (equal ? 1 : 0)
-            // is exactly signed Greater and avoids that mixed-width mode.
-            AscendC::Select(
-                equalResult,
-                equalMask,
-                onesLocal[stripOffset],
-                static_cast<half>(0),
-                AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
-                activeMask,
-                repeats,
-                selectScalarParams);
-
-            const AscendC::BinaryRepeatParams subtractParams{
-                1,
-                1,
-                1,
-                halfStripBlocks,
-                halfStripBlocks,
-                halfStripBlocks};
-            AscendC::Sub(
-                finalResult,
-                temporary,
-                equalResult,
-                activeMask,
-                repeats,
-                subtractParams);
-
-            const AscendC::UnaryRepeatParams castParams{
-                1,
-                1,
-                outputRowBlocks,
-                halfStripBlocks};
-            AscendC::Cast(
-                outputLocal[stripOffset],
-                finalResult,
-                AscendC::RoundMode::CAST_NONE,
-                activeMask,
-                repeats,
-                castParams);
+            for (uint32_t row = 0; row < rowCount; ++row) {
+                const uint32_t halfOffset =
+                    row * INT32_VECTOR_REPEAT_ELEMENTS;
+                const uint32_t maskOffset = row * UB_ALIGN_BYTES;
+                const uint32_t outputOffset = row * rowPitch + stripOffset;
+                AscendC::Select(
+                    temporary[halfOffset],
+                    selfIsMaximumMask[maskOffset],
+                    onesLocal[stripOffset],
+                    static_cast<half>(0),
+                    AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
+                    INT32_VECTOR_REPEAT_ELEMENTS);
+                AscendC::Select(
+                    finalResult[halfOffset],
+                    equalMask[maskOffset],
+                    zeroHalf[stripOffset],
+                    temporary[halfOffset],
+                    AscendC::SELMODE::VSEL_TENSOR_TENSOR_MODE,
+                    INT32_VECTOR_REPEAT_ELEMENTS);
+                AscendC::Cast(
+                    outputLocal[outputOffset],
+                    finalResult[halfOffset],
+                    AscendC::RoundMode::CAST_NONE,
+                    INT32_VECTOR_REPEAT_ELEMENTS);
+            }
         }
     }
 
@@ -1840,7 +1789,6 @@ private:
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32ZeroHalfBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32SameSignResultBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32FinalResultBuffer;
-    AscendC::TBuf<AscendC::TPosition::VECCALC> int32EqualResultBuffer;
     bool int32MultiRowVector = false;
     uint32_t int32BatchRows = 1;
 };

@@ -1081,7 +1081,7 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(
         constexpr uint64_t stripMaskBytes = DATA_COPY_ALIGN_BYTES;
         const uint64_t batchedScratchBytes =
             static_cast<uint64_t>(batchRows) *
-            (stripInt32Bytes + 3 * stripHalfBytes + 2 * stripMaskBytes);
+            (stripInt32Bytes + 2 * stripHalfBytes + 2 * stripMaskBytes);
         return inputRowBytes +
             static_cast<uint64_t>(batchRows) * inputRowBytes +
             static_cast<uint64_t>(batchRows) * outputRowBytes +
