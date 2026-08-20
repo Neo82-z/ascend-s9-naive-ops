@@ -784,6 +784,13 @@ hybrid 在服务器上使正向最小例通过，但反向
 maximum 的 EQ 也固定让 SELF 位于 src0。该修正不改变 UB、MTE、分核、key 或
 fallback；是否解决 C220 行间错误仍只由双方向服务器 correctness 判定。
 
+canonical operand 版本在反向最小例上以完全相同的 mismatch 再次失败，排除了
+零 repeat-stride 所在 source 槽位这一解释。下一轮不再猜 stride 或 mask ABI，
+而做操作级二分：只保留一次多行 Max，两次 Compare 与 Select/Cast 全部恢复为
+逐行 count 接口。它把 issue 数从 `6R` 降为 `1 + 5R`，但主要目的不是性能，
+而是区分“多行 INT32 Max/结果布局失败”和“多行 INT32 Compare packed-mask
+生成失败”。两种结论都以双方向 correctness 为门禁。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

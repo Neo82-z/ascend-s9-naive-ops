@@ -1478,20 +1478,16 @@ private:
         // row as [0..63], [64..127], [0..63], ... .  Traverse one 64-element
         // INT32 strip at a time instead: within a strip the reused operand has
         // repeat stride zero and every changing/scratch/output operand has a
-        // fixed row stride.  Max and both INT32 Compare operations are issued
-        // once for all rows.  Packed INT32 masks are then consumed row-wise by
-        // the established Select/Cast lowering: C220 does not preserve their
-        // 32B row layout when a half VSEL chain also uses repeatTime > 1.
+        // fixed row stride.  Max is issued once for all rows; both INT32
+        // Compare operations and the packed-mask materialization remain on
+        // the established row-wise count lowering.
         constexpr uint64_t activeMask = INT32_VECTOR_REPEAT_ELEMENTS;
         constexpr uint8_t int32StripBlocks =
             INT32_VECTOR_REPEAT_ELEMENTS * sizeof(int32_t) /
             UB_ALIGN_BYTES;
-        constexpr uint8_t maskRowBlocks = 1;
         const uint8_t repeats = static_cast<uint8_t>(rowCount);
         const uint8_t inputRowBlocks = static_cast<uint8_t>(
             rowPitch * sizeof(int32_t) / UB_ALIGN_BYTES);
-        const uint8_t selfRowBlocks = SelfReused ? 0 : inputRowBlocks;
-
         AscendC::LocalTensor<int32_t> maximum =
             int32Scratch0Buffer.Get<int32_t>();
         AscendC::LocalTensor<uint8_t> selfIsMaximumMask =
@@ -1505,14 +1501,12 @@ private:
         AscendC::LocalTensor<half> finalResult =
             int32FinalResultBuffer.Get<half>();
 
-        // Max/EQ are commutative.  Canonicalize the two broadcast
-        // orientations onto the same repeat-stride slots instead of making
-        // C220 interpret stride zero on a different source solely because
-        // SELF and OTHER were exchanged:
-        //   Max: reused is always src1;
-        //   equality: reused is always src0.
-        // selfIsMaximum still compares the logical SELF with maximum, but EQ
-        // lets SELF occupy src0 in both orientations as well.
+        // Max is commutative, so both broadcast orientations use exactly the
+        // same repeat-stride layout: changing is src0 and reused is src1.
+        // Keep the packed-mask producers and consumers row-wise.  Besides
+        // being the established exact-INT32 lowering, this isolates whether
+        // C220 can safely expose the multi-repeat INT32 Max result to later
+        // count-based operations before we attempt any mask-layout contract.
         AscendC::LocalTensor<int32_t> reusedLocal =
             SelfReused ? selfLocal : otherLocal;
         AscendC::LocalTensor<int32_t> changingLocal =
@@ -1536,60 +1530,43 @@ private:
                 repeats,
                 maxParams);
 
-            const AscendC::BinaryRepeatParams selfMaximumParams{
-                1,
-                1,
-                1,
-                maskRowBlocks,
-                selfRowBlocks,
-                int32StripBlocks};
-            AscendC::Compare(
-                selfIsMaximumMask,
-                selfLocal[stripOffset],
-                maximum,
-                AscendC::CMPMODE::EQ,
-                activeMask,
-                repeats,
-                selfMaximumParams);
-
-            const AscendC::BinaryRepeatParams equalParams{
-                1,
-                1,
-                1,
-                maskRowBlocks,
-                0,
-                inputRowBlocks};
-            AscendC::Compare(
-                equalMask,
-                reusedLocal[stripOffset],
-                changingLocal[stripOffset],
-                AscendC::CMPMODE::EQ,
-                activeMask,
-                repeats,
-                equalParams);
-
             for (uint32_t row = 0; row < rowCount; ++row) {
-                const uint32_t halfOffset =
+                const uint32_t selfOffset = stripOffset +
+                    (SelfReused ? 0 : row * rowPitch);
+                const uint32_t otherOffset = stripOffset +
+                    (SelfReused ? row * rowPitch : 0);
+                const uint32_t maximumOffset =
                     row * INT32_VECTOR_REPEAT_ELEMENTS;
-                const uint32_t maskOffset = row * UB_ALIGN_BYTES;
                 const uint32_t outputOffset = row * rowPitch + stripOffset;
+                AscendC::Compare(
+                    selfIsMaximumMask,
+                    maximum[maximumOffset],
+                    selfLocal[selfOffset],
+                    AscendC::CMPMODE::EQ,
+                    INT32_VECTOR_REPEAT_ELEMENTS);
+                AscendC::Compare(
+                    equalMask,
+                    selfLocal[selfOffset],
+                    otherLocal[otherOffset],
+                    AscendC::CMPMODE::EQ,
+                    INT32_VECTOR_REPEAT_ELEMENTS);
                 AscendC::Select(
-                    temporary[halfOffset],
-                    selfIsMaximumMask[maskOffset],
+                    temporary,
+                    selfIsMaximumMask,
                     onesLocal[stripOffset],
                     static_cast<half>(0),
                     AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
                     INT32_VECTOR_REPEAT_ELEMENTS);
                 AscendC::Select(
-                    finalResult[halfOffset],
-                    equalMask[maskOffset],
+                    finalResult,
+                    equalMask,
                     zeroHalf[stripOffset],
-                    temporary[halfOffset],
+                    temporary,
                     AscendC::SELMODE::VSEL_TENSOR_TENSOR_MODE,
                     INT32_VECTOR_REPEAT_ELEMENTS);
                 AscendC::Cast(
                     outputLocal[outputOffset],
-                    finalResult[halfOffset],
+                    finalResult,
                     AscendC::RoundMode::CAST_NONE,
                     INT32_VECTOR_REPEAT_ELEMENTS);
             }
