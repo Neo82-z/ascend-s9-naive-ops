@@ -779,6 +779,23 @@ Host UB 预算同步改为真实 flat 生命周期：两侧 batch 输入 queue�
 并新增 period=31、core/period 尾部和 self/other 对称的大矩阵 case；目标机完整
 correctness、compiler UB report 与同机 A/B 仍是保留该候选的前置门禁。
 
+目标机完整 correctness 为 `420/420`，但 flat-materialization 性能门禁明确
+失败。相对同一套 `int32-row-batch` probe 的六阶段黄金记录，reuse-other 从
+`271.305 us` 退化到 `475.370 us`，reuse-self 从 `271.725 us` 退化到
+`476.070 us`，两方向均约回退 75%。与此同时 Vector 从约 `168.8 us`
+下降到 `22.245 us`、Scalar 从约 `162--163 us` 下降到约 `33 us`，证明一次
+flat count 的确消除了逐行六阶段发射；但 30 次重复 GM->UB 复用行物化把 MTE2
+从约 `57 us` 推高到约 `432--433 us`，Task 因而转为 MTE2 主导。MTE3 计数也
+从约 `41 us` 上升到约 `103 us`，在没有 instruction trace 前不把该变化独立
+归因为额外输出字节或某一种等待机制。
+
+同轮 per-row control 为 `612.352 us`、dense control 为 `72.621 us`，与此前
+`607.752 us`、`72.761 us` 接近，排除足以解释 75% 回退的整轮漂移。因此不再
+重建 OFF 基线，正式拒绝“每个 batch 从 GM 重读复用行”的实现。下一轮若继续
+flat count，只允许在独立 micro-probe 中验证“一次 GM load + disjoint UB
+Broadcast/复制”；它必须同时保持 correctness、显著压低 MTE2 且超过 8% Task
+门禁，才可再次进入 Greater 主路径。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
