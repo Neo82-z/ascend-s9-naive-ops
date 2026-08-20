@@ -61,6 +61,18 @@ find_path(
 if(NOT ASCENDCL_INCLUDE_DIR)
   message(FATAL_ERROR "Cannot find acl/acl.h under ASCEND_HOME_PATH")
 endif()
+find_library(
+  ASCENDCL_LIBRARY
+  NAMES ascendcl
+  HINTS
+    "$ENV{ASCEND_HOME_PATH}/lib64"
+    "$ENV{ASCEND_HOME_PATH}/aarch64-linux/lib64"
+    "$ENV{ASCEND_HOME_PATH}/runtime/lib64"
+  NO_DEFAULT_PATH
+)
+if(NOT ASCENDCL_LIBRARY)
+  message(FATAL_ERROR "Cannot find libascendcl.so under ASCEND_HOME_PATH")
+endif()
 target_include_directories(
   greater_vector_issue_runner
   PRIVATE
@@ -78,8 +90,7 @@ target_compile_options(
 target_link_libraries(
   greater_vector_issue_runner
   PRIVATE
-    host_intf_pub
-    ascendcl
+    "${ASCENDCL_LIBRARY}"
 )
 set_target_properties(
   greater_vector_issue_runner
