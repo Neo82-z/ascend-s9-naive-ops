@@ -1,0 +1,46 @@
+cmake_minimum_required(VERSION 3.19)
+
+project(greater_vector_issue_probe LANGUAGES CXX)
+
+set(
+  ASCENDC_NPU_SOC
+  "Ascend910B2C"
+  CACHE STRING
+  "Concrete 910B stepping used by the standalone vector-issue probe"
+)
+
+if(NOT DEFINED ENV{ASCEND_HOME_PATH})
+  message(FATAL_ERROR "Source the CANN 8.5.0 set_env.sh before configuring")
+endif()
+
+find_package(
+  ASC
+  REQUIRED
+  HINTS "$ENV{ASCEND_HOME_PATH}/compiler/tikcpp/ascendc_kernel_cmake"
+)
+enable_language(ASC)
+
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+  set(
+    CMAKE_INSTALL_PREFIX
+    "${CMAKE_BINARY_DIR}/out"
+    CACHE PATH
+    "Probe output directory"
+    FORCE
+  )
+endif()
+
+set(vector_issue_variants row_loop repeat_stride flat_count)
+foreach(probe_variant IN LISTS vector_issue_variants)
+  set(probe_target "greater_vector_issue_${probe_variant}")
+  ascendc_fatbin_library(${probe_target} "${probe_target}.asc")
+  target_compile_options(
+    ${probe_target}
+    PRIVATE
+      --npu-soc=${ASCENDC_NPU_SOC}
+      --cce-auto-sync
+      --save-temp-files
+      -O3
+      -std=c++17
+  )
+endforeach()

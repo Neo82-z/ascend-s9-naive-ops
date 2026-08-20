@@ -17,8 +17,10 @@ INT32_MAX = (1 << 31) - 1
 
 
 def max_eq_greater(self_value: int, other_value: int) -> bool:
-    """Mirror max(a, b) != b without narrowing conversions."""
-    return max(self_value, other_value) != other_value
+    """Mirror max(a, b) == a && a != b without narrowing conversions."""
+    return max(self_value, other_value) == self_value and (
+        self_value != other_value
+    )
 
 
 class Int32MaxEqCompareTest(unittest.TestCase):
