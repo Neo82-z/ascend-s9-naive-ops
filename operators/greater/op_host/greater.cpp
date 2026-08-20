@@ -18,6 +18,9 @@
 #ifndef ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH
 #define ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH 0
 #endif
+#ifndef ASCEND_S9_GREATER_INT32_MULTI_ROW_VECTOR
+#define ASCEND_S9_GREATER_INT32_MULTI_ROW_VECTOR 0
+#endif
 #ifndef ASCEND_S9_GREATER_MATERIALIZED_PERIOD
 #define ASCEND_S9_GREATER_MATERIALIZED_PERIOD 0
 #endif
@@ -50,6 +53,8 @@ constexpr bool INNER_RUN_DOUBLE_BUFFER_ENABLED =
     ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER != 0;
 constexpr bool INT32_REUSED_ROW_BATCH_ENABLED =
     ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH != 0;
+constexpr bool INT32_MULTI_ROW_VECTOR_ENABLED =
+    ASCEND_S9_GREATER_INT32_MULTI_ROW_VECTOR != 0;
 constexpr bool MATERIALIZED_PERIOD_ENABLED =
     ASCEND_S9_GREATER_MATERIALIZED_PERIOD != 0;
 constexpr bool CROSS_SCALAR_PERIOD_ENABLED =
@@ -1047,10 +1052,10 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(
 {
     // Queue depth remains one.  The reused input owns one INT32 row; the
     // changing input and bool output each own one batchRows-row slot.
-    // GreaterCompute<int32_t> additionally owns four packed masks, three
-    // INT32 scratch rows and five half rows (ones/select plus three exact-GT
-    // intermediates).  This is a source-level budget; the compiler UB report
-    // remains authoritative.
+    // The legacy exact comparison additionally owns four packed masks, three
+    // INT32 scratch rows and five half rows.  The Max/EQ multi-row branch
+    // below uses its smaller strip-pitched allocation instead.  Both are
+    // source-level budgets; the compiler UB report remains authoritative.
     const uint64_t inputRowBytes =
         static_cast<uint64_t>(tiling.tileLength) * sizeof(int32_t);
     const uint64_t outputRowBytes =
@@ -1059,6 +1064,29 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(
         CeilDiv(tiling.tileLength, 8), DATA_COPY_ALIGN_BYTES);
     const uint64_t halfRowBytes =
         static_cast<uint64_t>(tiling.tileLength) * sizeof(uint16_t);
+    const uint64_t inputRowStrideBlocks =
+        inputRowBytes / DATA_COPY_ALIGN_BYTES;
+    const bool multiRowVector =
+        INT32_MULTI_ROW_VECTOR_ENABLED &&
+        tiling.tileLength % (VECTOR_BYTES / sizeof(int32_t)) == 0 &&
+        inputRowStrideBlocks <= std::numeric_limits<uint8_t>::max();
+    if (multiRowVector) {
+        // One 64-element INT32 strip is one 256B Vector repeat.  The two
+        // invariant half rows (ones and zero) stay single-copy; Max,
+        // temporary/final half rows and two 32B-pitched packed masks scale
+        // with batchRows.  Scratch is strip-pitched rather than tile-pitched.
+        constexpr uint64_t stripInt32Bytes = VECTOR_BYTES;
+        constexpr uint64_t stripHalfBytes =
+            (VECTOR_BYTES / sizeof(int32_t)) * sizeof(uint16_t);
+        constexpr uint64_t stripMaskBytes = DATA_COPY_ALIGN_BYTES;
+        const uint64_t batchedScratchBytes =
+            static_cast<uint64_t>(batchRows) *
+            (stripInt32Bytes + 2 * stripHalfBytes + 2 * stripMaskBytes);
+        return inputRowBytes +
+            static_cast<uint64_t>(batchRows) * inputRowBytes +
+            static_cast<uint64_t>(batchRows) * outputRowBytes +
+            2 * halfRowBytes + batchedScratchBytes;
+    }
     return (4 + static_cast<uint64_t>(batchRows)) * inputRowBytes +
         static_cast<uint64_t>(batchRows) * outputRowBytes +
         4 * maskBytes + 5 * halfRowBytes;
@@ -1086,10 +1114,20 @@ uint32_t ChooseInt32ReusedRowBatchRows(
     // DataCopyPad 的 uint16_t blockCount 再给出两个硬上限。实际 period
     // chunk 或尾批不足 batchRows 时，Device 会自动缩短 currentRows。
     const uint64_t minRowsPerCore = tiling.innerRunRowCount / blockDim;
+    const uint64_t inputRowStrideBlocks =
+        static_cast<uint64_t>(tiling.tileLength) * sizeof(int32_t) /
+        DATA_COPY_ALIGN_BYTES;
+    const bool multiRowVector =
+        INT32_MULTI_ROW_VECTOR_ENABLED &&
+        tiling.tileLength % (VECTOR_BYTES / sizeof(int32_t)) == 0 &&
+        inputRowStrideBlocks <= std::numeric_limits<uint8_t>::max();
+    const uint64_t rowCountLimit = multiRowVector
+        ? std::numeric_limits<uint8_t>::max()
+        : std::numeric_limits<uint16_t>::max();
     const uint64_t maximumRows = std::min<uint64_t>(
         std::min<uint64_t>(
             tiling.innerRunPeriodRowCount, minRowsPerCore),
-        std::numeric_limits<uint16_t>::max());
+        rowCountLimit);
     if (maximumRows < 2 ||
         EstimateInt32SingleBufferRowBatchUbBytes(tiling, 2) > ubBytes) {
         return 1;

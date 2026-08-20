@@ -4,6 +4,9 @@
 #ifndef ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE
 #define ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE 0
 #endif
+#ifndef ASCEND_S9_GREATER_INT32_MULTI_ROW_VECTOR
+#define ASCEND_S9_GREATER_INT32_MULTI_ROW_VECTOR 0
+#endif
 
 namespace greater_kernel {
 
@@ -18,6 +21,11 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr bool INT32_MAX_EQ_COMPARE_ENABLED =
     ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE != 0;
+constexpr bool INT32_MULTI_ROW_VECTOR_ENABLED =
+    ASCEND_S9_GREATER_INT32_MULTI_ROW_VECTOR != 0;
+constexpr uint32_t INT32_VECTOR_REPEAT_ELEMENTS =
+    VECTOR_ALIGN_BYTES / sizeof(int32_t);
+constexpr uint32_t MAX_VECTOR_REPEAT_TIMES = 255;
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -1260,16 +1268,34 @@ class GreaterCompute {
 public:
     __aicore__ inline void Init(
         AscendC::TPipe &pipe,
-        uint32_t tileLength)
+        uint32_t tileLength,
+        uint32_t batchRows)
     {
+        if constexpr (Policy::USE_EXACT_INT32_VECTOR) {
+            const uint32_t inputRowStrideBlocks =
+                tileLength * sizeof(int32_t) / UB_ALIGN_BYTES;
+            int32MultiRowVector =
+                INT32_MULTI_ROW_VECTOR_ENABLED &&
+                INT32_MAX_EQ_COMPARE_ENABLED &&
+                batchRows > 1 &&
+                tileLength % INT32_VECTOR_REPEAT_ELEMENTS == 0 &&
+                inputRowStrideBlocks <= MAX_VECTOR_REPEAT_TIMES;
+            int32BatchRows = int32MultiRowVector ? batchRows : 1;
+        }
+
         if constexpr (!Policy::USE_EXACT_SCALAR) {
             // Vector Compare 产生 packed bit mask；Select 展开为 half 0/1，
             // 最后 Cast 成 uint8/bool。三块临时区仍与重构前完全相同。
-            const uint32_t maskBytes =
-                AlignUp((tileLength + 7U) / 8U, UB_ALIGN_BYTES);
-            const uint32_t selectBytes = tileLength * sizeof(half);
+            const uint32_t maskBytes = int32MultiRowVector
+                ? int32BatchRows * UB_ALIGN_BYTES
+                : AlignUp((tileLength + 7U) / 8U, UB_ALIGN_BYTES);
+            const uint32_t selectBytes = int32MultiRowVector
+                ? int32BatchRows * INT32_VECTOR_REPEAT_ELEMENTS *
+                    sizeof(half)
+                : tileLength * sizeof(half);
             pipe.InitBuffer(maskBuffer, maskBytes);
-            pipe.InitBuffer(onesBuffer, selectBytes);
+            pipe.InitBuffer(
+                onesBuffer, tileLength * static_cast<uint32_t>(sizeof(half)));
             pipe.InitBuffer(selectBuffer, selectBytes);
             AscendC::Duplicate(
                 onesBuffer.Get<half>(),
@@ -1286,15 +1312,24 @@ public:
         }
 
         if constexpr (Policy::USE_EXACT_INT32_VECTOR) {
-            const uint32_t maskBytes =
-                AlignUp((tileLength + 7U) / 8U, UB_ALIGN_BYTES);
-            const uint32_t int32Bytes = tileLength * sizeof(int32_t);
+            const uint32_t maskBytes = int32MultiRowVector
+                ? int32BatchRows * UB_ALIGN_BYTES
+                : AlignUp((tileLength + 7U) / 8U, UB_ALIGN_BYTES);
+            const uint32_t int32Bytes = int32MultiRowVector
+                ? int32BatchRows * INT32_VECTOR_REPEAT_ELEMENTS *
+                    sizeof(int32_t)
+                : tileLength * sizeof(int32_t);
             const uint32_t halfBytes = tileLength * sizeof(half);
             if constexpr (INT32_MAX_EQ_COMPARE_ENABLED) {
                 pipe.InitBuffer(int32ZeroDiffMaskBuffer, maskBytes);
                 pipe.InitBuffer(int32Scratch0Buffer, int32Bytes);
                 pipe.InitBuffer(int32ZeroHalfBuffer, halfBytes);
-                pipe.InitBuffer(int32FinalResultBuffer, halfBytes);
+                pipe.InitBuffer(
+                    int32FinalResultBuffer,
+                    int32MultiRowVector
+                        ? int32BatchRows * INT32_VECTOR_REPEAT_ELEMENTS *
+                            static_cast<uint32_t>(sizeof(half))
+                        : halfBytes);
             } else {
                 // Legacy exact comparison needs sign masks and three int32
                 // scratch rows.  Keep it compiled as the default fallback
@@ -1315,6 +1350,11 @@ public:
                 static_cast<half>(0),
                 tileLength);
         }
+    }
+
+    __aicore__ inline bool CanCompareInt32Rows() const
+    {
+        return int32MultiRowVector;
     }
 
     __aicore__ inline void CompareInputs(
@@ -1369,6 +1409,34 @@ public:
         }
     }
 
+    template <OperandSide ReusedSide>
+    __aicore__ inline void CompareInt32MaxEqRows(
+        AscendC::LocalTensor<int32_t> reusedLocal,
+        AscendC::LocalTensor<int32_t> changingLocal,
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        uint32_t rowCount,
+        uint32_t rowPitch,
+        uint32_t computeLength)
+    {
+        if constexpr (ReusedSide == OperandSide::SELF) {
+            ComputeExactInt32MaxEqRows<true>(
+                reusedLocal,
+                changingLocal,
+                outputLocal,
+                rowCount,
+                rowPitch,
+                computeLength);
+        } else {
+            ComputeExactInt32MaxEqRows<false>(
+                changingLocal,
+                reusedLocal,
+                outputLocal,
+                rowCount,
+                rowPitch,
+                computeLength);
+        }
+    }
+
     template <OperandSide ScalarSide>
     __aicore__ inline void CompareScalar(
         AscendC::LocalTensor<T> contiguousLocal,
@@ -1397,6 +1465,149 @@ public:
     }
 
 private:
+    template <bool SelfReused>
+    __aicore__ inline void ComputeExactInt32MaxEqRows(
+        AscendC::LocalTensor<int32_t> selfLocal,
+        AscendC::LocalTensor<int32_t> otherLocal,
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        uint32_t rowCount,
+        uint32_t rowPitch,
+        uint32_t computeLength)
+    {
+        // A single affine repeat stride cannot express a reused 128-element
+        // row as [0..63], [64..127], [0..63], ... .  Traverse one 64-element
+        // INT32 strip at a time instead: within a strip the reused operand has
+        // repeat stride zero and every changing/scratch/output operand has a
+        // fixed row stride.  The same two mask buffers are safely reused only
+        // after the complete six-stage chain for the previous strip.
+        constexpr uint64_t activeMask = INT32_VECTOR_REPEAT_ELEMENTS;
+        constexpr uint8_t int32StripBlocks =
+            INT32_VECTOR_REPEAT_ELEMENTS * sizeof(int32_t) /
+            UB_ALIGN_BYTES;
+        constexpr uint8_t halfStripBlocks =
+            INT32_VECTOR_REPEAT_ELEMENTS * sizeof(half) /
+            UB_ALIGN_BYTES;
+        constexpr uint8_t maskRowBlocks = 1;
+        const uint8_t repeats = static_cast<uint8_t>(rowCount);
+        const uint8_t inputRowBlocks = static_cast<uint8_t>(
+            rowPitch * sizeof(int32_t) / UB_ALIGN_BYTES);
+        const uint8_t outputRowBlocks = static_cast<uint8_t>(
+            rowPitch * sizeof(uint8_t) / UB_ALIGN_BYTES);
+        const uint8_t selfRowBlocks = SelfReused ? 0 : inputRowBlocks;
+        const uint8_t otherRowBlocks = SelfReused ? inputRowBlocks : 0;
+
+        AscendC::LocalTensor<int32_t> maximum =
+            int32Scratch0Buffer.Get<int32_t>();
+        AscendC::LocalTensor<uint8_t> selfIsMaximumMask =
+            maskBuffer.Get<uint8_t>();
+        AscendC::LocalTensor<uint8_t> equalMask =
+            int32ZeroDiffMaskBuffer.Get<uint8_t>();
+        AscendC::LocalTensor<half> onesLocal = onesBuffer.Get<half>();
+        AscendC::LocalTensor<half> zeroHalf =
+            int32ZeroHalfBuffer.Get<half>();
+        AscendC::LocalTensor<half> temporary = selectBuffer.Get<half>();
+        AscendC::LocalTensor<half> finalResult =
+            int32FinalResultBuffer.Get<half>();
+
+        for (uint32_t stripOffset = 0;
+             stripOffset < computeLength;
+             stripOffset += INT32_VECTOR_REPEAT_ELEMENTS) {
+            const AscendC::BinaryRepeatParams maxParams{
+                1,
+                1,
+                1,
+                int32StripBlocks,
+                selfRowBlocks,
+                otherRowBlocks};
+            AscendC::Max(
+                maximum,
+                selfLocal[stripOffset],
+                otherLocal[stripOffset],
+                activeMask,
+                repeats,
+                maxParams);
+
+            const AscendC::BinaryRepeatParams selfMaximumParams{
+                1,
+                1,
+                1,
+                maskRowBlocks,
+                int32StripBlocks,
+                selfRowBlocks};
+            AscendC::Compare(
+                selfIsMaximumMask,
+                maximum,
+                selfLocal[stripOffset],
+                AscendC::CMPMODE::EQ,
+                activeMask,
+                repeats,
+                selfMaximumParams);
+
+            const AscendC::BinaryRepeatParams equalParams{
+                1,
+                1,
+                1,
+                maskRowBlocks,
+                selfRowBlocks,
+                otherRowBlocks};
+            AscendC::Compare(
+                equalMask,
+                selfLocal[stripOffset],
+                otherLocal[stripOffset],
+                AscendC::CMPMODE::EQ,
+                activeMask,
+                repeats,
+                equalParams);
+
+            const AscendC::BinaryRepeatParams selectScalarParams{
+                1,
+                1,
+                1,
+                halfStripBlocks,
+                0,
+                halfStripBlocks};
+            AscendC::Select(
+                temporary,
+                selfIsMaximumMask,
+                onesLocal[stripOffset],
+                static_cast<half>(0),
+                AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
+                activeMask,
+                repeats,
+                selectScalarParams);
+
+            const AscendC::BinaryRepeatParams selectTensorParams{
+                1,
+                1,
+                1,
+                halfStripBlocks,
+                0,
+                halfStripBlocks};
+            AscendC::Select(
+                finalResult,
+                equalMask,
+                zeroHalf[stripOffset],
+                temporary,
+                AscendC::SELMODE::VSEL_TENSOR_TENSOR_MODE,
+                activeMask,
+                repeats,
+                selectTensorParams);
+
+            const AscendC::UnaryRepeatParams castParams{
+                1,
+                1,
+                outputRowBlocks,
+                halfStripBlocks};
+            AscendC::Cast(
+                outputLocal[stripOffset],
+                finalResult,
+                AscendC::RoundMode::CAST_NONE,
+                activeMask,
+                repeats,
+                castParams);
+        }
+    }
+
     __aicore__ inline void MaterializeMask(
         AscendC::LocalTensor<uint8_t> maskLocal,
         AscendC::LocalTensor<uint8_t> outputLocal,
@@ -1602,6 +1813,8 @@ private:
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32ZeroHalfBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32SameSignResultBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32FinalResultBuffer;
+    bool int32MultiRowVector = false;
+    uint32_t int32BatchRows = 1;
 };
 
 template <typename T, typename Policy>
@@ -1729,7 +1942,8 @@ public:
 
         // Vector 临时区由不依赖 pipeline queue depth 的组件统一管理；
         // InitBuffer 调用顺序仍在三条 queue 之后。
-        compute.Init(pipe, tiling.tileLength);
+        compute.Init(
+            pipe, tiling.tileLength, queuePlan.outputBatchRows);
         if constexpr (Policy::IS_MATERIALIZED_PERIOD) {
             // Broadcast 不允许 src/dst 地址重叠。两侧 VECIN queue 中的
             // materialized-side tensor 只保存 compact repeat；独立 TBuf
@@ -2144,11 +2358,11 @@ public:
     __aicore__ inline void ProcessSingleBufferedReusedInnerRunRows(
         const InnerRunTileWork &tile)
     {
-        // INT32 key 9 transaction experiment: one queue slot contains two
-        // logical rows, but queue depth remains one.  The reused operand is
-        // loaded once; changing rows use one 2D MTE2, exact compare remains
-        // strictly row-wise, and one 2D MTE3 writes the batch.  No prefetch or
-        // overlap is introduced, so Task changes isolate issue/queue granularity.
+        // INT32 key 9 keeps queue depth one.  One queue slot contains the
+        // Host-selected number of logical rows: the reused operand is loaded
+        // once, changing rows use one 2D MTE2, and one 2D MTE3 writes the
+        // batch.  The optional strip-major compute changes only the Vector
+        // issue shape; no prefetch or overlap is introduced.
         constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
         const uint64_t reusedBase = SelectOperandValue<ReusedSide>(
             tile.selfBase, tile.otherBase);
@@ -2191,12 +2405,34 @@ public:
                 inputTransport.template DeQue<ChangingSide>();
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
-            for (uint32_t row = 0; row < currentRows; ++row) {
-                ComputeLoadedInputsOrderedTo<ReusedSide>(
-                    reusedLocal,
-                    changingLocal[row * tileLength],
-                    outputLocal[row * tileLength],
-                    computeLength);
+            if constexpr (
+                INT32_MULTI_ROW_VECTOR_ENABLED &&
+                INT32_MAX_EQ_COMPARE_ENABLED) {
+                if (compute.CanCompareInt32Rows()) {
+                    compute.template CompareInt32MaxEqRows<ReusedSide>(
+                        reusedLocal,
+                        changingLocal,
+                        outputLocal,
+                        currentRows,
+                        tileLength,
+                        computeLength);
+                } else {
+                    for (uint32_t row = 0; row < currentRows; ++row) {
+                        ComputeLoadedInputsOrderedTo<ReusedSide>(
+                            reusedLocal,
+                            changingLocal[row * tileLength],
+                            outputLocal[row * tileLength],
+                            computeLength);
+                    }
+                }
+            } else {
+                for (uint32_t row = 0; row < currentRows; ++row) {
+                    ComputeLoadedInputsOrderedTo<ReusedSide>(
+                        reusedLocal,
+                        changingLocal[row * tileLength],
+                        outputLocal[row * tileLength],
+                        computeLength);
+                }
             }
             inputTransport.template Free<ChangingSide>(changingLocal);
             outputTransport.EnQue(outputLocal);

@@ -731,6 +731,25 @@ compute amplification、打包参数及其单元测试中的主动探针全部�
 历史证据，不再提供可启用的诊断开关。下一轮正式设计记录在
 [`int32-reused-period-tile-plan.md`](int32-reused-period-tile-plan.md)。
 
+INT32 single-buffer period row batch 随后把本地 `reuse-self/reuse-other`
+探针从约 `848 us` 降到约 `740 us`（固定 batch=2），动态 batch 覆盖完整
+`periodRows=30` 后进一步降到约 `512 us`；六阶段 Max/EQ 精确比较又降到约
+`271 us`，四阶段 lowering 原型约 `196--197 us`。OJ 的六阶段黄金包则把
+Case2 从约 `830 us` 稳定降到约 `445 us`，说明隐藏布局确实命中上述路径，
+但本地代理的四阶段大幅改善没有转化为 OJ 收益，故黄金版本仍保留六阶段。
+
+2026-08-20 的独立 FP16 `8 x 128` micro-probe 首次直接验证 period 内多行
+Vector 发射能力。逐行、repeat-stride、flat-count 三种实现均正确；simulator
+分别观察到 `Compare/Select/Cast` 动态事件 `8/8/8`、`1/1/1`、`1/1/1`，
+Vector active time 为 `0.658/0.125/0.122 us`，同步事件为 `54/19/19`。
+因此下一轮只在已经批量化 MTE2/MTE3 的 INT32 key9 reused leaf 内实验
+strip-major repeat-stride：每个 64-element INT32 strip 发射一次完整六阶段链，
+复用输入 repeat stride 为 0，变化输入和输出按 UB row pitch 前进。该候选保持
+key、分核、period cursor、queue depth 和 MTE 调度不变；默认关闭，并在
+tile/stride/repeat 或 UB 约束不满足时回到现有逐行六阶段实现。服务器首先验证
+CANN 8.5 高维 INT32 Max/EQ 与 half Select/Cast 编译、compiler UB report 和
+新增的 65/100-element 双方向尾部 correctness，完成这些门禁前不声称性能收益。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

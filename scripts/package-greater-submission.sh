@@ -16,6 +16,7 @@ expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 submission_save_kernel_temps="${ASCEND_S9_SUBMISSION_SAVE_KERNEL_TEMPS:-OFF}"
 submission_int32_reused_row_batch="${ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH:-OFF}"
 submission_int32_max_eq_compare="${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:-OFF}"
+submission_int32_multi_row_vector="${ASCEND_S9_GREATER_INT32_MULTI_ROW_VECTOR:-OFF}"
 
 # The official runner starts msprof during the package acceptance check.  On
 # CANN 8.5, msprof's storage limit must be at least 200 MB.  Keep enough
@@ -141,6 +142,17 @@ if [[ "${submission_int32_max_eq_compare}" != "ON" && \
   echo "ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE must be ON or OFF" >&2
   exit 2
 fi
+if [[ "${submission_int32_multi_row_vector}" != "ON" && \
+      "${submission_int32_multi_row_vector}" != "OFF" ]]; then
+  echo "ASCEND_S9_GREATER_INT32_MULTI_ROW_VECTOR must be ON or OFF" >&2
+  exit 2
+fi
+if [[ "${submission_int32_multi_row_vector}" == "ON" && \
+      ("${submission_int32_reused_row_batch}" != "ON" || \
+       "${submission_int32_max_eq_compare}" != "ON") ]]; then
+  echo "INT32 multi-row Vector requires row batch and Max/EQ ON" >&2
+  exit 2
+fi
 
 case_dir="$(realpath "${case_dir}")"
 mkdir -p "${destination_root}"
@@ -199,6 +211,7 @@ echo "official_cases=${official_cases}"
 echo "submission_save_kernel_temps=${submission_save_kernel_temps}"
 echo "submission_int32_reused_row_batch=${submission_int32_reused_row_batch}"
 echo "submission_int32_max_eq_compare=${submission_int32_max_eq_compare}"
+echo "submission_int32_multi_row_vector=${submission_int32_multi_row_vector}"
 echo "isolated_worktree=${clean_repo}"
 
 git -C "${repo_root}" worktree add --detach "${clean_repo}" "${resolved_commit}"
@@ -224,6 +237,9 @@ fi
 if [[ "${submission_int32_max_eq_compare}" == "ON" ]]; then
   submission_configuration+="-i32maxeq1"
 fi
+if [[ "${submission_int32_multi_row_vector}" == "ON" ]]; then
+  submission_configuration+="-i32mrv1"
+fi
 
 (
   cd "${clean_repo}"
@@ -232,6 +248,7 @@ fi
   ASCEND_S9_SAVE_KERNEL_TEMPS="${submission_save_kernel_temps}" \
   ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH="${submission_int32_reused_row_batch}" \
   ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE="${submission_int32_max_eq_compare}" \
+  ASCEND_S9_GREATER_INT32_MULTI_ROW_VECTOR="${submission_int32_multi_row_vector}" \
     ./scripts/build-greater-experiment.sh 0 8 ON ON ON
 ) 2>&1 | tee "${build_log}"
 
@@ -272,6 +289,9 @@ grep -Eq \
 grep -Eq \
   "^ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:[^=]+=${submission_int32_max_eq_compare}$" \
   "${cache}"
+grep -Eq \
+  "^ASCEND_S9_GREATER_INT32_MULTI_ROW_VECTOR:[^=]+=${submission_int32_multi_row_vector}$" \
+  "${cache}"
 grep -Fx "commit=${resolved_commit}" "${build_evidence}/build-identity.txt"
 grep -Fx "configuration=${submission_configuration}" \
   "${build_evidence}/build-identity.txt"
@@ -284,6 +304,8 @@ grep -Fx 'cross_scalar_period=ON' \
 grep -Fx "int32_reused_row_batch=${submission_int32_reused_row_batch}" \
   "${build_evidence}/build-identity.txt"
 grep -Fx "int32_max_eq_compare=${submission_int32_max_eq_compare}" \
+  "${build_evidence}/build-identity.txt"
+grep -Fx "int32_multi_row_vector=${submission_int32_multi_row_vector}" \
   "${build_evidence}/build-identity.txt"
 test -s "${build_evidence}/run.sha256"
 test -s "${build_evidence}/source-files.sha256"
