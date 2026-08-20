@@ -814,6 +814,21 @@ flat + output/mask/half scratch”：`tileLength=128, batchRows=30` 为 `82,112 
 `tileLength=4096` 在 192 KiB 下仍只选择 batch 2。完整目标机 correctness 和
 正式 `int32-row-batch` profile 仍是进入 OJ 前的最终门禁。
 
+目标机最终门禁全部通过。物理 910B4、CANN 8.5 的完整 correctness 为
+`420/420`。同机五次 profile 中，reuse-other 从六阶段黄金版的 `271.305 us`
+降至 `127.403 us`（`-53.04%`），reuse-self 从 `271.725 us` 降至
+`126.563 us`（`-53.42%`）。对应 Scalar 从约 `162--163 us` 降至约
+`27 us`，Vector 从约 `168.8 us` 降至约 `36.4 us`；MTE2 从约
+`57 us` 上升至 `80--81 us`，MTE3 从约 `41 us` 上升至约 `51 us`。
+这说明 UB Broadcast 的内部搬运并非免费，但一次 flat 六阶段发射消除的逐行
+控制和 Vector issue 远大于新增成本。
+
+同轮 per-row control 为 `620.712 us`，相对六阶段记录 `607.752 us` 回退
+`2.13%`；dense control 为 `72.161 us`，相对 `72.761 us` 改善 `0.82%`，
+均在 5% 门禁内。两方向 core spread 为 `6.8%/6.4%`。因此正式接受
+`INT32_UB_BROADCAST_FLAT` 为当前 INT32 one-side-reused 冠军候选；下一步先做
+干净官方包验证 OJ，不在该路径上叠加 double buffer、L2 或新同步变量。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
