@@ -776,6 +776,14 @@ mode-2 Select 的问题，而是 C220 上 `Compare<int32>` 多-repeat packed mas
 已经验证的 count-based `Select + Select + Cast`。issue 数由 `6R` 降为
 `3 + 3R`；这是一条收益较小但可验证、fallback 不变的 hybrid。
 
+hybrid 在服务器上使正向最小例通过，但反向
+`(2,1,17) x (2,3,17)` 仍从第 2 行失败。这把剩余问题从 packed-mask 消费进一步
+收敛到高维 `Max/Compare` 的左右 source 槽位不对称。由于 Max 和 EQ 均可交换，
+下一最小修正把两种广播方向规范化为同一参数布局：Max 固定为
+`Max(changing, reused)`，相等比较固定为 `EQ(reused, changing)`，逻辑 SELF 与
+maximum 的 EQ 也固定让 SELF 位于 src0。该修正不改变 UB、MTE、分核、key 或
+fallback；是否解决 C220 行间错误仍只由双方向服务器 correctness 判定。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

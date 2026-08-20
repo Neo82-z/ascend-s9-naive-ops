@@ -1491,7 +1491,6 @@ private:
         const uint8_t inputRowBlocks = static_cast<uint8_t>(
             rowPitch * sizeof(int32_t) / UB_ALIGN_BYTES);
         const uint8_t selfRowBlocks = SelfReused ? 0 : inputRowBlocks;
-        const uint8_t otherRowBlocks = SelfReused ? inputRowBlocks : 0;
 
         AscendC::LocalTensor<int32_t> maximum =
             int32Scratch0Buffer.Get<int32_t>();
@@ -1506,6 +1505,19 @@ private:
         AscendC::LocalTensor<half> finalResult =
             int32FinalResultBuffer.Get<half>();
 
+        // Max/EQ are commutative.  Canonicalize the two broadcast
+        // orientations onto the same repeat-stride slots instead of making
+        // C220 interpret stride zero on a different source solely because
+        // SELF and OTHER were exchanged:
+        //   Max: reused is always src1;
+        //   equality: reused is always src0.
+        // selfIsMaximum still compares the logical SELF with maximum, but EQ
+        // lets SELF occupy src0 in both orientations as well.
+        AscendC::LocalTensor<int32_t> reusedLocal =
+            SelfReused ? selfLocal : otherLocal;
+        AscendC::LocalTensor<int32_t> changingLocal =
+            SelfReused ? otherLocal : selfLocal;
+
         for (uint32_t stripOffset = 0;
              stripOffset < computeLength;
              stripOffset += INT32_VECTOR_REPEAT_ELEMENTS) {
@@ -1514,12 +1526,12 @@ private:
                 1,
                 1,
                 int32StripBlocks,
-                selfRowBlocks,
-                otherRowBlocks};
+                inputRowBlocks,
+                0};
             AscendC::Max(
                 maximum,
-                selfLocal[stripOffset],
-                otherLocal[stripOffset],
+                changingLocal[stripOffset],
+                reusedLocal[stripOffset],
                 activeMask,
                 repeats,
                 maxParams);
@@ -1529,12 +1541,12 @@ private:
                 1,
                 1,
                 maskRowBlocks,
-                int32StripBlocks,
-                selfRowBlocks};
+                selfRowBlocks,
+                int32StripBlocks};
             AscendC::Compare(
                 selfIsMaximumMask,
-                maximum,
                 selfLocal[stripOffset],
+                maximum,
                 AscendC::CMPMODE::EQ,
                 activeMask,
                 repeats,
@@ -1545,12 +1557,12 @@ private:
                 1,
                 1,
                 maskRowBlocks,
-                selfRowBlocks,
-                otherRowBlocks};
+                0,
+                inputRowBlocks};
             AscendC::Compare(
                 equalMask,
-                selfLocal[stripOffset],
-                otherLocal[stripOffset],
+                reusedLocal[stripOffset],
+                changingLocal[stripOffset],
                 AscendC::CMPMODE::EQ,
                 activeMask,
                 repeats,
