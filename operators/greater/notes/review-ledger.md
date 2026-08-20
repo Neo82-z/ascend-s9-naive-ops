@@ -829,6 +829,16 @@ flat + output/mask/half scratch”：`tileLength=128, batchRows=30` 为 `82,112 
 `INT32_UB_BROADCAST_FLAT` 为当前 INT32 one-side-reused 冠军候选；下一步先做
 干净官方包验证 OJ，不在该路径上叠加 double buffer、L2 或新同步变量。
 
+官方 OJ 验证通过并将排名推进至第 16。六阶段上一最佳总分为
+`776.5955 us`，UB-Broadcast 包为 `757.985 us`，总计改善 `18.6105 us`
+（`-2.40%`）。Case2 从 `445.069 us` 降至 `429.299 us`，改善
+`15.770 us`（`-3.54%`），约占总收益的 84.7%；Case1--5 分别为
+`4.15/429.299/54.721/74.151/195.664 us`。这证明隐藏 Case2 确实触发了
+该优化类，但本地 `2024 x 30 x 100` probe 的 `-53%` 不能外推到隐藏 shape。
+当前更可能的差异是隐藏 layout 的 `tileLength/periodRowCount/minRowsPerCore`
+限制了实际 batchRows，或只有部分 period/chunk 满足 one-side-reused fast-path
+门槛；在拿到新的 Host policy 报告或可归因探针前，不把差距解释成 OJ 漂移。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
