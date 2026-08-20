@@ -754,6 +754,17 @@ Max 本身双方向正确，故问题收敛到 INT32 Compare packed-mask 的生�
 验证“UB 物化 reused rows 后按连续 flat count 发射”，通过 correctness、UB 和
 至少 8% Task 门禁前不再进入 Greater 主路径。
 
+独立 INT32 flat-materialization probe 随后通过上述门禁。物理 910B4 上，固定
+`30 x 128`、warmup 20、1000 次独立 launch 的 row-loop 与 flat 版本均完全正确，
+中位批量 wall mean 分别为 `5.1994 us` 与 `3.53677 us`，flat 在已经计入 30 次
+reused-row GM->UB 物化后仍下降约 `31.98%`。simulator 进一步观察到动态事件从
+`VMAX/VCMP/VSEL/VCONV = 30/60/60/30` 收敛为 `1/2/2/1`，同步事件从 315 降至
+25，Vector active 从 `4.399658 us` 降至 `0.747757 us`，kernel span 从
+`5.36 us` 降至 `2.099 us`。因此收益可归因于用普通 count API 消除逐行六阶段
+发射，而不是手写 repeat stride、packed-mask ABI 或计时漂移。该结果只授权下一轮
+default-OFF Greater A/B：复用输入在 UB 中物化成与 changing 相同的连续 batch，
+调用一次既有六阶段 Max/EQ；不得复活已回退的 multi-repeat Compare。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
