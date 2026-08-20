@@ -50,6 +50,22 @@ add_executable(
   greater_vector_issue_runner
   "${CMAKE_CURRENT_SOURCE_DIR}/runner.cpp"
 )
+find_path(
+  ASCENDCL_INCLUDE_DIR
+  NAMES acl/acl.h
+  HINTS
+    "$ENV{ASCEND_HOME_PATH}/include"
+    "$ENV{ASCEND_HOME_PATH}/aarch64-linux/include"
+  NO_DEFAULT_PATH
+)
+if(NOT ASCENDCL_INCLUDE_DIR)
+  message(FATAL_ERROR "Cannot find acl/acl.h under ASCEND_HOME_PATH")
+endif()
+target_include_directories(
+  greater_vector_issue_runner
+  PRIVATE
+    "${ASCENDCL_INCLUDE_DIR}"
+)
 target_compile_options(
   greater_vector_issue_runner
   PRIVATE
