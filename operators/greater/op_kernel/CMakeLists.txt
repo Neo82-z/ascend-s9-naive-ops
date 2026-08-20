@@ -1,9 +1,10 @@
-# This experiment changes only the INT32 vector formula.  Host tiling keeps
-# the conservative legacy UB estimate so an ON/OFF profile has identical
-# block, period and batch-row decisions.
+# Compile-time INT32 experiments are kept explicit in the embedded kernel.
+# Host tiling receives the corresponding switches separately and records the
+# selected UB/batch policy in the build evidence.
 set(
   greater_kernel_compile_options
   "-DASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE=${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE_VALUE}"
+  "-DASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION=${ASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION_VALUE}"
 )
 if(ASCEND_S9_SAVE_KERNEL_TEMPS)
   list(APPEND greater_kernel_compile_options --save-temp-files)

@@ -765,6 +765,20 @@ reused-row GM->UB 物化后仍下降约 `31.98%`。simulator 进一步观察到�
 default-OFF Greater A/B：复用输入在 UB 中物化成与 changing 相同的连续 batch，
 调用一次既有六阶段 Max/EQ；不得复活已回退的 multi-repeat Compare。
 
+2026-08-20 按该授权加入 default-OFF `INT32_FLAT_MATERIALIZATION` 候选。它只
+作用于既有 INT32 key9 one-side-reused row batch，不增加 tiling key、不改变
+queue depth，也不使用 repeat-stride 或手工同步。每批由普通 `DataCopyPad`
+把复用行复制到 row-pitched UB，变化侧仍使用一条二维 MTE2；随后对
+`currentRows * tileLength` 调用一次既有六阶段 Max/EQ，并由一条二维 MTE3
+只写回每行 `validLength`。OFF 继续逐行执行黄金 executor。
+
+Host UB 预算同步改为真实 flat 生命周期：两侧 batch 输入 queue、一个 batch
+输出 queue、一个 INT32 maximum、两个 packed mask 和四个 half tensor。对于
+`tileLength=128, batchRows=30`，模型占用 `81,600 B`；对于
+`tileLength=4096`，192 KiB 平台预算只允许 batch 2。Host 模型 25/25 已通过，
+并新增 period=31、core/period 尾部和 self/other 对称的大矩阵 case；目标机完整
+correctness、compiler UB report 与同机 A/B 仍是保留该候选的前置门禁。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

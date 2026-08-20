@@ -257,6 +257,21 @@ LARGE_CASES = (
         (41, 13, 17),
         (torch.float16, torch.float32, torch.int32),
     ),
+    # INT32 flat-materialization candidate: tileLength=128 equals the row
+    # pitch, period 31 admits a full batch plus core/period tails, and both
+    # operand orders exercise the same compile-time executor.
+    MatrixCase(
+        "int32-flat-reuse-other-period31",
+        (41, 31, 100),
+        (41, 1, 100),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-flat-reuse-self-period31",
+        (41, 1, 100),
+        (41, 31, 100),
+        (torch.int32,),
+    ),
     # Scalar-strip key9 fallback / key18-19 cross-period shapes.  Feature OFF
     # keeps key9; feature ON assigns complete periods and retains the dense side
     # across all periods owned by one core.  Period 13/14/15/16 and outer 40/41

@@ -43,6 +43,11 @@ option(
   OFF
 )
 option(
+  ASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION
+  "Materialize reused INT32 rows and issue one flat Max/EQ chain per batch"
+  OFF
+)
+option(
   ASCEND_S9_GREATER_MATERIALIZED_PERIOD
   "Enable the experimental Greater whole-period materialization policy"
   OFF
@@ -71,6 +76,12 @@ else()
   set(ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE_VALUE 0)
 endif()
 
+if(ASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION)
+  set(ASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION_VALUE 1)
+else()
+  set(ASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION_VALUE 0)
+endif()
+
 if(ASCEND_S9_GREATER_MATERIALIZED_PERIOD)
   set(ASCEND_S9_GREATER_MATERIALIZED_PERIOD_VALUE 1)
 else()
@@ -87,6 +98,14 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AscendS9Operators.cmake")
 ascend_s9_resolve_operator("${ASCEND_S9_OPERATOR}" ASCEND_S9_OPERATOR_DIR)
 
 if(ASCEND_S9_OPERATOR STREQUAL "greater")
+  if(ASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION AND
+     (NOT ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH OR
+      NOT ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE))
+    message(
+      FATAL_ERROR
+      "INT32 flat materialization requires reused-row batching and Max/EQ"
+    )
+  endif()
   if(NOT ASCEND_S9_GREATER_INNER_RUN_CORE_CAP MATCHES "^[0-9]+$")
     message(
       FATAL_ERROR

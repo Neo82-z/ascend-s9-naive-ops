@@ -18,6 +18,9 @@
 #ifndef ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH
 #define ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH 0
 #endif
+#ifndef ASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION
+#define ASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION 0
+#endif
 #ifndef ASCEND_S9_GREATER_MATERIALIZED_PERIOD
 #define ASCEND_S9_GREATER_MATERIALIZED_PERIOD 0
 #endif
@@ -50,6 +53,8 @@ constexpr bool INNER_RUN_DOUBLE_BUFFER_ENABLED =
     ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER != 0;
 constexpr bool INT32_REUSED_ROW_BATCH_ENABLED =
     ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH != 0;
+constexpr bool INT32_FLAT_MATERIALIZATION_ENABLED =
+    ASCEND_S9_GREATER_INT32_FLAT_MATERIALIZATION != 0;
 constexpr bool MATERIALIZED_PERIOD_ENABLED =
     ASCEND_S9_GREATER_MATERIALIZED_PERIOD != 0;
 constexpr bool CROSS_SCALAR_PERIOD_ENABLED =
@@ -1045,6 +1050,27 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(
     const GreaterTilingData &tiling,
     uint32_t batchRows)
 {
+    if (INT32_FLAT_MATERIALIZATION_ENABLED) {
+        // Flat materialization gives both input queues one row-pitched batch
+        // slot, then runs one Max/EQ chain over the complete UB rectangle.
+        // The six-stage INT32 lowering owns one int32 maximum tensor, two
+        // packed masks and four half tensors (ones, temporary, zero, final).
+        // Queue depth remains one; compiler UB reports remain authoritative.
+        const uint64_t flatElements =
+            static_cast<uint64_t>(tiling.tileLength) * batchRows;
+        const uint64_t flatInputBytes =
+            flatElements * sizeof(int32_t);
+        const uint64_t flatOutputBytes =
+            static_cast<uint64_t>(batchRows) *
+            AlignUp(tiling.tileLength, DATA_COPY_ALIGN_BYTES);
+        const uint64_t flatMaskBytes = AlignUp(
+            CeilDiv(flatElements, 8), DATA_COPY_ALIGN_BYTES);
+        const uint64_t flatHalfBytes =
+            flatElements * sizeof(uint16_t);
+        return 3 * flatInputBytes + flatOutputBytes +
+            2 * flatMaskBytes + 4 * flatHalfBytes;
+    }
+
     // Queue depth remains one.  The reused input owns one INT32 row; the
     // changing input and bool output each own one batchRows-row slot.
     // GreaterCompute<int32_t> additionally owns four packed masks, three

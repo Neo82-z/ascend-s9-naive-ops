@@ -273,9 +273,19 @@ def compare_scalar_ub_bytes(
 
 
 def int32_single_buffer_row_batch_ub_bytes(
-    tile_length: int, batch_rows: int
+    tile_length: int,
+    batch_rows: int,
+    flat_materialization: bool = False,
 ) -> int:
     """Mirror the exact Host UB budget for INT32 key-9 batching."""
+    if flat_materialization:
+        flat_elements = tile_length * batch_rows
+        flat_input = flat_elements * 4
+        flat_output = math.ceil(tile_length / 32) * 32 * batch_rows
+        flat_mask = math.ceil(math.ceil(flat_elements / 8) / 32) * 32
+        flat_half = flat_elements * 2
+        return 3 * flat_input + flat_output + 2 * flat_mask + 4 * flat_half
+
     input_row = tile_length * 4
     output_row = math.ceil(tile_length / 32) * 32
     mask = math.ceil(math.ceil(tile_length / 8) / 32) * 32
@@ -295,6 +305,7 @@ def choose_int32_reused_row_batch(
     dtype: str,
     enabled: bool,
     ub_bytes: int,
+    flat_materialization: bool = False,
 ) -> int:
     """Mirror the Host's period/core/UB-limited INT32 batch selection."""
     if (
@@ -317,7 +328,9 @@ def choose_int32_reused_row_batch(
     )
     if (
         maximum_rows < 2
-        or int32_single_buffer_row_batch_ub_bytes(tile_length, 2)
+        or int32_single_buffer_row_batch_ub_bytes(
+            tile_length, 2, flat_materialization
+        )
         > ub_bytes
     ):
         return 1
@@ -346,7 +359,9 @@ def choose_int32_reused_row_batch(
     while low <= high:
         middle = low + (high - low) // 2
         if (
-            int32_single_buffer_row_batch_ub_bytes(tile_length, middle)
+            int32_single_buffer_row_batch_ub_bytes(
+                tile_length, middle, flat_materialization
+            )
             <= ub_bytes
         ):
             selected = middle
@@ -744,6 +759,28 @@ class InnerRunModelTest(unittest.TestCase):
                 ),
                 30,
             )
+            self.assertEqual(
+                choose_int32_reused_row_batch(
+                    metadata,
+                    tile_length,
+                    block_count,
+                    "int32",
+                    True,
+                    platform_ub_bytes,
+                    flat_materialization=True,
+                ),
+                30,
+            )
+
+        # At the Case2-like 128-element row, the complete 30-row rectangle
+        # occupies only 81,600 bytes even after both input queues and the
+        # six-stage Max/EQ scratch are expanded to the flat count.
+        self.assertEqual(
+            int32_single_buffer_row_batch_ub_bytes(
+                128, 30, flat_materialization=True
+            ),
+            81600,
+        )
 
         fallback_cases = (
             ("disabled", reuse_self, "int32", False),
@@ -802,6 +839,20 @@ class InnerRunModelTest(unittest.TestCase):
                 platform_ub_bytes,
             ),
             4,
+        )
+        # Flat scratch grows with the complete rectangle, so the same 4096
+        # element tile admits two rows rather than the legacy row-wise four.
+        self.assertEqual(
+            choose_int32_reused_row_batch(
+                multi_segment,
+                multi_segment_tile,
+                multi_segment_blocks,
+                "int32",
+                True,
+                platform_ub_bytes,
+                flat_materialization=True,
+            ),
+            2,
         )
 
         self.assertEqual(
@@ -862,6 +913,20 @@ class InnerRunModelTest(unittest.TestCase):
                 "int32",
                 True,
                 int32_single_buffer_row_batch_ub_bytes(tile_length, 2) - 1,
+            ),
+            1,
+        )
+        self.assertEqual(
+            choose_int32_reused_row_batch(
+                reuse_self,
+                tile_length,
+                block_count,
+                "int32",
+                True,
+                int32_single_buffer_row_batch_ub_bytes(
+                    tile_length, 2, flat_materialization=True
+                ) - 1,
+                flat_materialization=True,
             ),
             1,
         )
