@@ -33,6 +33,7 @@ from operators.greater.pattern_model import (
     derive_inner_run,
     double_buffer_ub_bytes as inner_run_double_buffer_ub_bytes,
     inner_run_cursor_chunks,
+    int32_row_batch_ub_bytes as reported_int32_row_batch_ub_bytes,
 )
 
 INNER_RUN_REUSED_OTHER_DOUBLE_BUFFER_TILING_KEY = (
@@ -937,6 +938,72 @@ class InnerRunModelTest(unittest.TestCase):
             ),
             1,
         )
+
+    def test_int32_reporter_matches_host_mirror_across_layout_space(self) -> None:
+        platform_ub_bytes = 192 * 1024
+        for outer, period_rows, run_length in itertools.product(
+            (2, 4, 41, 80, 2024),
+            (2, 3, 8, 20, 30, 100),
+            (17, 100, 128, 1024, 3000, 4096, 9001),
+        ):
+            with self.subTest(
+                outer=outer,
+                period_rows=period_rows,
+                run_length=run_length,
+            ):
+                self_shape = (outer, period_rows, run_length)
+                other_shape = (outer, 1, run_length)
+                metadata = derive_inner_run(self_shape, other_shape)
+                assert metadata is not None
+                tile_length = choose_inner_run_tile_length(
+                    math.prod(metadata.output_shape),
+                    metadata.run_length,
+                    4,
+                )
+                block_count = choose_inner_run_block_count(
+                    metadata, tile_length, 40
+                )
+                expected = choose_int32_reused_row_batch(
+                    metadata,
+                    tile_length,
+                    block_count,
+                    "int32",
+                    True,
+                    platform_ub_bytes,
+                    ub_broadcast_flat=True,
+                )
+                report = build_pattern_report(
+                    self_shape,
+                    other_shape,
+                    "int32",
+                    int32_reused_row_batch_enabled=True,
+                    int32_ub_broadcast_flat_enabled=True,
+                    platform_ub_bytes=platform_ub_bytes,
+                )
+                analysis = report["int32_batch_analysis"]
+                assert analysis is not None
+                self.assertEqual(analysis["selected_batch_rows"], expected)
+                self.assertEqual(
+                    analysis["fast_path_rows"] + analysis["fallback_rows"],
+                    metadata.run_count,
+                )
+
+        for tile_length, batch_rows in itertools.product(
+            (64, 128, 256, 1024, 3000, 4096),
+            (1, 2, 3, 8, 30, 72),
+        ):
+            self.assertEqual(
+                reported_int32_row_batch_ub_bytes(
+                    tile_length,
+                    batch_rows,
+                    ub_broadcast_flat=True,
+                ),
+                int32_single_buffer_row_batch_ub_bytes(
+                    tile_length,
+                    batch_rows,
+                    ub_broadcast_flat=True,
+                ),
+            )
 
     def test_path_local_double_buffer_gate_and_ub_budget(self) -> None:
         forward = derive_inner_run(

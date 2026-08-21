@@ -839,6 +839,21 @@ flat + output/mask/half scratch”：`tileLength=128, batchRows=30` 为 `82,112 
 限制了实际 batchRows，或只有部分 period/chunk 满足 one-side-reused fast-path
 门槛；在拿到新的 Host policy 报告或可归因探针前，不把差距解释成 OJ 漂移。
 
+为把上述假设变成可计算问题，新增与 C++ Host 公式逐项对照的 INT32 batch
+coverage reporter。它同时输出四个独立上限（`periodRowCount`、
+`minRowsPerCore`、`DataCopyPad.blockCount`、UB）、最终 batchRows、core/period
+切分后的 fast/fallback 行覆盖、满 batch 行比例、平均实际 batch 和 slot 利用率。
+Device 规则也被纳入：全局 batchRows 大于 1 并不保证所有 chunk 都走新路径；
+core 边界产生的单行 period chunk 仍走普通 per-row leaf。
+
+`2024 x 30 x 100` 本地冠军类的模型结果为 `tile=128`、`period=30`、
+`minRowsPerCore=1518`、`UB cap=72`，故 period 是唯一 limiter，选择 batch 30；
+fast-path 行覆盖 100%，满 batch 行比例约 98.42%，平均实际 batch 约 29.53。
+192 KiB 下 UB cap 随 tile 增长迅速下降：tile `64/128/256/512/1024/2048/
+3008/4096` 分别最多容纳 `144/72/35/17/8/4/2/2` 行。因此隐藏 Case2 若
+run 较长（例如 tile 约 3008）会被硬限制为 batch 2，即使 period 和 core 行数
+都很大；这已成为解释 OJ 仅改善 3.54% 的首要可检验假设，而非既定结论。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

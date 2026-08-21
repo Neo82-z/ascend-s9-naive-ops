@@ -36,6 +36,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--batch-rows", type=int, choices=(1, 4, 8), default=8)
     parser.add_argument("--double-buffer", action="store_true")
     parser.add_argument("--cross-scalar-period", action="store_true")
+    parser.add_argument("--int32-row-batch", action="store_true")
+    parser.add_argument("--int32-ub-broadcast-flat", action="store_true")
+    parser.add_argument(
+        "--ub-kib",
+        type=int,
+        default=192,
+        help="platform UB capacity used by the Host model (default: 192)",
+    )
     parser.add_argument(
         "--format", choices=("json", "summary"), default="json"
     )
@@ -89,12 +97,43 @@ def print_summary(report: dict) -> None:
             f"{candidate['work_units_per_core_max']} "
             f"rejections={','.join(candidate['rejection_reasons']) or 'none'}"
         )
+    analysis = report["int32_batch_analysis"]
+    if analysis is not None:
+        print(
+            "int32_batch_selection="
+            f"tile:{analysis['tile_length']},"
+            f"period:{analysis['period_row_count']},"
+            f"min_rows_per_core:{analysis['min_rows_per_core']},"
+            f"ub_limit:{analysis['ub_limit_rows']},"
+            f"selected:{analysis['selected_batch_rows']},"
+            f"limiter:{'+'.join(analysis['limiting_factors']) or 'gate'},"
+            f"ub_bytes:{analysis['selected_ub_bytes']},"
+            f"ub_headroom:{analysis['ub_headroom_bytes']}"
+        )
+        print(
+            "int32_batch_coverage="
+            f"fast_rows:{analysis['fast_path_rows']},"
+            f"fallback_rows:{analysis['fallback_rows']},"
+            f"fast_ratio:{analysis['fast_path_row_ratio']:.6f},"
+            f"full_batch_ratio:{analysis['full_batch_row_ratio']:.6f},"
+            f"mean_batch:{analysis['average_actual_batch_rows']:.3f},"
+            f"slot_utilization:{analysis['batch_slot_utilization']:.6f},"
+            f"chunk_rows:{analysis['period_chunk_rows_min']}.."
+            f"{analysis['period_chunk_rows_max']},"
+            f"rejections:{','.join(analysis['gate_rejections']) or 'none'}"
+        )
 
 
 def main() -> int:
     args = parse_args()
     if args.cores <= 0:
         raise SystemExit("--cores must be positive")
+    if args.ub_kib < 0:
+        raise SystemExit("--ub-kib must be non-negative")
+    if args.int32_ub_broadcast_flat and not args.int32_row_batch:
+        raise SystemExit(
+            "--int32-ub-broadcast-flat requires --int32-row-batch"
+        )
     report = build_pattern_report(
         args.self_shape,
         args.other_shape,
@@ -103,6 +142,9 @@ def main() -> int:
         configured_batch_rows=args.batch_rows,
         double_buffer_enabled=args.double_buffer,
         cross_scalar_period_enabled=args.cross_scalar_period,
+        int32_reused_row_batch_enabled=args.int32_row_batch,
+        int32_ub_broadcast_flat_enabled=args.int32_ub_broadcast_flat,
+        platform_ub_bytes=args.ub_kib * 1024,
     )
     if args.format == "summary":
         print_summary(report)

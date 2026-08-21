@@ -381,6 +381,348 @@ def double_buffer_ub_bytes(
     )
 
 
+def int32_row_batch_ub_bytes(
+    tile_length: int,
+    batch_rows: int,
+    *,
+    ub_broadcast_flat: bool,
+) -> int:
+    """Mirror the Host source-level UB budget for INT32 key-9 batching."""
+    if tile_length <= 0 or batch_rows <= 0:
+        raise ValueError("tile_length and batch_rows must be positive")
+    if ub_broadcast_flat:
+        flat_elements = tile_length * batch_rows
+        reused_row_bytes = tile_length * 4
+        flat_input_bytes = flat_elements * 4
+        flat_output_bytes = _align_up(tile_length, 32) * batch_rows
+        flat_mask_bytes = _align_up(math.ceil(flat_elements / 8), 32)
+        flat_half_bytes = flat_elements * 2
+        return (
+            reused_row_bytes
+            + 3 * flat_input_bytes
+            + flat_output_bytes
+            + 2 * flat_mask_bytes
+            + 4 * flat_half_bytes
+        )
+
+    input_row_bytes = tile_length * 4
+    output_row_bytes = _align_up(tile_length, 32)
+    mask_bytes = _align_up(math.ceil(tile_length / 8), 32)
+    half_row_bytes = tile_length * 2
+    return (
+        (4 + batch_rows) * input_row_bytes
+        + batch_rows * output_row_bytes
+        + 4 * mask_bytes
+        + 5 * half_row_bytes
+    )
+
+
+def _int32_ub_limited_batch_rows(
+    tile_length: int,
+    ub_bytes: int,
+    *,
+    ub_broadcast_flat: bool,
+) -> int:
+    """Return the independent UB cap before period/core limits are applied."""
+    if tile_length <= 0 or ub_bytes <= 0:
+        return 1
+    low = 2
+    high = 0xFFFF
+    selected = 1
+    while low <= high:
+        middle = low + (high - low) // 2
+        if int32_row_batch_ub_bytes(
+            tile_length,
+            middle,
+            ub_broadcast_flat=ub_broadcast_flat,
+        ) <= ub_bytes:
+            selected = middle
+            low = middle + 1
+        else:
+            high = middle - 1
+    return selected
+
+
+def analyze_int32_reused_row_batch(
+    metadata: RunMetadata,
+    tile_length: int,
+    block_count: int,
+    dtype: str,
+    *,
+    enabled: bool,
+    ub_bytes: int,
+    ub_broadcast_flat: bool,
+) -> dict[str, Any]:
+    """Explain Host selection and Device fast-path coverage for one layout.
+
+    The selected batch size is global tiling metadata.  Device scheduling can
+    still split a core range at a period boundary; a one-row period chunk uses
+    the ordinary reused-row executor even when the selected batch is larger.
+    This report therefore separates the Host resource caps from the actual
+    per-core chunk and batch geometry.
+    """
+    gate_rejections: list[str] = []
+    if not enabled:
+        gate_rejections.append("feature-disabled")
+    if dtype != "int32":
+        gate_rejections.append("dtype-not-int32")
+    if block_count <= 0:
+        gate_rejections.append("invalid-block-dim")
+    if (
+        metadata.self_mode != CONTIGUOUS
+        or metadata.other_mode != CONTIGUOUS
+    ):
+        gate_rejections.append("run-mode-not-contiguous-contiguous")
+
+    reuse_self = metadata.self_step == 0 and metadata.other_step != 0
+    reuse_other = metadata.other_step == 0 and metadata.self_step != 0
+    if reuse_self == reuse_other:
+        gate_rejections.append("exactly-one-row-reuse-required")
+    reused_side = "self" if reuse_self else "other" if reuse_other else None
+    changing_step = (
+        metadata.other_step
+        if reuse_self
+        else metadata.self_step if reuse_other else 0
+    )
+    if reused_side is not None and changing_step < metadata.run_length:
+        gate_rejections.append("overlapping-changing-rows")
+
+    shortest_segment = 0
+    if tile_length > 0:
+        tail_length = metadata.run_length % tile_length
+        shortest_segment = (
+            min(metadata.run_length, tile_length)
+            if tail_length == 0
+            else tail_length
+        )
+    if reused_side is not None and shortest_segment > 0:
+        maximum_source_gap_bytes = (
+            changing_step - shortest_segment
+        ) * 4
+        maximum_output_gap_elements = (
+            metadata.run_length - shortest_segment
+        )
+        if maximum_source_gap_bytes > 0xFFFFFFFF:
+            gate_rejections.append("source-gap-overflow")
+        if maximum_output_gap_elements > 0xFFFFFFFF:
+            gate_rejections.append("output-gap-overflow")
+    else:
+        maximum_source_gap_bytes = 0
+        maximum_output_gap_elements = 0
+
+    minimum_rows_per_core = (
+        metadata.run_count // block_count if block_count > 0 else 0
+    )
+    maximum_rows_per_core = (
+        math.ceil(metadata.run_count / block_count) if block_count > 0 else 0
+    )
+    period_limit_rows = metadata.period_rows
+    core_limit_rows = minimum_rows_per_core
+    data_copy_limit_rows = 0xFFFF
+    semantic_limit_rows = min(
+        period_limit_rows,
+        core_limit_rows,
+        data_copy_limit_rows,
+    )
+    ub_limit_rows = _int32_ub_limited_batch_rows(
+        tile_length,
+        ub_bytes,
+        ub_broadcast_flat=ub_broadcast_flat,
+    )
+    if ub_bytes <= 0:
+        gate_rejections.append("ub-unavailable")
+    if semantic_limit_rows < 2:
+        gate_rejections.append("period-or-core-limit-below-two")
+    if ub_limit_rows < 2:
+        gate_rejections.append("ub-cannot-fit-two-rows")
+
+    selected_batch_rows = 1
+    if not gate_rejections:
+        selected_batch_rows = min(semantic_limit_rows, ub_limit_rows)
+
+    limiting_factors: list[str] = []
+    if selected_batch_rows > 1:
+        if period_limit_rows == selected_batch_rows:
+            limiting_factors.append("periodRowCount")
+        if core_limit_rows == selected_batch_rows:
+            limiting_factors.append("minRowsPerCore")
+        if data_copy_limit_rows == selected_batch_rows:
+            limiting_factors.append("DataCopyPad.blockCount")
+        if ub_limit_rows == selected_batch_rows:
+            limiting_factors.append("UB")
+
+    segment_count = (
+        math.ceil(metadata.run_length / tile_length) if tile_length else 0
+    )
+    period_chunk_sizes: list[int] = []
+    fast_path_rows = 0
+    fallback_rows = 0
+    fast_path_chunks = 0
+    fallback_chunks = 0
+    fast_batch_sizes: list[int] = []
+    full_batch_rows = 0
+    partial_batch_rows = 0
+    singleton_fast_batch_rows = 0
+    core_fast_path_rows: list[int] = []
+    core_fast_path_batches: list[int] = []
+    core_work_units: list[int] = []
+
+    if block_count > 0:
+        for block_index in range(block_count):
+            row_begin, row_end = core_row_range(
+                metadata.run_count, block_count, block_index
+            )
+            core_fast_rows = 0
+            core_batches = 0
+            core_fallback_rows = 0
+            while row_begin < row_end:
+                row_in_period = row_begin % metadata.period_rows
+                chunk_rows = min(
+                    row_end - row_begin,
+                    metadata.period_rows - row_in_period,
+                )
+                period_chunk_sizes.append(chunk_rows)
+                if selected_batch_rows > 1 and chunk_rows > 1:
+                    fast_path_chunks += 1
+                    fast_path_rows += chunk_rows
+                    core_fast_rows += chunk_rows
+                    completed_rows = 0
+                    while completed_rows < chunk_rows:
+                        current_rows = min(
+                            selected_batch_rows,
+                            chunk_rows - completed_rows,
+                        )
+                        fast_batch_sizes.append(current_rows)
+                        core_batches += 1
+                        if current_rows == selected_batch_rows:
+                            full_batch_rows += current_rows
+                        else:
+                            partial_batch_rows += current_rows
+                        if current_rows == 1:
+                            singleton_fast_batch_rows += 1
+                        completed_rows += current_rows
+                else:
+                    fallback_chunks += 1
+                    fallback_rows += chunk_rows
+                    core_fallback_rows += chunk_rows
+                row_begin += chunk_rows
+            core_fast_path_rows.append(core_fast_rows)
+            core_fast_path_batches.append(core_batches)
+            core_work_units.append(
+                (core_batches + core_fallback_rows) * segment_count
+            )
+
+    fast_batch_count = len(fast_batch_sizes)
+    total_rows = metadata.run_count
+    routed_rows = fast_path_rows + fallback_rows
+    if routed_rows != total_rows:
+        raise AssertionError("INT32 batch coverage does not match run_count")
+    fast_path_row_ratio = (
+        fast_path_rows / total_rows if total_rows else 0.0
+    )
+    full_batch_row_ratio = (
+        full_batch_rows / total_rows if total_rows else 0.0
+    )
+    average_actual_batch_rows = (
+        fast_path_rows / fast_batch_count if fast_batch_count else 0.0
+    )
+    batch_slot_utilization = (
+        fast_path_rows / (fast_batch_count * selected_batch_rows)
+        if fast_batch_count and selected_batch_rows > 0
+        else 0.0
+    )
+    # One fast period chunk loads the reused row once; each batch loads the
+    # changing rectangle and writes one output rectangle. Singleton chunks use
+    # the ordinary reused-row executor. Multiply calls by segment count because
+    # every run segment repeats the same row/chunk geometry.
+    fast_mte2_calls = (fast_path_chunks + fast_batch_count) * segment_count
+    fallback_mte2_calls = (
+        fallback_chunks + fallback_rows
+    ) * segment_count
+    mte3_calls = (fast_batch_count + fallback_rows) * segment_count
+    broadcast_calls = (
+        fast_batch_count * segment_count if ub_broadcast_flat else 0
+    )
+    six_stage_chains = (
+        (
+            fast_batch_count
+            if ub_broadcast_flat
+            else fast_path_rows
+        )
+        + fallback_rows
+    ) * segment_count
+
+    selected_ub_bytes = int32_row_batch_ub_bytes(
+        tile_length,
+        selected_batch_rows,
+        ub_broadcast_flat=ub_broadcast_flat,
+    ) if tile_length > 0 else 0
+    return {
+        "eligible": not gate_rejections,
+        "fast_path_enabled": selected_batch_rows > 1,
+        "gate_rejections": gate_rejections,
+        "reused_side": reused_side,
+        "changing_side": (
+            "other" if reused_side == "self"
+            else "self" if reused_side == "other"
+            else None
+        ),
+        "tile_length": tile_length,
+        "segment_count": segment_count,
+        "period_row_count": metadata.period_rows,
+        "row_count": metadata.run_count,
+        "block_dim": block_count,
+        "min_rows_per_core": minimum_rows_per_core,
+        "max_rows_per_core": maximum_rows_per_core,
+        "period_limit_rows": period_limit_rows,
+        "core_limit_rows": core_limit_rows,
+        "data_copy_limit_rows": data_copy_limit_rows,
+        "semantic_limit_rows": semantic_limit_rows,
+        "ub_limit_rows": ub_limit_rows,
+        "selected_batch_rows": selected_batch_rows,
+        "limiting_factors": limiting_factors,
+        "platform_ub_bytes": ub_bytes,
+        "selected_ub_bytes": selected_ub_bytes,
+        "ub_headroom_bytes": ub_bytes - selected_ub_bytes,
+        "maximum_source_gap_bytes": maximum_source_gap_bytes,
+        "maximum_output_gap_elements": maximum_output_gap_elements,
+        "period_chunk_count": len(period_chunk_sizes),
+        "period_chunk_rows_min": min(period_chunk_sizes, default=0),
+        "period_chunk_rows_max": max(period_chunk_sizes, default=0),
+        "fast_path_chunk_count": fast_path_chunks,
+        "fallback_chunk_count": fallback_chunks,
+        "fast_path_rows": fast_path_rows,
+        "fallback_rows": fallback_rows,
+        "fast_path_row_ratio": fast_path_row_ratio,
+        "fast_batch_count": fast_batch_count,
+        "full_batch_rows": full_batch_rows,
+        "partial_batch_rows": partial_batch_rows,
+        "singleton_fast_batch_rows": singleton_fast_batch_rows,
+        "full_batch_row_ratio": full_batch_row_ratio,
+        "actual_batch_rows_min": min(fast_batch_sizes, default=0),
+        "actual_batch_rows_max": max(fast_batch_sizes, default=0),
+        "average_actual_batch_rows": average_actual_batch_rows,
+        "batch_slot_utilization": batch_slot_utilization,
+        "core_fast_path_rows_min": min(core_fast_path_rows, default=0),
+        "core_fast_path_rows_max": max(core_fast_path_rows, default=0),
+        "core_fast_path_batches_min": min(
+            core_fast_path_batches, default=0
+        ),
+        "core_fast_path_batches_max": max(
+            core_fast_path_batches, default=0
+        ),
+        "work_units": sum(core_work_units),
+        "work_units_per_core_min": min(core_work_units, default=0),
+        "work_units_per_core_max": max(core_work_units, default=0),
+        "estimated_fast_mte2_calls": fast_mte2_calls,
+        "estimated_fallback_mte2_calls": fallback_mte2_calls,
+        "estimated_mte3_calls": mte3_calls,
+        "estimated_ub_broadcast_calls": broadcast_calls,
+        "estimated_six_stage_chains": six_stage_chains,
+        "estimate_scope": "Host selection plus source-level Device calls",
+    }
+
+
 def choose_pipelined_batch_rows(
     metadata: RunMetadata,
     tile_length: int,
@@ -990,11 +1332,23 @@ def build_pattern_report(
     configured_batch_rows: int = 8,
     double_buffer_enabled: bool = False,
     cross_scalar_period_enabled: bool = False,
+    int32_reused_row_batch_enabled: bool = False,
+    int32_ub_broadcast_flat_enabled: bool = False,
+    platform_ub_bytes: int = 192 * 1024,
 ) -> dict[str, Any]:
     if dtype not in DTYPE_BYTES:
         raise ValueError(f"unsupported dtype: {dtype}")
     if configured_batch_rows not in (1, 4, 8):
         raise ValueError("configured_batch_rows must be 1, 4, or 8")
+    if platform_ub_bytes < 0:
+        raise ValueError("platform_ub_bytes must be non-negative")
+    if (
+        int32_ub_broadcast_flat_enabled
+        and not int32_reused_row_batch_enabled
+    ):
+        raise ValueError(
+            "INT32 UB-broadcast flat mode requires reused-row batching"
+        )
 
     type_size = DTYPE_BYTES[dtype]
     output, self_stride, other_stride = broadcast_metadata(
@@ -1181,6 +1535,22 @@ def build_pattern_report(
             selected_batch_rows = metadata.period_rows
             block_count = candidate_core_count
 
+    int32_batch_analysis = None
+    if metadata is not None and pattern == "inner-run":
+        int32_batch_analysis = analyze_int32_reused_row_batch(
+            metadata,
+            tile_length,
+            block_count,
+            dtype,
+            enabled=int32_reused_row_batch_enabled,
+            ub_bytes=platform_ub_bytes,
+            ub_broadcast_flat=int32_ub_broadcast_flat_enabled,
+        )
+        if int32_batch_analysis["fast_path_enabled"]:
+            selected_batch_rows = int32_batch_analysis[
+                "selected_batch_rows"
+            ]
+
     raw_rank = max(len(self_shape), len(other_shape))
     current_cpp_rank_supported = raw_rank <= MAX_DIMS
     current_key = key if current_cpp_rank_supported else None
@@ -1195,6 +1565,55 @@ def build_pattern_report(
         type_size=type_size,
         metadata=metadata,
     )
+    if (
+        current_cost is not None
+        and int32_batch_analysis is not None
+        and int32_batch_analysis["fast_path_enabled"]
+    ):
+        analysis = int32_batch_analysis
+        reused_loads = (
+            analysis["fast_path_chunk_count"]
+            + analysis["fallback_rows"]
+        )
+        current_cost.update(
+            {
+                "policy": (
+                    "INT32_UB_BROADCAST_FLAT"
+                    if int32_ub_broadcast_flat_enabled
+                    else "INT32_REUSED_ROW_BATCH"
+                ),
+                "mte2_calls": (
+                    analysis["estimated_fast_mte2_calls"]
+                    + analysis["estimated_fallback_mte2_calls"]
+                ),
+                "vector_calls": (
+                    analysis["estimated_ub_broadcast_calls"]
+                    + 6 * analysis["estimated_six_stage_chains"]
+                ),
+                "mte3_calls": analysis["estimated_mte3_calls"],
+                "mte2_bytes": (
+                    total + reused_loads * metadata.run_length
+                ) * type_size,
+                "mte3_bytes": total,
+                "work_units": analysis["work_units"],
+                "work_units_per_core_min": analysis[
+                    "work_units_per_core_min"
+                ],
+                "work_units_per_core_max": analysis[
+                    "work_units_per_core_max"
+                ],
+                "estimated_issue_count": (
+                    analysis["estimated_fast_mte2_calls"]
+                    + analysis["estimated_fallback_mte2_calls"]
+                    + analysis["estimated_ub_broadcast_calls"]
+                    + 6 * analysis["estimated_six_stage_chains"]
+                    + analysis["estimated_mte3_calls"]
+                ),
+                "estimate_scope": (
+                    "INT32 source-level API calls including six-stage chains"
+                ),
+            }
+        )
     materialized_candidates = _materialized_period_candidates(
         runs,
         total=total,
@@ -1224,7 +1643,11 @@ def build_pattern_report(
     if selected_candidate is not None:
         candidate_policy = selected_candidate["policy"]
     elif current_cpp_rank_supported:
-        candidate_policy = _current_policy_name(current_key)
+        candidate_policy = (
+            current_cost["policy"]
+            if current_cost is not None
+            else _current_policy_name(current_key)
+        )
     else:
         candidate_policy = f"FUTURE_NORMALIZED_{_current_policy_name(key)}"
 
@@ -1246,7 +1669,11 @@ def build_pattern_report(
         "pattern": pattern,
         "tiling_key": current_key,
         "current_cpp_rank_supported": current_cpp_rank_supported,
-        "current_policy": _current_policy_name(current_key),
+        "current_policy": (
+            current_cost["policy"]
+            if current_cost is not None
+            else _current_policy_name(current_key)
+        ),
         "candidate_policy": candidate_policy,
         "current_cost": current_cost,
         "candidate_costs": materialized_candidates,
@@ -1257,6 +1684,7 @@ def build_pattern_report(
         "batch_rows": selected_batch_rows,
         "double_buffer_rejections": double_buffer_rejections,
         "cross_scalar_period_rejections": cross_scalar_period_rejections,
+        "int32_batch_analysis": int32_batch_analysis,
     }
     if metadata is not None:
         core_rows = [

@@ -9,6 +9,108 @@ from operators.greater.pattern_model import build_pattern_report
 
 
 class PatternModelTests(unittest.TestCase):
+    def test_int32_ub_broadcast_report_explains_case2_like_batch(self) -> None:
+        row_wise = build_pattern_report(
+            (2024, 30, 100),
+            (2024, 1, 100),
+            "int32",
+            int32_reused_row_batch_enabled=True,
+            platform_ub_bytes=192 * 1024,
+        )["int32_batch_analysis"]
+        report = build_pattern_report(
+            (2024, 30, 100),
+            (2024, 1, 100),
+            "int32",
+            int32_reused_row_batch_enabled=True,
+            int32_ub_broadcast_flat_enabled=True,
+            platform_ub_bytes=192 * 1024,
+        )
+
+        analysis = report["int32_batch_analysis"]
+        self.assertIsNotNone(analysis)
+        assert analysis is not None and row_wise is not None
+        self.assertEqual(report["tiling_key"], 9)
+        self.assertEqual(report["current_policy"],
+                         "INT32_UB_BROADCAST_FLAT")
+        self.assertEqual(analysis["tile_length"], 128)
+        self.assertEqual(analysis["period_row_count"], 30)
+        self.assertEqual(analysis["min_rows_per_core"], 1518)
+        self.assertEqual(analysis["ub_limit_rows"], 72)
+        self.assertEqual(analysis["selected_batch_rows"], 30)
+        self.assertEqual(analysis["limiting_factors"], ["periodRowCount"])
+        self.assertEqual(analysis["selected_ub_bytes"], 82112)
+        self.assertEqual(analysis["fast_path_row_ratio"], 1.0)
+        self.assertGreater(analysis["full_batch_row_ratio"], 0.98)
+        self.assertEqual(analysis["fallback_rows"], 0)
+        self.assertEqual(row_wise["estimated_six_stage_chains"], 60720)
+        self.assertEqual(analysis["estimated_six_stage_chains"], 2056)
+
+    def test_int32_ub_broadcast_report_identifies_ub_limited_batch(self) -> None:
+        report = build_pattern_report(
+            (80, 8, 9001),
+            (80, 1, 9001),
+            "int32",
+            int32_reused_row_batch_enabled=True,
+            int32_ub_broadcast_flat_enabled=True,
+            platform_ub_bytes=192 * 1024,
+        )
+
+        analysis = report["int32_batch_analysis"]
+        assert analysis is not None
+        self.assertEqual(report["tile_length"], 4096)
+        self.assertEqual(analysis["segment_count"], 3)
+        self.assertEqual(analysis["ub_limit_rows"], 2)
+        self.assertEqual(analysis["selected_batch_rows"], 2)
+        self.assertEqual(analysis["limiting_factors"], ["UB"])
+        self.assertGreater(analysis["fast_path_row_ratio"], 0.99)
+
+    def test_int32_report_exposes_core_limited_and_singleton_chunks(self) -> None:
+        core_limited = build_pattern_report(
+            (4, 20, 100),
+            (4, 1, 100),
+            "int32",
+            int32_reused_row_batch_enabled=True,
+            int32_ub_broadcast_flat_enabled=True,
+        )["int32_batch_analysis"]
+        assert core_limited is not None
+        self.assertEqual(core_limited["min_rows_per_core"], 2)
+        self.assertEqual(core_limited["selected_batch_rows"], 2)
+        self.assertEqual(core_limited["limiting_factors"], ["minRowsPerCore"])
+
+        split = build_pattern_report(
+            (41, 3, 100),
+            (41, 1, 100),
+            "int32",
+            int32_reused_row_batch_enabled=True,
+            int32_ub_broadcast_flat_enabled=True,
+        )["int32_batch_analysis"]
+        assert split is not None
+        self.assertEqual(split["selected_batch_rows"], 3)
+        self.assertGreater(split["fallback_rows"], 0)
+        self.assertLess(split["fast_path_row_ratio"], 1.0)
+        self.assertEqual(
+            split["fast_path_rows"] + split["fallback_rows"],
+            split["row_count"],
+        )
+
+    def test_int32_batch_report_is_operand_symmetric(self) -> None:
+        common = {
+            "int32_reused_row_batch_enabled": True,
+            "int32_ub_broadcast_flat_enabled": True,
+        }
+        reuse_other = build_pattern_report(
+            (2024, 30, 100), (2024, 1, 100), "int32", **common
+        )["int32_batch_analysis"]
+        reuse_self = build_pattern_report(
+            (2024, 1, 100), (2024, 30, 100), "int32", **common
+        )["int32_batch_analysis"]
+        assert reuse_other is not None and reuse_self is not None
+        ignored = {"reused_side", "changing_side"}
+        self.assertEqual(
+            {k: v for k, v in reuse_other.items() if k not in ignored},
+            {k: v for k, v in reuse_self.items() if k not in ignored},
+        )
+
     def test_cross_period_self_scalar_isolated_from_key9(self) -> None:
         baseline = build_pattern_report(
             (2024, 30, 1),
