@@ -16,14 +16,47 @@ from operators.greater.shadow_planner import (
     ROW_EXECUTOR,
     ShadowPolicy,
     UB_FLAT_EXECUTOR,
+    _period_chunk_histogram,
     analyze_int32_shadow_layout,
     evaluate_shadow_policy,
     shadow_tile_candidates,
 )
-from operators.greater.pattern_model import derive_inner_run
+from operators.greater.pattern_model import (
+    derive_inner_run,
+    inner_run_cursor_chunks,
+)
 
 
 class ShadowPlannerTests(unittest.TestCase):
+    def test_period_chunk_histogram_matches_exact_cursor_chunks(self) -> None:
+        generator = random.Random(910)
+        for _ in range(500):
+            period_rows = generator.randint(2, 128)
+            outer_rows = generator.randint(1, 128)
+            total_rows = outer_rows * period_rows
+            row_begin = generator.randint(0, total_rows)
+            row_end = generator.randint(row_begin, total_rows)
+            metadata = derive_inner_run(
+                (outer_rows, period_rows, 64),
+                (outer_rows, 1, 64),
+            )
+            assert metadata is not None
+
+            exact: dict[int, int] = {}
+            for chunk in inner_run_cursor_chunks(
+                metadata, row_begin, row_end
+            ):
+                exact[chunk.row_count] = (
+                    exact.get(chunk.row_count, 0) + 1
+                )
+
+            self.assertEqual(
+                _period_chunk_histogram(
+                    row_begin, row_end, period_rows
+                ),
+                exact,
+            )
+
     def test_tile_space_is_finite_and_keeps_semantic_boundaries(self) -> None:
         self.assertEqual(shadow_tile_candidates(100), (64, 128))
         self.assertEqual(

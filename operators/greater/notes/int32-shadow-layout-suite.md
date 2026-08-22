@@ -64,6 +64,10 @@ python3 scripts/report-greater-shadow-layout-suite.py \
   --ub-kib 192
 ```
 
+报告器只在 Host CPU 上运行，不访问 NPU。period/core 覆盖采用每核 chunk 尺寸
+直方图和闭式 batch 计数，不按真实行数逐 batch 模拟；默认每完成 100 个 layout
+向标准错误输出一条 `shadow_progress`，因此长 suite 也能看到存活状态。
+
 输出：
 
 - `shadow-layouts.csv`：每个 layout 的当前 policy 与风险维度；

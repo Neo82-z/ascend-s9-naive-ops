@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from functools import reduce
 from typing import Any, Iterable
 
 from operators.greater.pattern_model import (
@@ -25,7 +24,6 @@ from operators.greater.pattern_model import (
     choose_tile_length,
     core_row_range,
     derive_inner_run,
-    inner_run_cursor_chunks,
     int32_row_batch_ub_bytes,
 )
 
@@ -83,6 +81,39 @@ def _divisors(value: int) -> tuple[int, ...]:
         if paired != divisor:
             high.append(paired)
     return tuple(low + list(reversed(high)))
+
+
+def _period_chunk_histogram(
+    row_begin: int,
+    row_end: int,
+    period_rows: int,
+) -> dict[int, int]:
+    """Count period-bounded chunk sizes in O(1) for one core range."""
+    if not 0 <= row_begin <= row_end:
+        raise ValueError("invalid row range")
+    if period_rows <= 0:
+        raise ValueError("period_rows must be positive")
+    if row_begin == row_end:
+        return {}
+
+    histogram: dict[int, int] = {}
+    first_rows = min(
+        row_end - row_begin,
+        period_rows - (row_begin % period_rows),
+    )
+    histogram[first_rows] = 1
+    row_begin += first_rows
+    if row_begin == row_end:
+        return histogram
+
+    full_periods, tail_rows = divmod(row_end - row_begin, period_rows)
+    if full_periods:
+        histogram[period_rows] = (
+            histogram.get(period_rows, 0) + full_periods
+        )
+    if tail_rows:
+        histogram[tail_rows] = histogram.get(tail_rows, 0) + 1
+    return histogram
 
 
 def _ub_limited_rows(
@@ -177,18 +208,17 @@ def _batch_candidates(
     if period_divisors:
         values.add(period_divisors[-1])
 
-    chunk_sizes: list[int] = []
+    common_chunk_size = 0
     for block_index in range(block_dim):
         row_begin, row_end = core_row_range(
             metadata.run_count, block_dim, block_index
         )
-        chunk_sizes.extend(
-            chunk.row_count
-            for chunk in inner_run_cursor_chunks(
-                metadata, row_begin, row_end
+        for chunk_rows in _period_chunk_histogram(
+            row_begin, row_end, metadata.period_rows
+        ):
+            common_chunk_size = math.gcd(
+                common_chunk_size, chunk_rows
             )
-        )
-    common_chunk_size = reduce(math.gcd, chunk_sizes, 0)
     common_divisors = [
         value for value in _divisors(common_chunk_size)
         if 2 <= value <= maximum
@@ -311,8 +341,8 @@ def evaluate_shadow_policy(
     core_fallback_rows: list[int] = []
     core_batch_counts: list[int] = []
     core_work_units: list[int] = []
-    chunk_sizes: list[int] = []
-    actual_batch_sizes: list[int] = []
+    actual_batch_rows_min: int | None = None
+    actual_batch_rows_max = 0
     full_batch_rows = 0
     partial_batch_rows = 0
 
@@ -320,35 +350,50 @@ def evaluate_shadow_policy(
         row_begin, row_end = core_row_range(
             metadata.run_count, policy.block_dim, block_index
         )
-        chunks = inner_run_cursor_chunks(metadata, row_begin, row_end)
-        core_chunk_counts.append(len(chunks))
-        core_singleton_count = 0
+        chunk_histogram = _period_chunk_histogram(
+            row_begin, row_end, metadata.period_rows
+        )
+        core_chunk_counts.append(sum(chunk_histogram.values()))
+        core_singleton_count = chunk_histogram.get(1, 0)
         core_fast = 0
         core_fallback = 0
         core_batches = 0
-        for chunk in chunks:
-            chunk_sizes.append(chunk.row_count)
-            if chunk.row_count == 1:
-                core_singleton_count += 1
+        for chunk_rows, chunk_frequency in chunk_histogram.items():
             if policy.executor == ROW_EXECUTOR:
                 continue
-            if chunk.row_count == 1:
-                core_fallback += 1
+            if chunk_rows == 1:
+                core_fallback += chunk_frequency
                 continue
-            core_fast += chunk.row_count
-            completed_rows = 0
-            while completed_rows < chunk.row_count:
-                current_rows = min(
-                    policy.batch_rows,
-                    chunk.row_count - completed_rows,
+            core_fast += chunk_rows * chunk_frequency
+            full_batches, tail_rows = divmod(
+                chunk_rows, policy.batch_rows
+            )
+            batches_per_chunk = full_batches + int(tail_rows != 0)
+            core_batches += batches_per_chunk * chunk_frequency
+            full_batch_rows += (
+                full_batches
+                * policy.batch_rows
+                * chunk_frequency
+            )
+            partial_batch_rows += tail_rows * chunk_frequency
+            if full_batches:
+                actual_batch_rows_min = (
+                    policy.batch_rows
+                    if actual_batch_rows_min is None
+                    else min(actual_batch_rows_min, policy.batch_rows)
                 )
-                actual_batch_sizes.append(current_rows)
-                core_batches += 1
-                if current_rows == policy.batch_rows:
-                    full_batch_rows += current_rows
-                else:
-                    partial_batch_rows += current_rows
-                completed_rows += current_rows
+                actual_batch_rows_max = max(
+                    actual_batch_rows_max, policy.batch_rows
+                )
+            if tail_rows:
+                actual_batch_rows_min = (
+                    tail_rows
+                    if actual_batch_rows_min is None
+                    else min(actual_batch_rows_min, tail_rows)
+                )
+                actual_batch_rows_max = max(
+                    actual_batch_rows_max, tail_rows
+                )
         core_singletons.append(core_singleton_count)
         core_fast_rows.append(core_fast)
         core_fallback_rows.append(core_fallback)
@@ -472,8 +517,8 @@ def evaluate_shadow_policy(
             "unused_batch_slot_elements": (
                 unused_batch_slots * metadata.run_length
             ),
-            "actual_batch_rows_min": min(actual_batch_sizes, default=0),
-            "actual_batch_rows_max": max(actual_batch_sizes, default=0),
+            "actual_batch_rows_min": actual_batch_rows_min or 0,
+            "actual_batch_rows_max": actual_batch_rows_max,
             "coverage_exact": (
                 policy.executor == ROW_EXECUTOR
                 or fast_rows + fallback_rows == row_count
@@ -721,4 +766,3 @@ def analyze_int32_shadow_layout(
         }
     )
     return result
-

@@ -7,6 +7,7 @@ import argparse
 import csv
 import json
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 from typing import Any, Callable
@@ -60,6 +61,12 @@ def parse_args() -> argparse.Namespace:
         default="both",
     )
     parser.add_argument("--top", type=int, default=12)
+    parser.add_argument(
+        "--progress-every",
+        type=int,
+        default=100,
+        help="print Host-side progress every N layouts; zero disables it",
+    )
     parser.add_argument(
         "--max-numel",
         type=int,
@@ -296,6 +303,8 @@ def main() -> int:
         raise SystemExit("--ub-kib must be positive")
     if args.top <= 0:
         raise SystemExit("--top must be positive")
+    if args.progress_every < 0:
+        raise SystemExit("--progress-every must be non-negative")
     if args.max_numel < 0:
         raise SystemExit("--max-numel must be non-negative")
     args.output_dir.mkdir(parents=True, exist_ok=False)
@@ -308,6 +317,7 @@ def main() -> int:
     layout_rows: list[dict[str, Any]] = []
     candidate_rows: list[dict[str, Any]] = []
     reports: list[dict[str, Any]] = []
+    started_at = time.monotonic()
     for orientation in orientations:
         for outer in args.outer_values:
             for period in args.period_values:
@@ -351,6 +361,19 @@ def main() -> int:
                         "layout_id": layout_id,
                         "report": compact_report,
                     })
+                    if (
+                        args.progress_every
+                        and len(layout_rows) % args.progress_every == 0
+                    ):
+                        elapsed = time.monotonic() - started_at
+                        print(
+                            "shadow_progress "
+                            f"layouts={len(layout_rows)} "
+                            f"candidates={len(candidate_rows)} "
+                            f"elapsed_s={elapsed:.2f}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
 
     layout_csv = args.output_dir / "shadow-layouts.csv"
     candidate_csv = args.output_dir / "shadow-candidates.csv"

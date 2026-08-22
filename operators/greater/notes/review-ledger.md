@@ -908,6 +908,14 @@ MTE3 与 six-stage chains 从 960 降至 800（-16.67%），峰值 UB 从 190464
 声明；生产 tiling 与 kernel 未修改。详细边界、字段和止损门禁见
 [`int32-shadow-layout-suite.md`](int32-shadow-layout-suite.md)。
 
+首版默认 suite 在服务器表现为长时间无输出，用户中断栈停在逐 batch 循环；
+这不是 NPU 卡死，而是 Host Python 对每个候选按真实 chunk 行数反复模拟。
+报告器现改为每核 period-chunk 尺寸直方图与 `divmod` 闭式 batch 计数，并默认
+每 100 个 layout 输出进度。500 组随机 core 子区间验证直方图与原 mixed-radix
+cursor 精确枚举等价；完整 1152-layout 结果的 960 eligible、25414 candidates、
+82 dominated 和全部风险计数保持不变，本地运行时间约 3.7 秒。该修复仍只影响
+分析基础设施，不修改生产 Host/Kernel。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
