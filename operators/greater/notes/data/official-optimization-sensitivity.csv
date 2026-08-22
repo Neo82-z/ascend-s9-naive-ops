@@ -1,0 +1,10 @@
+stage,implementation_commit,transformation,case1_us,case2_us,case3_us,case4_us,case5_us,total_us,evidence_note
+v2,67b07f4,multicore baseline and initial broadcast classification,4.1000,151168.4105,14986.3495,74.5220,196.1540,166429.5360,frozen official result
+v3,163459b,key8 unaligned repeat fast path,4.5920,148738.0800,14809.1400,78.9000,202.8400,163833.5520,frozen official result
+v5,ec591f2,exact INT32 vector plus 2D INNER_RUN era,5.4720,1346.5000,77.7480,79.5680,204.1120,1713.4000,historical official result used by audited v7 comparison
+v7,a1efd1c,INNER_RUN tile cap real compute length and CompareScalar,3.6500,881.3700,58.0400,77.4500,193.6300,1214.1400,source RUN and archive audited
+period-tile,0c9e59a,period-tile executor refactor,5.5800,829.6320,58.2880,80.0920,204.5880,1178.1800,official result recorded in review ledger
+period-policies,5776180,key14-19 materialized and cross-scalar policies,4.1300,827.9100,55.0600,76.2600,192.9600,1156.3200,official result recorded in review ledger
+int32-dynamic-batch,27eec9f,dynamic INT32 reused-row batching,5.7280,589.3600,58.6520,79.2840,203.5280,936.5520,official result supplied with packaged commit
+int32-six-stage,6361872,six-stage signed Max and equality lowering,4.1500,445.0690,56.1710,75.2515,195.9540,776.5955,repeated official result for restored six-stage implementation
+int32-ub-broadcast,7c782bc,UB Broadcast plus one flat INT32 compute chain,4.1500,429.2990,54.7210,74.1510,195.6640,757.9850,current audited OJ golden result

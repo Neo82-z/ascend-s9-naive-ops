@@ -7,6 +7,9 @@
 #ifndef CONFIG_INT32_UB_BROADCAST
 #define CONFIG_INT32_UB_BROADCAST 0
 #endif
+#ifndef CONFIG_DTYPE_FINGERPRINT
+#define CONFIG_DTYPE_FINGERPRINT 0
+#endif
 
 namespace device {
 
@@ -21,6 +24,16 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
+constexpr bool USE_DTYPE_FINGERPRINT = CONFIG_DTYPE_FINGERPRINT != 0;
+
+template <typename T>
+struct DtypeFingerprint;
+
+template <> struct DtypeFingerprint<half> { static constexpr uint32_t REPEATS = 2; };
+template <> struct DtypeFingerprint<float> { static constexpr uint32_t REPEATS = 3; };
+template <> struct DtypeFingerprint<bfloat16_t> { static constexpr uint32_t REPEATS = 4; };
+template <> struct DtypeFingerprint<int8_t> { static constexpr uint32_t REPEATS = 5; };
+template <> struct DtypeFingerprint<int32_t> { static constexpr uint32_t REPEATS = 6; };
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -2325,7 +2338,17 @@ __aicore__ inline void RunKey(GM_ADDR self, GM_ADDR other, GM_ADDR output, const
         ComparePolicy<T>::USE_COMPARE_SCALAR) {
         Kernel<T, Policy> op;
         op.Init(self, other, output, tilingData);
-        op.Run();
+        if constexpr (USE_DTYPE_FINGERPRINT) {
+            // Repeat the complete selected mainloop, not only Compare. Every
+            // pass must drain its queues before the next pass and overwrites
+            // the same output. The device correctness matrix is the gate for
+            // this diagnostic queue-reuse contract.
+            for (uint32_t repeat = 0; repeat < DtypeFingerprint<T>::REPEATS; ++repeat) {
+                op.Run();
+            }
+        } else {
+            op.Run();
+        }
     }
 }
 
