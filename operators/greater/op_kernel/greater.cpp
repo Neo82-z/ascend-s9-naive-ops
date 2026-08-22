@@ -7,9 +7,6 @@
 #ifndef ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT
 #define ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT 0
 #endif
-#ifndef ASCEND_S9_GREATER_DIAGNOSTIC_INT32_UB_BATCH2_REPEAT
-#define ASCEND_S9_GREATER_DIAGNOSTIC_INT32_UB_BATCH2_REPEAT 0
-#endif
 
 namespace greater_kernel {
 
@@ -26,8 +23,6 @@ constexpr bool INT32_MAX_EQ_COMPARE_ENABLED =
     ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE != 0;
 constexpr bool INT32_UB_BROADCAST_FLAT_ENABLED =
     ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT != 0;
-constexpr bool DIAGNOSTIC_INT32_UB_BATCH2_REPEAT_ENABLED =
-    ASCEND_S9_GREATER_DIAGNOSTIC_INT32_UB_BATCH2_REPEAT != 0;
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -2143,27 +2138,6 @@ public:
                 if constexpr (INT32_UB_BROADCAST_FLAT_ENABLED) {
                     ProcessUbBroadcastFlatReusedInnerRunRows<ReusedSide>(
                         tile);
-                    if constexpr (
-                        DIAGNOSTIC_INT32_UB_BATCH2_REPEAT_ENABLED &&
-                        ReusedSide == OperandSide::SELF) {
-                        // ConfigureInt32ReusedRowBatch chooses the largest
-                        // legal value under period, per-core and UB limits.
-                        // With batch=2 and both semantic limits above two,
-                        // the only remaining limiter is UB. Re-executing the
-                        // same complete leaf preserves output and all routing
-                        // decisions while amplifying exactly this class.
-                        const uint64_t blockCount = static_cast<uint64_t>(
-                            AscendC::GetBlockNum());
-                        const uint64_t minRowsPerCore = blockCount == 0
-                            ? 0
-                            : innerRunMetadata.rowCount / blockCount;
-                        if (innerRunMetadata.batchRowCount == 2 &&
-                            innerRunMetadata.periodRowCount > 2 &&
-                            minRowsPerCore > 2) {
-                            ProcessUbBroadcastFlatReusedInnerRunRows<
-                                ReusedSide>(tile);
-                        }
-                    }
                 } else {
                     ProcessSingleBufferedReusedInnerRunRows<ReusedSide>(
                         tile);

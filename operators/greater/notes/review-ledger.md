@@ -854,19 +854,26 @@ fast-path 行覆盖 100%，满 batch 行比例约 98.42%，平均实际 batch �
 run 较长（例如 tile 约 3008）会被硬限制为 batch 2，即使 period 和 core 行数
 都很大；这已成为解释 OJ 仅改善 3.54% 的首要可检验假设，而非既定结论。
 
-为只检验这一条假设，增加默认关闭的
-`ASCEND_S9_GREATER_DIAGNOSTIC_INT32_UB_BATCH2_REPEAT`。探针仅在 INT32 key9、
-reused-self、UB-Broadcast flat executor 已经被真实选择后生效；并进一步要求
-`batchRowCount == 2`、`periodRowCount > 2` 且 `rowCount / blockDim > 2`。
-当前 Host chooser 除 `uint16_t`（显然大于 2）外只受 period、每核行数和 UB
-约束，因此这些条件可以在不扩展 tiling ABI 的情况下严格反推出 batch 2 由 UB
-限制。命中时完整 executor 额外执行一次并覆盖写回相同结果；blockDim、core
-partition、period chunk、tiling key 和首次 leaf 均保持不变。若 OJ Case2 明显
-增加，才进入 `tileLength x batchRows` 联合搜索；不命中则停止沿 UB-limited
-batch 2 推导。该开关属于临时诊断，结论记录后必须从正式候选移除。
-设备 correctness 另加入仅 INT32 的 `(120,1,3000) vs (120,4,3000)`：模型为
-`tile=3008`、`period=4`、`minRowsPerCore=12`、`UB cap=selected=2`，fast-path
-覆盖 100%，用于证明启用包确实执行过诊断分支而不是只完成了编译。
+随后只针对上述假设做了一次默认关闭的 OJ 染色：INT32 key9、reused-self、
+UB-Broadcast flat、`batchRowCount == 2`，并要求 period 与每核行数上限都大于
+2，从而严格把 batch 2 归因为 UB。命中时完整 leaf 额外执行一次，不改变
+blockDim、partition、key 或首次执行。提交包 SHA256 为
+`cfecb04d0416bdb32bb8d22cba5bc7fe936ea6bfa15958c5ebac73eda62de90d`；包内
+源码与提交 `81324ff` 一致，RUN 内嵌源码一致，INT32 `.text` 从黄金包的
+`0xd09c` 增至 `0xdb54`，确认探针确实进入机器码而非被默认宏关闭。
+
+OJ Case1--5 为 `4.28/430.078/55.101/73.681/195.454 us`，总计
+`758.594 us`。相对黄金 UB-Broadcast 的
+`4.15/429.299/54.721/74.151/195.664 us`，Case2 仅增加 `0.779 us`
+（`+0.18%`），总计仅增加 `0.609 us`；其余 case 同时发生正负小幅漂移。
+因此该探针明确未命中：隐藏 Case2 不是“period/core 允许更多行、但 UB 把
+reused-self flat 的全局 batch 限制为 2”这一类，至少该类不占可观比例。
+不能由此排除 period/core 自身限制为 2、batch 大于 2 或单行边界 fallback，
+但不再为 Case2 优先开发“缩短 tile 以解除 UB batch-2 cap”。诊断开关、构建
+透传和专用大 correctness case 随即全部移除，正式逻辑逐文件恢复至
+`c6c9e9f` 的黄金 UB 版本；实验事实只留在本台账。后续不继续枚举 batch 3/4/8
+染色，转入可解释的 planner 与 coverage 基础设施，详见
+`dynamic-planner-transition.md`。
 
 ## 回退实验、异常与猜想
 

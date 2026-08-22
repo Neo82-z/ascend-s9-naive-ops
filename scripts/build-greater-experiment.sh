@@ -19,7 +19,6 @@ cross_scalar_period="${5:-OFF}"
 int32_reused_row_batch="${ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH:-OFF}"
 int32_max_eq_compare="${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:-OFF}"
 int32_ub_broadcast_flat="${ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT:-OFF}"
-diagnostic_int32_ub_batch2_repeat="${ASCEND_S9_GREATER_DIAGNOSTIC_INT32_UB_BATCH2_REPEAT:-OFF}"
 save_kernel_temps="${ASCEND_S9_SAVE_KERNEL_TEMPS:-ON}"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
@@ -67,16 +66,6 @@ if [[ "${int32_ub_broadcast_flat}" == "ON" && \
       ( "${int32_reused_row_batch}" != "ON" || \
         "${int32_max_eq_compare}" != "ON" ) ]]; then
   echo "INT32 UB-broadcast flat mode requires row batching and Max/EQ" >&2
-  exit 2
-fi
-if [[ "${diagnostic_int32_ub_batch2_repeat}" != "ON" && \
-      "${diagnostic_int32_ub_batch2_repeat}" != "OFF" ]]; then
-  echo "INT32 UB-limited batch-two diagnostic must be ON or OFF" >&2
-  exit 2
-fi
-if [[ "${diagnostic_int32_ub_batch2_repeat}" == "ON" && \
-      "${int32_ub_broadcast_flat}" != "ON" ]]; then
-  echo "INT32 UB-limited batch-two diagnostic requires UB-broadcast flat mode" >&2
   exit 2
 fi
 if [[ "${save_kernel_temps}" != "ON" && "${save_kernel_temps}" != "OFF" ]]; then
@@ -164,9 +153,6 @@ fi
 if [[ "${int32_ub_broadcast_flat}" == "ON" ]]; then
   config_label+="-i32ubflat1"
 fi
-if [[ "${diagnostic_int32_ub_batch2_repeat}" == "ON" ]]; then
-  config_label+="-diag-i32ubb2x2"
-fi
 experiment_base="${ASCEND_S9_EXPERIMENT_LABEL:-${config_label}}"
 if [[ ! "${experiment_base}" =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "ASCEND_S9_EXPERIMENT_LABEL contains unsafe path characters" >&2
@@ -223,7 +209,6 @@ fi
   echo "  -DASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH=${int32_reused_row_batch}"
   echo "  -DASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE=${int32_max_eq_compare}"
   echo "  -DASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT=${int32_ub_broadcast_flat}"
-  echo "  -DASCEND_S9_GREATER_DIAGNOSTIC_INT32_UB_BATCH2_REPEAT=${diagnostic_int32_ub_batch2_repeat}"
   echo "  -DASCEND_S9_GREATER_MATERIALIZED_PERIOD=${materialized_period}"
   echo "  -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD=${cross_scalar_period}"
   echo "  -DASCEND_S9_SAVE_KERNEL_TEMPS=${save_kernel_temps}"
@@ -240,7 +225,6 @@ fi
     -DASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH="${int32_reused_row_batch}" \
     -DASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE="${int32_max_eq_compare}" \
     -DASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT="${int32_ub_broadcast_flat}" \
-    -DASCEND_S9_GREATER_DIAGNOSTIC_INT32_UB_BATCH2_REPEAT="${diagnostic_int32_ub_batch2_repeat}" \
     -DASCEND_S9_GREATER_MATERIALIZED_PERIOD="${materialized_period}" \
     -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD="${cross_scalar_period}" \
     -DASCEND_S9_SAVE_KERNEL_TEMPS="${save_kernel_temps}"
@@ -352,7 +336,6 @@ fi
   echo "int32_reused_row_batch=${int32_reused_row_batch}"
   echo "int32_max_eq_compare=${int32_max_eq_compare}"
   echo "int32_ub_broadcast_flat=${int32_ub_broadcast_flat}"
-  echo "diagnostic_int32_ub_batch2_repeat=${diagnostic_int32_ub_batch2_repeat}"
   echo "materialized_period=${materialized_period}"
   echo "cross_scalar_period=${cross_scalar_period}"
   echo "save_kernel_temps=${save_kernel_temps}"
