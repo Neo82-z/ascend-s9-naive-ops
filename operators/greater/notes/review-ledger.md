@@ -916,6 +916,15 @@ cursor 精确枚举等价；完整 1152-layout 结果的 960 eligible、25414 ca
 82 dominated 和全部风险计数保持不变，本地运行时间约 3.7 秒。该修复仍只影响
 分析基础设施，不修改生产 Host/Kernel。
 
+P2 的第一个设备校准点固定为 `80 x 8 x 9001` 两个 operand 方向，只比较
+生产 `tile4096/batch2` 与候选 `tile2048/batch4`。新增默认 0 的 Host-only
+tile cap；它只作用于 INT32、contiguous/contiguous、恰好一侧跨行复用的
+INNER_RUN，batch 仍由现有 UB planner 自动推导。Device key、executor、tiling
+ABI、同步与计算链均不变。A/B 强制同 commit/hardware/toolchain、key9、40 AIV、
+5 次中位数；两个目标都至少下降 8%、两个 `2024x30x100` control 回退不超过
+5%、core spread 不超过 20% 才进入反序复验。详见
+[`int32-tile-batch-calibration.md`](int32-tile-batch-calibration.md)。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

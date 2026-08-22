@@ -117,3 +117,6 @@ P2 shadow 基础设施保留，但不立刻修改 Host。下一步只选择一�
 `tile4096/batch2` 与 `tile2048/batch4`，先过五 dtype compile probe、完整
 correctness 与两个 operand 方向，再采集同机 Task/Scalar/MTE2/Vector/MTE3。
 若 Task 改善不足 8%--10%，不把该联合 policy 写进生产 tiler。
+
+隔离设备 A/B 已实现，实验契约与运行方式见
+[`int32-tile-batch-calibration.md`](int32-tile-batch-calibration.md)。

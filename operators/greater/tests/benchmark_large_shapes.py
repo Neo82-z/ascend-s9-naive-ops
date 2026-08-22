@@ -224,6 +224,18 @@ CASES = {
             "inner-run(period-count-3;all-segments-stay-with-row)",
         ),
         BenchmarkCase(
+            "int32-tile-batch-reuse-other-80x8x9001",
+            (80, 8, 9001),
+            (80, 1, 9001),
+            "inner-run(int32,reuse-other;tile-batch-calibration)",
+        ),
+        BenchmarkCase(
+            "int32-tile-batch-reuse-self-80x8x9001",
+            (80, 1, 9001),
+            (80, 8, 9001),
+            "inner-run(int32,reuse-self;tile-batch-calibration)",
+        ),
+        BenchmarkCase(
             "same-6d-1m2",
             (2, 3, 4, 5, 100, 100),
             (2, 3, 4, 5, 100, 100),

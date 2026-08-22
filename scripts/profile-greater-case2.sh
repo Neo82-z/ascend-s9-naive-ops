@@ -18,7 +18,7 @@ profile_protocol="greater-msprof-single-launch-v2"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--suite smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|materialized-period|cross-scalar-period]" \
+  echo "usage: $0 --case-dir PATH [--suite smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|int32-tile-batch|materialized-period|cross-scalar-period]" \
     >&2
 }
 
@@ -62,7 +62,7 @@ if [[ -z "${expected_physical_soc}" ]]; then
   exit 2
 fi
 case "${profile_suite}" in
-  smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|materialized-period|cross-scalar-period) ;;
+  smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|int32-tile-batch|materialized-period|cross-scalar-period) ;;
   *)
     usage
     exit 2
@@ -535,6 +535,16 @@ elif [[ "${profile_suite}" == "int32-row-batch" ]]; then
     "int32-row-batch-reuse-self|reverse-middle-axis-2024x30x100|int32"
     "int32-row-batch-per-row-control|scalar-row-middle-2024x30x100|int32"
     "int32-row-batch-dense-control|same-2024x3000|int32"
+  )
+elif [[ "${profile_suite}" == "int32-tile-batch" ]]; then
+  # Keep key9, UB-flat, 40-core geometry and operand semantics fixed.  The
+  # candidate changes only the Host tile cap from production (4096) to 2048;
+  # the existing UB planner consequently changes batchRows from 2 to 4.
+  specs=(
+    "int32-tile-batch-reuse-other|int32-tile-batch-reuse-other-80x8x9001|int32"
+    "int32-tile-batch-reuse-self|int32-tile-batch-reuse-self-80x8x9001|int32"
+    "int32-tile-batch-proxy-other-control|middle-axis-2024x30x100|int32"
+    "int32-tile-batch-proxy-self-control|reverse-middle-axis-2024x30x100|int32"
   )
 elif [[ "${profile_suite}" == "materialized-period" ]]; then
   # The first pair has a 32B-aligned compact repeat and must switch from

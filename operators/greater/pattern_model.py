@@ -234,6 +234,36 @@ def choose_tile_length(
     return math.ceil(logical / vector_elements) * vector_elements
 
 
+def choose_int32_reused_tile_length(
+    total_length: int,
+    metadata: RunMetadata,
+    maximum_tile_elements: int,
+) -> int:
+    """Mirror the isolated Host tile cap for its exact layout class."""
+    tile_length = choose_tile_length(
+        total_length,
+        DTYPE_BYTES["int32"],
+        "inner-run",
+        metadata.run_length,
+    )
+    reuse_self = metadata.self_step == 0 and metadata.other_step != 0
+    reuse_other = metadata.other_step == 0 and metadata.self_step != 0
+    changing_step = (
+        metadata.other_step
+        if reuse_self
+        else metadata.self_step if reuse_other else 0
+    )
+    eligible = (
+        metadata.self_mode == CONTIGUOUS
+        and metadata.other_mode == CONTIGUOUS
+        and reuse_self != reuse_other
+        and changing_step >= metadata.run_length
+    )
+    if eligible and maximum_tile_elements > 0:
+        tile_length = min(tile_length, maximum_tile_elements)
+    return tile_length
+
+
 def choose_block_count(
     total_length: int,
     tile_length: int,

@@ -21,6 +21,9 @@
 #ifndef ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT
 #define ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT 0
 #endif
+#ifndef ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS
+#define ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS 0
+#endif
 #ifndef ASCEND_S9_GREATER_MATERIALIZED_PERIOD
 #define ASCEND_S9_GREATER_MATERIALIZED_PERIOD 0
 #endif
@@ -55,6 +58,8 @@ constexpr bool INT32_REUSED_ROW_BATCH_ENABLED =
     ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH != 0;
 constexpr bool INT32_UB_BROADCAST_FLAT_ENABLED =
     ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT != 0;
+constexpr uint32_t INT32_MAX_TILE_ELEMENTS =
+    ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS;
 constexpr bool MATERIALIZED_PERIOD_ENABLED =
     ASCEND_S9_GREATER_MATERIALIZED_PERIOD != 0;
 constexpr bool CROSS_SCALAR_PERIOD_ENABLED =
@@ -128,6 +133,28 @@ uint32_t TypeSize(ge::DataType dataType)
         default:
             return 0;
     }
+}
+
+bool IsInt32OneSideReusedInnerRun(
+    const GreaterTilingData &tiling,
+    ge::DataType dataType)
+{
+    if (dataType != ge::DT_INT32 ||
+        tiling.selfInnerRunMode != INNER_RUN_CONTIGUOUS ||
+        tiling.otherInnerRunMode != INNER_RUN_CONTIGUOUS) {
+        return false;
+    }
+    const bool reuseSelf = tiling.selfPeriodRowStep == 0 &&
+        tiling.otherPeriodRowStep != 0;
+    const bool reuseOther = tiling.otherPeriodRowStep == 0 &&
+        tiling.selfPeriodRowStep != 0;
+    if (reuseSelf == reuseOther) {
+        return false;
+    }
+    const uint64_t changingRowStep = reuseSelf
+        ? tiling.otherPeriodRowStep
+        : tiling.selfPeriodRowStep;
+    return changingRowStep >= tiling.innerRunLength;
 }
 
 uint64_t AlignUp(uint64_t value, uint64_t alignment)
@@ -1147,10 +1174,8 @@ void ConfigureInt32ReusedRowBatch(
     ge::DataType dataType,
     uint32_t blockDim)
 {
-    if (!INT32_REUSED_ROW_BATCH_ENABLED || dataType != ge::DT_INT32 ||
-        blockDim == 0 ||
-        tiling.selfInnerRunMode != INNER_RUN_CONTIGUOUS ||
-        tiling.otherInnerRunMode != INNER_RUN_CONTIGUOUS) {
+    if (!INT32_REUSED_ROW_BATCH_ENABLED || blockDim == 0 ||
+        !IsInt32OneSideReusedInnerRun(tiling, dataType)) {
         return;
     }
 
@@ -1374,6 +1399,17 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         // 3000 -> 3072，FP32 3000 -> 3008。
         logicalTileLength = std::min<uint64_t>(
             logicalTileLength, tiling->innerRunLength);
+        // Read-only tile×batch calibration.  Zero preserves the production
+        // rule.  A non-zero cap applies only to INT32 contiguous/contiguous
+        // INNER_RUN layouts with exactly one cross-row reused operand; the
+        // existing UB planner then derives batchRows without a second knob.
+        if (INT32_MAX_TILE_ELEMENTS != 0 &&
+            INT32_REUSED_ROW_BATCH_ENABLED &&
+            INT32_UB_BROADCAST_FLAT_ENABLED &&
+            IsInt32OneSideReusedInnerRun(*tiling, selfType)) {
+            logicalTileLength = std::min<uint64_t>(
+                logicalTileLength, INT32_MAX_TILE_ELEMENTS);
+        }
     }
     const uint32_t tileLength = static_cast<uint32_t>(
         AlignUp(logicalTileLength, vectorElements));

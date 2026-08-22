@@ -272,6 +272,21 @@ LARGE_CASES = (
         (41, 31, 100),
         (torch.int32,),
     ),
+    # P2 tile×batch calibration point.  Production selects tile4096/batch2;
+    # the isolated Host cap selects tile2048/batch4 without changing key,
+    # executor, blockDim or operand semantics.
+    MatrixCase(
+        "int32-tile-batch-reuse-other-80x8x9001",
+        (80, 8, 9001),
+        (80, 1, 9001),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-tile-batch-reuse-self-80x8x9001",
+        (80, 1, 9001),
+        (80, 8, 9001),
+        (torch.int32,),
+    ),
     # Scalar-strip key9 fallback / key18-19 cross-period shapes.  Feature OFF
     # keeps key9; feature ON assigns complete periods and retains the dense side
     # across all periods owned by one core.  Period 13/14/15/16 and outer 40/41

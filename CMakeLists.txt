@@ -47,6 +47,12 @@ option(
   "Broadcast a reused INT32 row in UB and issue one flat Max/EQ chain"
   OFF
 )
+set(
+  ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS
+  "0"
+  CACHE STRING
+  "Experimental maximum INT32 one-side-reused INNER_RUN tile (0 keeps production selection)"
+)
 option(
   ASCEND_S9_GREATER_MATERIALIZED_PERIOD
   "Enable the experimental Greater whole-period materialization policy"
@@ -117,6 +123,33 @@ if(ASCEND_S9_OPERATOR STREQUAL "greater")
       FATAL_ERROR
       "ASCEND_S9_GREATER_MTE3_BATCH_ROWS must be 1, 4, or 8"
     )
+  endif()
+  if(NOT ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS MATCHES "^[0-9]+$")
+    message(
+      FATAL_ERROR
+      "ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS must be a non-negative integer"
+    )
+  endif()
+  if(ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS GREATER 0)
+    if(NOT ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH OR
+       NOT ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE OR
+       NOT ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT)
+      message(
+        FATAL_ERROR
+        "INT32 tile cap requires reused-row batching, Max/EQ and UB-broadcast flat mode"
+      )
+    endif()
+    math(
+      EXPR ASCEND_S9_GREATER_INT32_MAX_TILE_REMAINDER
+      "${ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS} % 64"
+    )
+    if(ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS GREATER 4096 OR
+       NOT ASCEND_S9_GREATER_INT32_MAX_TILE_REMAINDER EQUAL 0)
+      message(
+        FATAL_ERROR
+        "ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS must be 0 or a 64-element-aligned value in [64, 4096]"
+      )
+    endif()
   endif()
 endif()
 

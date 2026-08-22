@@ -26,9 +26,12 @@ from operators.greater.pattern_model import (
     UB_LIMIT_BYTES as INNER_RUN_DOUBLE_BUFFER_UB_LIMIT,
     VECTOR_BYTES,
     RunMetadata,
+    analyze_int32_reused_row_batch,
     broadcast_metadata,
     build_pattern_report,
     choose_pipelined_batch_rows,
+    choose_int32_reused_tile_length,
+    choose_tile_length,
     core_row_range,
     derive_inner_run,
     double_buffer_ub_bytes as inner_run_double_buffer_ub_bytes,
@@ -525,6 +528,67 @@ def assert_cursor_range_matches_general_broadcast(
 
 
 class InnerRunModelTest(unittest.TestCase):
+    def test_int32_tile_cap_trades_tile_length_for_batch_rows(self) -> None:
+        metadata = derive_inner_run(
+            (80, 8, 9001), (80, 1, 9001)
+        )
+        assert metadata is not None
+        total_length = math.prod(metadata.output_shape)
+        baseline_tile = choose_tile_length(
+            total_length,
+            4,
+            "inner-run",
+            metadata.run_length,
+        )
+        candidate_tile = choose_int32_reused_tile_length(
+            total_length,
+            metadata,
+            2048,
+        )
+        self.assertEqual(baseline_tile, 4096)
+        self.assertEqual(candidate_tile, 2048)
+
+        baseline_blocks = choose_inner_run_block_count(
+            metadata, baseline_tile, 40
+        )
+        candidate_blocks = choose_inner_run_block_count(
+            metadata, candidate_tile, 40
+        )
+        self.assertEqual((baseline_blocks, candidate_blocks), (40, 40))
+
+        baseline = build_pattern_report(
+            (80, 8, 9001),
+            (80, 1, 9001),
+            "int32",
+            int32_reused_row_batch_enabled=True,
+            int32_ub_broadcast_flat_enabled=True,
+            platform_ub_bytes=192 * 1024,
+        )["int32_batch_analysis"]
+        assert baseline is not None
+        candidate = analyze_int32_reused_row_batch(
+            metadata,
+            candidate_tile,
+            candidate_blocks,
+            "int32",
+            enabled=True,
+            ub_bytes=192 * 1024,
+            ub_broadcast_flat=True,
+        )
+        self.assertEqual(baseline["selected_batch_rows"], 2)
+        self.assertEqual(candidate["selected_batch_rows"], 4)
+        self.assertEqual(candidate["fallback_rows"], 0)
+
+        scalar_metadata = derive_inner_run((80, 1), (1, 9001))
+        assert scalar_metadata is not None
+        self.assertEqual(
+            choose_int32_reused_tile_length(
+                math.prod(scalar_metadata.output_shape),
+                scalar_metadata,
+                2048,
+            ),
+            4096,
+        )
+
     def assert_run(
         self,
         self_shape: tuple[int, ...],
