@@ -950,6 +950,15 @@ blockDim 在一个 `BuildSelectedPlan` 中完成，backend 只序列化结果。
 文件现为 1556 行，比黄金版少 17 行；ABI、Device 和选择公式未改。CANN 8.5
 compile/build 与完整设备 correctness 仍是等价性门禁，未通过前不声明性能不变。
 
+第二个小步消除了 `BroadcastAnalysis` 与 `SelectedPlan` 各持有一份完整
+`GreaterTilingData` 的双重所有权。语义分析现在直接填充最终 plan 唯一拥有的
+兼容 payload，调度阶段只在该对象上补充 tile、segment、key 和 blockDim，未再
+复制或重置整份 ABI。字段消费者审计同时确认 Device 已按 key 将公共物理 ABI
+装载为 `BroadcastMetadata`、`InnerRunMetadata` 和
+`MaterializedPeriodMetadata`；因此本轮不冒险引入 union 或改变字段布局。下一步
+只有在正式 CANN build/correctness 证明 Host 等价后，才考虑让 queue plan 也只
+读取 key-specific metadata。函数签名与短调用同步压紧，但没有新增框架类型。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

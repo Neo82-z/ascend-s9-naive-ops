@@ -93,7 +93,6 @@ enum class BroadcastPattern : uint8_t {
 
 // Host-only analysis and the one selected Device contract.
 struct BroadcastAnalysis {
-    GreaterTilingData metadata{};
     ge::DataType dataType = static_cast<ge::DataType>(-1);
     uint32_t typeSize = 0;
     bool shapesEqual = false;
@@ -155,9 +154,7 @@ uint32_t TypeSize(ge::DataType dataType)
     }
 }
 
-bool IsInt32OneSideReusedInnerRun(
-    const GreaterTilingData &tiling,
-    ge::DataType dataType)
+bool IsInt32OneSideReusedInnerRun(const GreaterTilingData &tiling, ge::DataType dataType)
 {
     if (dataType != ge::DT_INT32 ||
         tiling.selfInnerRunMode != INNER_RUN_CONTIGUOUS ||
@@ -211,8 +208,7 @@ uint32_t GetAvailableInnerRunAiv(const TargetInfo &target)
               FALLBACK_BLOCK_DIM);
 }
 
-uint32_t ConfigureMultiCoreTiling(
-    const TargetInfo &target, GreaterTilingData &tiling, uint32_t vectorElements)
+uint32_t ConfigureMultiCoreTiling(const TargetInfo &target, GreaterTilingData &tiling, uint32_t vectorElements)
 {
     // 每个核至少分到约一个完整 UB tile，避免小 tensor 为了“用满核”而
     // 产生大量启动开销。blockLength 对齐到 Vector 元素数，因此普通核的
@@ -342,12 +338,8 @@ bool GetBroadcastDimension(int64_t selfDim, int64_t otherDim, int64_t &outputDim
 // PyTorch 广播从尾维开始右对齐。缺失的前导维视为 1；每一对维度必须
 // 相等或至少一侧为 1。例如 [5] 与 [2, 3, 1] 会对齐成
 // [1, 1, 5] 与 [2, 3, 1]，输出 shape 为 [2, 3, 5]。
-bool ResolveRightAlignedBroadcastAxis(
-    const gert::Shape &selfShape,
-    const gert::Shape &otherShape,
-    size_t outputRank,
-    size_t outputIndex,
-    RightAlignedBroadcastAxis &axis)
+bool ResolveRightAlignedBroadcastAxis(const gert::Shape &selfShape, const gert::Shape &otherShape,
+    size_t outputRank, size_t outputIndex, RightAlignedBroadcastAxis &axis)
 {
     if (outputIndex >= outputRank ||
         outputRank < selfShape.GetDimNum() ||
@@ -368,9 +360,7 @@ bool ResolveRightAlignedBroadcastAxis(
     return GetBroadcastDimension(axis.selfDim, axis.otherDim, axis.outputDim);
 }
 
-bool GetContiguousStrides(
-    const gert::Shape &shape,
-    uint64_t strides[GREATER_MAX_DIMS])
+bool GetContiguousStrides(const gert::Shape &shape, uint64_t strides[GREATER_MAX_DIMS])
 {
     // 为连续 ND tensor 生成以“元素”为单位的 stride。
     // 例如 [2, 3, 4] 的 stride 为 [12, 4, 1]。
@@ -390,9 +380,7 @@ bool GetContiguousStrides(
     return true;
 }
 
-bool BuildBroadcastMetadata(
-    const gert::Shape &selfShape,
-    const gert::Shape &otherShape,
+bool BuildBroadcastMetadata(const gert::Shape &selfShape, const gert::Shape &otherShape,
     GreaterTilingData &tiling)
 {
     // 该函数生成 kernel 通用广播路径所需的核心元数据：输出 shape、
@@ -431,8 +419,7 @@ bool BuildBroadcastMetadata(
 
     for (size_t outputIndex = 0; outputIndex < outputRank; ++outputIndex) {
         RightAlignedBroadcastAxis axis{};
-        if (!ResolveRightAlignedBroadcastAxis(
-                selfShape, otherShape, outputRank, outputIndex, axis)) {
+        if (!ResolveRightAlignedBroadcastAxis(selfShape, otherShape, outputRank, outputIndex, axis)) {
             return false;
         }
 
@@ -458,9 +445,7 @@ bool BuildBroadcastMetadata(
     return true;
 }
 
-bool IsFlatRepeatPattern(
-    uint64_t inputLength,
-    const GreaterTilingData &tiling,
+bool IsFlatRepeatPattern(uint64_t inputLength, const GreaterTilingData &tiling,
     const uint64_t inputStride[GREATER_MAX_DIMS])
 {
     // FlatRepeat 表示输入的完整连续扁平块只需要周期性重复，例如
@@ -588,10 +573,7 @@ bool BuildInnerRunMetadata(GreaterTilingData &tiling)
     return true;
 }
 
-BroadcastPattern ClassifyBroadcastPattern(
-    bool shapesEqual,
-    GreaterTilingData &tiling,
-    uint32_t typeSize)
+BroadcastPattern ClassifyBroadcastPattern(bool shapesEqual, GreaterTilingData &tiling, uint32_t typeSize)
 {
     // 分类顺序由最便宜、最常见的路径到最通用路径。Scalar 必须先于
     // FlatRepeat 判断；GENERAL 是所有合法但无法整块重复的保底实现。
@@ -634,9 +616,7 @@ BroadcastPattern ClassifyBroadcastPattern(
     return BroadcastPattern::GENERAL;
 }
 
-uint64_t GetTilingKey(
-    BroadcastPattern pattern,
-    bool useAlignedOneTile)
+uint64_t GetTilingKey(BroadcastPattern pattern, bool useAlignedOneTile)
 {
     // SAME_SHAPE 还会继续区分“对齐且单 tile”和普通多 tile；其他广播
     // pattern 与 device 侧 Process* 方法一一对应。
@@ -676,10 +656,8 @@ uint32_t CeilLog2(uint64_t value)
     return result;
 }
 
-bool IsContiguousOutputSuffix(
-    const GreaterTilingData &tiling,
-    const uint64_t strides[GREATER_MAX_DIMS],
-    uint32_t begin)
+bool IsContiguousOutputSuffix(const GreaterTilingData &tiling,
+    const uint64_t strides[GREATER_MAX_DIMS], uint32_t begin)
 {
     uint64_t expectedStride = 1;
     for (uint32_t dimension = tiling.rank; dimension > begin; --dimension) {
@@ -697,11 +675,8 @@ bool IsContiguousOutputSuffix(
     return true;
 }
 
-bool AnalyzeRepeatedBlockSuffix(
-    const GreaterTilingData &tiling,
-    const uint64_t strides[GREATER_MAX_DIMS],
-    uint32_t begin,
-    uint64_t &repeatLength)
+bool AnalyzeRepeatedBlockSuffix(const GreaterTilingData &tiling,
+    const uint64_t strides[GREATER_MAX_DIMS], uint32_t begin, uint64_t &repeatLength)
 {
     uint64_t expectedStride = 1;
     repeatLength = 1;
@@ -730,9 +705,7 @@ bool AnalyzeRepeatedBlockSuffix(
     return sawBroadcast && repeatLength > 1;
 }
 
-uint64_t EstimateMaterializedPeriodUbBytes(
-    uint32_t tileLength,
-    uint32_t typeSize)
+uint64_t EstimateMaterializedPeriodUbBytes(uint32_t tileLength, uint32_t typeSize)
 {
     // 单 slot 两侧输入 + 独立 Broadcast destination + bool 输出 +
     // FP16/FP32 Compare 的 mask/ones/select。tileLength 已按 256B
@@ -749,8 +722,8 @@ uint64_t EstimateMaterializedPeriodUbBytes(
     return 3 * inputBytes + outputBytes + maskBytes + 2 * selectBytes;
 }
 
-bool ConfigureMaterializedPeriod(
-    const TargetInfo &target, GreaterTilingData &tiling, ge::DataType dataType, GreaterTilingKey &key)
+bool ConfigureMaterializedPeriod(const TargetInfo &target, GreaterTilingData &tiling,
+    ge::DataType dataType, GreaterTilingKey &key)
 {
     if (!MATERIALIZED_PERIOD_ENABLED ||
         (dataType != ge::DT_FLOAT16 && dataType != ge::DT_FLOAT) ||
@@ -926,10 +899,8 @@ bool ConfigureMaterializedPeriod(
     return true;
 }
 
-uint64_t EstimateCrossScalarPeriodUbBytes(
-    const GreaterTilingData &tiling,
-    uint32_t typeSize,
-    uint64_t periodRows)
+uint64_t EstimateCrossScalarPeriodUbBytes(const GreaterTilingData &tiling,
+    uint32_t typeSize, uint64_t periodRows)
 {
     // Both VECIN queues and VECOUT use one row-pitched period slot.  The
     // scalar queue is intentionally sized like the dense queue so the common
@@ -947,8 +918,8 @@ uint64_t EstimateCrossScalarPeriodUbBytes(
         maskBytes + 2 * selectBytes;
 }
 
-bool ConfigureCrossScalarPeriod(
-    const TargetInfo &target, GreaterTilingData &tiling, ge::DataType dataType, GreaterTilingKey &key)
+bool ConfigureCrossScalarPeriod(const TargetInfo &target, GreaterTilingData &tiling,
+    ge::DataType dataType, GreaterTilingKey &key)
 {
     if (!CROSS_SCALAR_PERIOD_ENABLED ||
         (dataType != ge::DT_FLOAT16 && dataType != ge::DT_FLOAT) ||
@@ -1063,10 +1034,8 @@ bool ConfigureCrossScalarPeriod(
     return true;
 }
 
-uint64_t EstimateInnerRunDoubleBufferUbBytes(
-    const GreaterTilingData &tiling,
-    uint32_t typeSize,
-    uint32_t batchRows)
+uint64_t EstimateInnerRunDoubleBufferUbBytes(const GreaterTilingData &tiling,
+    uint32_t typeSize, uint32_t batchRows)
 {
     // period tile 让跨行变化的一侧和输出各持有两个 batchRows slot；
     // 复用侧只保留一个 row slot。FP16/FP32 共用的 mask/ones/select
@@ -1084,9 +1053,7 @@ uint64_t EstimateInnerRunDoubleBufferUbBytes(
         maskBytes + 2 * selectBytes;
 }
 
-uint64_t EstimateInt32SingleBufferRowBatchUbBytes(
-    const GreaterTilingData &tiling,
-    uint32_t batchRows)
+uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const GreaterTilingData &tiling, uint32_t batchRows)
 {
     if (INT32_UB_BROADCAST_FLAT_ENABLED) {
         // The reused input queue retains one row. A disjoint TBuf broadcasts
@@ -1130,10 +1097,8 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(
         4 * maskBytes + 5 * halfRowBytes;
 }
 
-uint32_t ChooseInt32ReusedRowBatchRows(
-    const GreaterTilingData &tiling,
-    uint32_t blockDim,
-    uint64_t ubBytes)
+uint32_t ChooseInt32ReusedRowBatchRows(const GreaterTilingData &tiling,
+    uint32_t blockDim, uint64_t ubBytes)
 {
     if (blockDim == 0 || ubBytes == 0) {
         return 1;
@@ -1170,8 +1135,8 @@ uint32_t ChooseInt32ReusedRowBatchRows(
     return selected;
 }
 
-void ConfigureInt32ReusedRowBatch(
-    const TargetInfo &target, GreaterTilingData &tiling, ge::DataType dataType, uint32_t blockDim)
+void ConfigureInt32ReusedRowBatch(const TargetInfo &target, GreaterTilingData &tiling,
+    ge::DataType dataType, uint32_t blockDim)
 {
     if (!INT32_REUSED_ROW_BATCH_ENABLED || blockDim == 0 ||
         !IsInt32OneSideReusedInnerRun(tiling, dataType)) {
@@ -1213,9 +1178,7 @@ void ConfigureInt32ReusedRowBatch(
         tiling, blockDim, target.ubBytes);
 }
 
-void ConfigureScalarInnerRunOutputBatching(
-    GreaterTilingData &tiling,
-    ge::DataType dataType)
+void ConfigureScalarInnerRunOutputBatching(GreaterTilingData &tiling, ge::DataType dataType)
 {
     const bool compareScalarType =
         dataType == ge::DT_FLOAT16 || dataType == ge::DT_FLOAT;
@@ -1239,11 +1202,8 @@ void ConfigureScalarInnerRunOutputBatching(
     }
 }
 
-uint32_t ChoosePipelinedInnerRunBatchRows(
-    const GreaterTilingData &tiling,
-    uint32_t typeSize,
-    uint32_t blockDim,
-    uint64_t changingRowStep)
+uint32_t ChoosePipelinedInnerRunBatchRows(const GreaterTilingData &tiling,
+    uint32_t typeSize, uint32_t blockDim, uint64_t changingRowStep)
 {
     // DataCopyPad 的 GM stride 以字节计且在 dav-c220 上是 uint32_t。
     // period-tile executor 要求相邻变化行不重叠；更大的正 gap 可由二维
@@ -1273,8 +1233,8 @@ uint32_t ChoosePipelinedInnerRunBatchRows(
     return batchRows;
 }
 
-uint64_t GetInnerRunTilingKey(
-    const TargetInfo &target, GreaterTilingData &tiling, ge::DataType dataType, uint32_t blockDim)
+uint64_t GetInnerRunTilingKey(const TargetInfo &target, GreaterTilingData &tiling,
+    ge::DataType dataType, uint32_t blockDim)
 {
     ConfigureScalarInnerRunOutputBatching(tiling, dataType);
     ConfigureInt32ReusedRowBatch(target, tiling, dataType, blockDim);
@@ -1320,9 +1280,12 @@ uint64_t GetInnerRunTilingKey(
 }
 
 bool BuildBroadcastAnalysis(const gert::Shape &selfShape, const gert::Shape &otherShape,
-    ge::DataType selfType, ge::DataType otherType, BroadcastAnalysis &analysis)
+    ge::DataType selfType, ge::DataType otherType, GreaterTilingData &tiling,
+    BroadcastAnalysis &analysis)
 {
     // This stage resolves broadcast semantics only; it never selects a tile or key.
+    // Until the physical ABI is split by executor, the selected plan owns the
+    // single compatibility payload used as semantic metadata storage.
     if (selfType != otherType) {
         return false;
     }
@@ -1334,26 +1297,24 @@ bool BuildBroadcastAnalysis(const gert::Shape &selfShape, const gert::Shape &oth
         return false;
     }
 
-    GreaterTilingData &metadata = analysis.metadata;
-    metadata.innerRunPeriodAxis = GREATER_MAX_DIMS;
-    metadata.selfInnerRunMode = INNER_RUN_CONTIGUOUS;
-    metadata.otherInnerRunMode = INNER_RUN_CONTIGUOUS;
-    metadata.innerRunBatchRowCount = 1;
-    if (!BuildBroadcastMetadata(selfShape, otherShape, metadata)) {
+    tiling = GreaterTilingData{};
+    tiling.innerRunPeriodAxis = GREATER_MAX_DIMS;
+    tiling.selfInnerRunMode = INNER_RUN_CONTIGUOUS;
+    tiling.otherInnerRunMode = INNER_RUN_CONTIGUOUS;
+    tiling.innerRunBatchRowCount = 1;
+    if (!BuildBroadcastMetadata(selfShape, otherShape, tiling)) {
         return false;
     }
 
     analysis.shapesEqual = ShapesEqual(selfShape, otherShape);
-    analysis.pattern = ClassifyBroadcastPattern(analysis.shapesEqual, metadata, analysis.typeSize);
+    analysis.pattern = ClassifyBroadcastPattern(analysis.shapesEqual, tiling, analysis.typeSize);
     return true;
 }
 
 bool BuildSelectedPlan(const BroadcastAnalysis &analysis, const TargetInfo &target, SelectedPlan &plan)
 {
-    const GreaterTilingData &metadata = analysis.metadata;
-    plan = SelectedPlan{};
-    plan.tiling = metadata;
-    if (metadata.totalLength == 0) {
+    GreaterTilingData &tiling = plan.tiling;
+    if (tiling.totalLength == 0) {
         plan.tilingKey = GetTilingKey(analysis.pattern, false);
         return true;
     }
@@ -1361,54 +1322,54 @@ bool BuildSelectedPlan(const BroadcastAnalysis &analysis, const TargetInfo &targ
     const uint32_t vectorElements = VECTOR_BYTES / analysis.typeSize;
     const uint32_t maxTileElements = MAX_INPUT_TILE_BYTES / analysis.typeSize;
     // A tile may not cross an unaligned repeat or INNER_RUN run boundary.
-    uint64_t logicalTileLength = std::min<uint64_t>(metadata.totalLength, maxTileElements);
+    uint64_t logicalTileLength = std::min<uint64_t>(tiling.totalLength, maxTileElements);
     if (analysis.pattern == BroadcastPattern::SELF_UNALIGNED_REPEAT) {
-        logicalTileLength = std::min<uint64_t>(logicalTileLength, metadata.selfLength);
+        logicalTileLength = std::min<uint64_t>(logicalTileLength, tiling.selfLength);
     } else if (analysis.pattern == BroadcastPattern::OTHER_UNALIGNED_REPEAT) {
-        logicalTileLength = std::min<uint64_t>(logicalTileLength, metadata.otherLength);
+        logicalTileLength = std::min<uint64_t>(logicalTileLength, tiling.otherLength);
     } else if (analysis.pattern == BroadcastPattern::INNER_RUN) {
-        logicalTileLength = std::min<uint64_t>(logicalTileLength, metadata.innerRunLength);
+        logicalTileLength = std::min<uint64_t>(logicalTileLength, tiling.innerRunLength);
         if (INT32_MAX_TILE_ELEMENTS != 0 &&
             INT32_REUSED_ROW_BATCH_ENABLED &&
             INT32_UB_BROADCAST_FLAT_ENABLED &&
-            IsInt32OneSideReusedInnerRun(metadata, analysis.dataType)) {
+            IsInt32OneSideReusedInnerRun(tiling, analysis.dataType)) {
             logicalTileLength = std::min<uint64_t>(logicalTileLength, INT32_MAX_TILE_ELEMENTS);
         }
     }
 
-    plan.tiling.tileLength = static_cast<uint32_t>(AlignUp(logicalTileLength, vectorElements));
+    tiling.tileLength = static_cast<uint32_t>(AlignUp(logicalTileLength, vectorElements));
     if (analysis.pattern == BroadcastPattern::INNER_RUN) {
-        const uint64_t segmentCount = CeilDiv(metadata.innerRunLength, plan.tiling.tileLength);
+        const uint64_t segmentCount = CeilDiv(tiling.innerRunLength, tiling.tileLength);
         if (segmentCount > std::numeric_limits<uint32_t>::max()) {
             return false;
         }
-        plan.tiling.innerRunSegmentCount = static_cast<uint32_t>(segmentCount);
+        tiling.innerRunSegmentCount = static_cast<uint32_t>(segmentCount);
     }
 
-    const bool inputBytesAligned = metadata.totalLength % (DATA_COPY_ALIGN_BYTES / analysis.typeSize) == 0;
-    const bool outputBytesAligned = metadata.totalLength % DATA_COPY_ALIGN_BYTES == 0;
-    const bool useAlignedOneTile = analysis.shapesEqual && metadata.totalLength == plan.tiling.tileLength &&
+    const bool inputBytesAligned = tiling.totalLength % (DATA_COPY_ALIGN_BYTES / analysis.typeSize) == 0;
+    const bool outputBytesAligned = tiling.totalLength % DATA_COPY_ALIGN_BYTES == 0;
+    const bool useAlignedOneTile = analysis.shapesEqual && tiling.totalLength == tiling.tileLength &&
         inputBytesAligned && outputBytesAligned;
 
     // Preserve the established specialization priority before the generic INNER_RUN plan.
     GreaterTilingKey materializedKey = GreaterTilingKey::MATERIALIZED_PERIOD_SELF;
     const bool useMaterializedPeriod = analysis.pattern == BroadcastPattern::INNER_RUN &&
-        ConfigureMaterializedPeriod(target, plan.tiling, analysis.dataType, materializedKey);
+        ConfigureMaterializedPeriod(target, tiling, analysis.dataType, materializedKey);
     GreaterTilingKey crossScalarPeriodKey = GreaterTilingKey::CROSS_PERIOD_SELF_SCALAR;
     const bool useCrossScalarPeriod = !useMaterializedPeriod && analysis.pattern == BroadcastPattern::INNER_RUN &&
-        ConfigureCrossScalarPeriod(target, plan.tiling, analysis.dataType, crossScalarPeriodKey);
+        ConfigureCrossScalarPeriod(target, tiling, analysis.dataType, crossScalarPeriodKey);
 
     if (useMaterializedPeriod) {
-        plan.blockDim = ConfigureMaterializedPeriodMultiCoreTiling(target, plan.tiling);
+        plan.blockDim = ConfigureMaterializedPeriodMultiCoreTiling(target, tiling);
         plan.tilingKey = KeyValue(materializedKey);
     } else if (useCrossScalarPeriod) {
-        plan.blockDim = ConfigureCrossScalarPeriodMultiCoreTiling(target, plan.tiling);
+        plan.blockDim = ConfigureCrossScalarPeriodMultiCoreTiling(target, tiling);
         plan.tilingKey = KeyValue(crossScalarPeriodKey);
     } else if (analysis.pattern == BroadcastPattern::INNER_RUN) {
-        plan.blockDim = ConfigureInnerRunMultiCoreTiling(target, plan.tiling);
-        plan.tilingKey = GetInnerRunTilingKey(target, plan.tiling, analysis.dataType, plan.blockDim);
+        plan.blockDim = ConfigureInnerRunMultiCoreTiling(target, tiling);
+        plan.tilingKey = GetInnerRunTilingKey(target, tiling, analysis.dataType, plan.blockDim);
     } else {
-        plan.blockDim = ConfigureMultiCoreTiling(target, plan.tiling, vectorElements);
+        plan.blockDim = ConfigureMultiCoreTiling(target, tiling, vectorElements);
         plan.tilingKey = GetTilingKey(analysis.pattern, useAlignedOneTile);
     }
     return true;
@@ -1437,12 +1398,12 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     const ge::DataType otherType = context->GetInputDesc(1)->GetDataType();
 
     BroadcastAnalysis analysis{};
-    if (!BuildBroadcastAnalysis(selfShape, otherShape, selfType, otherType, analysis)) {
+    SelectedPlan plan{};
+    if (!BuildBroadcastAnalysis(selfShape, otherShape, selfType, otherType, plan.tiling, analysis)) {
         return ge::GRAPH_FAILED;
     }
 
-    const TargetInfo target = analysis.metadata.totalLength == 0 ? TargetInfo{} : GetTargetInfo(context);
-    SelectedPlan plan{};
+    const TargetInfo target = plan.tiling.totalLength == 0 ? TargetInfo{} : GetTargetInfo(context);
     if (!BuildSelectedPlan(analysis, target, plan)) {
         return ge::GRAPH_FAILED;
     }
@@ -1472,8 +1433,7 @@ static graphStatus InferShape(gert::InferShapeContext *context)
 
     for (size_t outputIndex = 0; outputIndex < outputRank; ++outputIndex) {
         RightAlignedBroadcastAxis axis{};
-        if (!ResolveRightAlignedBroadcastAxis(
-                *selfShape, *otherShape, outputRank, outputIndex, axis)) {
+        if (!ResolveRightAlignedBroadcastAxis(*selfShape, *otherShape, outputRank, outputIndex, axis)) {
             return GRAPH_FAILED;
         }
         outputShape->SetDim(outputIndex, axis.outputDim);
