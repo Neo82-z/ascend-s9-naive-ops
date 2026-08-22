@@ -942,6 +942,17 @@ segment inflation 与 transfer bytes，且设备证据未过门禁时不得自�
 tiling key、executor 或动态选择规则。证据 controller 为
 `/cache/ma-user/ascend-s9-naive-ops/profiles/greater/controllers/int32-tile-batch-20260822T082331Z-p58100`。
 
+停止新增 Policy 后开始 Host 编译流水线第一阶段重构。官方单文件边界、
+`GreaterTilingData`、key 数值和 Device 代码均保持不变；`TilingFunc` 改为显式
+执行 `BuildBroadcastAnalysis` → `BuildScheduleFacts` → `GetTargetInfo` →
+`SelectPlan` → `EmitSelectedPlan`。AIV/UB 查询集中进 Host-only `TargetInfo`，analysis 与
+scheduler 不再读取 `TilingContext`，backend 只机械写入唯一 `SelectedPlan`。
+当前 `SelectedPlan` 刻意继续携带完整旧 ABI，避免把 Host 分层与 ABI 压缩混成
+一个不可归因改动。源码边界测试、88 个纯 Host/模型测试、policy suite、doctor
+与 metadata build 已在本地通过；CANN 8.5 五 dtype compile probe 和完整设备
+correctness 尚未执行，因此本记录不声明真实 ABI/codegen 等价或性能不变。设计
+边界与服务器门禁见 [`host-pipeline-refactor.md`](host-pipeline-refactor.md)。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
