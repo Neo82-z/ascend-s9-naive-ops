@@ -38,9 +38,7 @@ static_assert(
     "operand-side mapping must remain symmetric");
 
 template <OperandSide Side>
-__aicore__ inline uint64_t SelectOperandValue(
-    uint64_t selfValue,
-    uint64_t otherValue)
+__aicore__ inline uint64_t SelectOperandValue(uint64_t selfValue, uint64_t otherValue)
 {
     if constexpr (Side == OperandSide::SELF) {
         return selfValue;
@@ -210,10 +208,8 @@ struct InnerRunMetadata {
 struct MaterializedPeriodMetadata {
     __aicore__ inline void Load(const BroadcastTiling &tiling)
     {
-        periodElements = static_cast<uint32_t>(
-            tiling.periodElements);
-        repeatElements = static_cast<uint32_t>(
-            tiling.repeatElements);
+        periodElements = static_cast<uint32_t>(tiling.periodElements);
+        repeatElements = static_cast<uint32_t>(tiling.repeatElements);
         periodCount = tiling.periodCount;
         paddedRepeatElements = tiling.paddedRepeatElements;
     }
@@ -268,9 +264,7 @@ struct QueueInitPlan {
 
 struct DenseBroadcastAddressing {
     template <OperandSide Side>
-    __aicore__ static inline uint64_t Offset(
-        uint64_t outputOffset,
-        const BroadcastMetadata &metadata)
+    __aicore__ static inline uint64_t Offset(uint64_t outputOffset, const BroadcastMetadata &metadata)
     {
         uint64_t inputOffset = 0;
         for (uint32_t dimension = metadata.rank;
@@ -295,9 +289,7 @@ struct DenseBroadcastAddressing {
 // period 结束时不能使用单个固定 carry，因为动态 N-D 广播的高维进位是
 // mixed-radix 的：某一维回绕后还可能继续向更高维进位。
 struct InnerRunBroadcastCursor {
-    __aicore__ inline void Init(
-        uint64_t initialOutputOffset,
-        const BroadcastMetadata &metadata)
+    __aicore__ inline void Init(uint64_t initialOutputOffset, const BroadcastMetadata &metadata)
     {
         outputOffset = initialOutputOffset;
         selfOffset = 0;
@@ -378,9 +370,7 @@ struct InnerRunBroadcastCursor {
 };
 
 struct InnerRunWorkIterator {
-    __aicore__ inline void Init(
-        const BroadcastMetadata &broadcast,
-        const InnerRunMetadata &innerRun)
+    __aicore__ inline void Init(const BroadcastMetadata &broadcast, const InnerRunMetadata &innerRun)
     {
         const uint64_t blockIndex =
             static_cast<uint64_t>(AscendC::GetBlockIdx());
@@ -431,8 +421,7 @@ private:
 };
 
 struct MaterializedPeriodWorkIterator {
-    __aicore__ inline void Init(
-        const MaterializedPeriodMetadata &metadata)
+    __aicore__ inline void Init(const MaterializedPeriodMetadata &metadata)
     {
         const uint64_t blockIndex =
             static_cast<uint64_t>(AscendC::GetBlockIdx());
@@ -446,9 +435,7 @@ struct MaterializedPeriodWorkIterator {
             static_cast<uint64_t>(blockIndex < extraPeriods);
     }
 
-    __aicore__ inline bool Next(
-        const MaterializedPeriodMetadata &metadata,
-        MaterializedPeriodWork &work)
+    __aicore__ inline bool Next(const MaterializedPeriodMetadata &metadata, MaterializedPeriodWork &work)
     {
         if (nextPeriod >= endPeriod) {
             return false;
@@ -483,9 +470,7 @@ struct CrossScalarPeriodWorkIterator {
             static_cast<uint64_t>(blockIndex < extraPeriods);
     }
 
-    __aicore__ inline bool Next(
-        const InnerRunMetadata &metadata,
-        CrossScalarPeriodWork &work)
+    __aicore__ inline bool Next(const InnerRunMetadata &metadata, CrossScalarPeriodWork &work)
     {
         if (nextPeriod >= endPeriod) {
             return false;
@@ -586,14 +571,10 @@ public:
         const QueueInitPlan &plan)
     {
         this->tileElements = tiling.tileElements;
-        outputGm.SetGlobalBuffer(
-            (__gm__ uint8_t *)output, tiling.totalElements);
+        outputGm.SetGlobalBuffer((__gm__ uint8_t *)output, tiling.totalElements);
         const uint32_t outputBytes =
             AlignUp(tiling.tileElements, UB_ALIGN_BYTES);
-        pipe.InitBuffer(
-            outputQueue,
-            QueueDepth,
-            outputBytes * plan.outputBatchRows);
+        pipe.InitBuffer(outputQueue, QueueDepth, outputBytes * plan.outputBatchRows);
     }
 
     __aicore__ inline AscendC::LocalTensor<uint8_t> Alloc()
@@ -615,10 +596,7 @@ public:
         outputQueue.FreeTensor(outputLocal);
     }
 
-    __aicore__ inline void CopyRows(
-        uint64_t offset,
-        uint32_t rowCount,
-        uint32_t validLength)
+    __aicore__ inline void CopyRows(uint64_t offset, uint32_t rowCount, uint32_t validLength)
     {
         CopyRowsWithPitch(offset, rowCount, validLength, tileElements);
     }
@@ -629,12 +607,7 @@ public:
         uint32_t validLength,
         uint32_t sourceRowPitch)
     {
-        CopyStridedRows(
-            offset,
-            rowCount,
-            validLength,
-            sourceRowPitch,
-            validLength);
+        CopyStridedRows(offset, rowCount, validLength, sourceRowPitch, validLength);
     }
 
     __aicore__ inline void CopyStridedRows(
@@ -654,8 +627,7 @@ public:
             AlignUp(validLength, UB_ALIGN_BYTES);
         const uint32_t sourceGapBlocks =
             (sourceRowPitch - paddedRowBytes) / UB_ALIGN_BYTES;
-        const uint32_t destinationGapBytes = static_cast<uint32_t>(
-            destinationRowPitch - validLength);
+        const uint32_t destinationGapBytes = static_cast<uint32_t>(destinationRowPitch - validLength);
         AscendC::DataCopyExtParams copyParams{
             static_cast<uint16_t>(rowCount),
             validLength,
@@ -667,9 +639,7 @@ public:
         outputQueue.FreeTensor(outputLocal);
     }
 
-    __aicore__ inline void CopyAligned(
-        uint64_t offset,
-        uint32_t length)
+    __aicore__ inline void CopyAligned(uint64_t offset, uint32_t length)
     {
         AscendC::LocalTensor<uint8_t> outputLocal =
             outputQueue.template DeQue<uint8_t>();
@@ -774,16 +744,10 @@ public:
 
         const uint32_t inputBytes = tiling.tileElements * sizeof(T);
         if (plan.initializeSelf) {
-            pipe.InitBuffer(
-                selfQueue,
-                SelfQueueDepth,
-                inputBytes * plan.selfBatchRows);
+            pipe.InitBuffer(selfQueue, SelfQueueDepth, inputBytes * plan.selfBatchRows);
         }
         if (plan.initializeOther) {
-            pipe.InitBuffer(
-                otherQueue,
-                OtherQueueDepth,
-                inputBytes * plan.otherBatchRows);
+            pipe.InitBuffer(otherQueue, OtherQueueDepth, inputBytes * plan.otherBatchRows);
         }
     }
 
@@ -840,9 +804,7 @@ public:
         }
     }
 
-    __aicore__ inline void LoadAlignedPair(
-        uint64_t offset,
-        uint32_t length)
+    __aicore__ inline void LoadAlignedPair(uint64_t offset, uint32_t length)
     {
         LocalPair local = AllocPair();
         AscendC::DataCopy(local.self, selfGm[offset], length);
@@ -850,25 +812,19 @@ public:
         EnQuePair(local);
     }
 
-    __aicore__ inline void LoadPair(
-        uint64_t offset,
-        uint32_t validLength)
+    __aicore__ inline void LoadPair(uint64_t offset, uint32_t validLength)
     {
         LocalPair local = AllocPair();
         const AscendC::DataCopyExtParams copyParams =
             OneBlockCopyParams(validLength);
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
-        CopyPadded<OperandSide::SELF>(
-            local.self, offset, copyParams, padParams);
-        CopyPadded<OperandSide::OTHER>(
-            local.other, offset, copyParams, padParams);
+        CopyPadded<OperandSide::SELF>(local.self, offset, copyParams, padParams);
+        CopyPadded<OperandSide::OTHER>(local.other, offset, copyParams, padParams);
         EnQuePair(local);
     }
 
     template <OperandSide ScalarSide>
-    __aicore__ inline void LoadScalarPair(
-        uint64_t offset,
-        uint32_t validLength)
+    __aicore__ inline void LoadScalarPair(uint64_t offset, uint32_t validLength)
     {
         LocalPair local = AllocPair();
         const AscendC::DataCopyExtParams copyParams =
@@ -876,57 +832,42 @@ public:
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
         if constexpr (ScalarSide == OperandSide::SELF) {
             FillBroadcastScalar(local.self, Value<OperandSide::SELF>(0));
-            CopyPadded<OperandSide::OTHER>(
-                local.other, offset, copyParams, padParams);
+            CopyPadded<OperandSide::OTHER>(local.other, offset, copyParams, padParams);
         } else {
-            CopyPadded<OperandSide::SELF>(
-                local.self, offset, copyParams, padParams);
+            CopyPadded<OperandSide::SELF>(local.self, offset, copyParams, padParams);
             FillBroadcastScalar(local.other, Value<OperandSide::OTHER>(0));
         }
         EnQuePair(local);
     }
 
     template <OperandSide RepeatSide>
-    __aicore__ inline void LoadFlatRepeatPair(
-        uint64_t offset,
-        uint32_t validLength)
+    __aicore__ inline void LoadFlatRepeatPair(uint64_t offset, uint32_t validLength)
     {
         LocalPair local = AllocPair();
         const AscendC::DataCopyExtParams copyParams =
             OneBlockCopyParams(validLength);
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
         if constexpr (RepeatSide == OperandSide::SELF) {
-            CopyFlatRepeat(
-                local.self, selfGm, offset, validLength, selfElements);
-            CopyPadded<OperandSide::OTHER>(
-                local.other, offset, copyParams, padParams);
+            CopyFlatRepeat(local.self, selfGm, offset, validLength, selfElements);
+            CopyPadded<OperandSide::OTHER>(local.other, offset, copyParams, padParams);
         } else {
-            CopyPadded<OperandSide::SELF>(
-                local.self, offset, copyParams, padParams);
-            CopyFlatRepeat(
-                local.other, otherGm, offset, validLength, otherElements);
+            CopyPadded<OperandSide::SELF>(local.self, offset, copyParams, padParams);
+            CopyFlatRepeat(local.other, otherGm, offset, validLength, otherElements);
         }
         EnQuePair(local);
     }
 
     template <OperandSide RepeatSide>
-    __aicore__ inline void LoadUnalignedRepeatPair(
-        uint64_t outputOffset,
-        uint64_t sourceOffset,
-        uint32_t validLength)
+    __aicore__ inline void LoadUnalignedRepeatPair(uint64_t outputOffset, uint64_t sourceOffset, uint32_t validLength)
     {
         LocalPair local = AllocPair();
         const AscendC::DataCopyExtParams copyParams =
             OneBlockCopyParams(validLength);
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
-        const uint64_t selfOffset = SelectOperandValue<RepeatSide>(
-            sourceOffset, outputOffset);
-        const uint64_t otherOffset = SelectOperandValue<RepeatSide>(
-            outputOffset, sourceOffset);
-        CopyPadded<OperandSide::SELF>(
-            local.self, selfOffset, copyParams, padParams);
-        CopyPadded<OperandSide::OTHER>(
-            local.other, otherOffset, copyParams, padParams);
+        const uint64_t selfOffset = SelectOperandValue<RepeatSide>(sourceOffset, outputOffset);
+        const uint64_t otherOffset = SelectOperandValue<RepeatSide>(outputOffset, sourceOffset);
+        CopyPadded<OperandSide::SELF>(local.self, selfOffset, copyParams, padParams);
+        CopyPadded<OperandSide::OTHER>(local.other, otherOffset, copyParams, padParams);
         EnQuePair(local);
     }
 
@@ -973,15 +914,11 @@ public:
         const AscendC::DataCopyExtParams repeatCopy =
             OneBlockCopyParams(repeatElements);
         if constexpr (MaterializedSide == OperandSide::SELF) {
-            CopyPadded<OperandSide::SELF>(
-                local.self, materializedOffset, repeatCopy, padParams);
-            CopyPadded<OperandSide::OTHER>(
-                local.other, outputOffset, periodCopy, padParams);
+            CopyPadded<OperandSide::SELF>(local.self, materializedOffset, repeatCopy, padParams);
+            CopyPadded<OperandSide::OTHER>(local.other, outputOffset, periodCopy, padParams);
         } else {
-            CopyPadded<OperandSide::SELF>(
-                local.self, outputOffset, periodCopy, padParams);
-            CopyPadded<OperandSide::OTHER>(
-                local.other, materializedOffset, repeatCopy, padParams);
+            CopyPadded<OperandSide::SELF>(local.self, outputOffset, periodCopy, padParams);
+            CopyPadded<OperandSide::OTHER>(local.other, materializedOffset, repeatCopy, padParams);
         }
         // EnQue/DeQue establishes the MTE2 -> Vector dependency before the
         // caller broadcasts the compact repeat into a disjoint LocalTensor.
@@ -1021,15 +958,11 @@ public:
             0,
         };
         if constexpr (MaterializedSide == OperandSide::SELF) {
-            CopyPadded<OperandSide::SELF>(
-                local.self, materializedOffset, repeatCopy, padParams);
-            CopyPadded<OperandSide::OTHER>(
-                local.other, outputOffset, periodRowsCopy, padParams);
+            CopyPadded<OperandSide::SELF>(local.self, materializedOffset, repeatCopy, padParams);
+            CopyPadded<OperandSide::OTHER>(local.other, outputOffset, periodRowsCopy, padParams);
         } else {
-            CopyPadded<OperandSide::SELF>(
-                local.self, outputOffset, periodRowsCopy, padParams);
-            CopyPadded<OperandSide::OTHER>(
-                local.other, materializedOffset, repeatCopy, padParams);
+            CopyPadded<OperandSide::SELF>(local.self, outputOffset, periodRowsCopy, padParams);
+            CopyPadded<OperandSide::OTHER>(local.other, materializedOffset, repeatCopy, padParams);
         }
         EnQuePair(local);
     }
@@ -1046,11 +979,7 @@ public:
             OneBlockCopyParams(validLength);
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
         if (mode == INNER_RUN_CONTIGUOUS) {
-            AscendC::DataCopyPad(
-                local,
-                Global<Side>()[runBase + segmentOffset],
-                copyParams,
-                padParams);
+            AscendC::DataCopyPad(local, Global<Side>()[runBase + segmentOffset], copyParams, padParams);
         } else {
             // scalar inner run 保持原有整 tile 物化语义；FP16/FP32 的
             // direct CompareScalar 路径不会调用这一分支。
@@ -1090,18 +1019,12 @@ public:
             0,
         };
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
-        AscendC::DataCopyPad(
-            local,
-            Global<Side>()[runBase + segmentOffset],
-            copyParams,
-            padParams);
+        AscendC::DataCopyPad(local, Global<Side>()[runBase + segmentOffset], copyParams, padParams);
         return local;
     }
 
     template <OperandSide DenseSide>
-    __aicore__ inline void LoadCrossPeriodDenseRows(
-        uint32_t rowCount,
-        uint32_t validLength)
+    __aicore__ inline void LoadCrossPeriodDenseRows(uint32_t rowCount, uint32_t validLength)
     {
         // The strict Host contract proves that the dense operand consists of
         // exactly one packed [rowCount, validLength] period and is broadcast
@@ -1123,15 +1046,12 @@ public:
             0,
         };
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
-        AscendC::DataCopyPad(
-            local, Global<DenseSide>()[0], copyParams, padParams);
+        AscendC::DataCopyPad(local, Global<DenseSide>()[0], copyParams, padParams);
         EnQue<DenseSide>(local);
     }
 
     template <OperandSide ScalarSide>
-    __aicore__ inline void LoadCrossPeriodScalarStrip(
-        uint64_t scalarOffset,
-        uint32_t rowCount)
+    __aicore__ inline void LoadCrossPeriodScalarStrip(uint64_t scalarOffset, uint32_t rowCount)
     {
         // Scalars are physically packed for one outer period.  One MTE2 call
         // replaces rowCount scalar GM GetValue operations; only the first
@@ -1145,11 +1065,7 @@ public:
             0,
         };
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
-        AscendC::DataCopyPad(
-            local,
-            Global<ScalarSide>()[scalarOffset],
-            copyParams,
-            padParams);
+        AscendC::DataCopyPad(local, Global<ScalarSide>()[scalarOffset], copyParams, padParams);
         EnQue<ScalarSide>(local);
     }
 
@@ -1168,8 +1084,7 @@ private:
         EnQue<OperandSide::OTHER>(local.other);
     }
 
-    __aicore__ inline AscendC::DataCopyExtParams OneBlockCopyParams(
-        uint32_t validLength)
+    __aicore__ inline AscendC::DataCopyExtParams OneBlockCopyParams(uint32_t validLength)
     {
         // blockLen 以字节计；offset/validLength 仍以元素计。
         return {
@@ -1187,8 +1102,7 @@ private:
         const AscendC::DataCopyExtParams &copyParams,
         const AscendC::DataCopyPadExtParams<T> &padParams)
     {
-        AscendC::DataCopyPad(
-            destination, Global<Side>()[offset], copyParams, padParams);
+        AscendC::DataCopyPad(destination, Global<Side>()[offset], copyParams, padParams);
     }
 
     template <OperandSide Side>
@@ -1200,9 +1114,7 @@ private:
         return otherGm;
     }
 
-    __aicore__ inline void FillBroadcastScalar(
-        AscendC::LocalTensor<T> destination,
-        T value)
+    __aicore__ inline void FillBroadcastScalar(AscendC::LocalTensor<T> destination, T value)
     {
         using Policy = ComparePolicy<T>;
         if constexpr (Policy::USE_SCALAR_FILL) {
@@ -1235,11 +1147,7 @@ private:
             const AscendC::DataCopyExtParams copyParams =
                 OneBlockCopyParams(copyLength);
             AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
-            AscendC::DataCopyPad(
-                destination[localOffset],
-                source[sourceOffset],
-                copyParams,
-                padParams);
+            AscendC::DataCopyPad(destination[localOffset], source[sourceOffset], copyParams, padParams);
             localOffset += copyLength;
         }
     }
@@ -1261,10 +1169,7 @@ class CompareCompute {
     using ComputeType = typename Policy::ComputeType;
 
 public:
-    __aicore__ inline void Init(
-        AscendC::TPipe &pipe,
-        uint32_t tileElements,
-        uint32_t batchRows)
+    __aicore__ inline void Init(AscendC::TPipe &pipe, uint32_t tileElements, uint32_t batchRows)
     {
         uint32_t vectorLength = tileElements;
         if constexpr (Policy::USE_EXACT_INT32_VECTOR &&
@@ -1280,10 +1185,7 @@ public:
             pipe.InitBuffer(maskBuffer, maskBytes);
             pipe.InitBuffer(onesBuffer, selectBytes);
             pipe.InitBuffer(selectBuffer, selectBytes);
-            AscendC::Duplicate(
-                onesBuffer.Get<half>(),
-                static_cast<half>(1),
-                vectorLength);
+            AscendC::Duplicate(onesBuffer.Get<half>(), static_cast<half>(1), vectorLength);
         }
 
         if constexpr (Policy::NEED_CAST) {
@@ -1319,17 +1221,12 @@ public:
                 pipe.InitBuffer(int32SameSignResultBuffer, halfBytes);
                 pipe.InitBuffer(int32FinalResultBuffer, halfBytes);
             }
-            AscendC::Duplicate(
-                int32ZeroHalfBuffer.Get<half>(),
-                static_cast<half>(0),
-                vectorLength);
+            AscendC::Duplicate(int32ZeroHalfBuffer.Get<half>(), static_cast<half>(0), vectorLength);
         }
         if constexpr (Policy::USE_EXACT_INT32_VECTOR &&
                       USE_INT32_UB_BROADCAST) {
             if (batchRows > 1) {
-                pipe.InitBuffer(
-                    int32ReusedMaterializedBuffer,
-                    vectorLength * sizeof(int32_t));
+                pipe.InitBuffer(int32ReusedMaterializedBuffer, vectorLength * sizeof(int32_t));
             }
         }
     }
@@ -1341,14 +1238,10 @@ public:
         uint32_t computeLength)
     {
         if constexpr (Policy::USE_EXACT_INT32_VECTOR) {
-            ComputeExactInt32Vector(
-                selfLocal, otherLocal, outputLocal, computeLength);
+            ComputeExactInt32Vector(selfLocal, otherLocal, outputLocal, computeLength);
         } else if constexpr (Policy::USE_EXACT_SCALAR) {
             for (uint32_t i = 0; i < computeLength; ++i) {
-                outputLocal.SetValue(
-                    i,
-                    static_cast<uint8_t>(
-                        selfLocal.GetValue(i) > otherLocal.GetValue(i)));
+                outputLocal.SetValue(i, static_cast<uint8_t>(selfLocal.GetValue(i) > otherLocal.GetValue(i)));
             }
         } else {
             AscendC::LocalTensor<uint8_t> maskLocal =
@@ -1358,29 +1251,11 @@ public:
                     selfComputeBuffer.Get<ComputeType>();
                 AscendC::LocalTensor<ComputeType> otherCompute =
                     otherComputeBuffer.Get<ComputeType>();
-                AscendC::Cast(
-                    selfCompute,
-                    selfLocal,
-                    AscendC::RoundMode::CAST_NONE,
-                    computeLength);
-                AscendC::Cast(
-                    otherCompute,
-                    otherLocal,
-                    AscendC::RoundMode::CAST_NONE,
-                    computeLength);
-                AscendC::Compare(
-                    maskLocal,
-                    selfCompute,
-                    otherCompute,
-                    AscendC::CMPMODE::GT,
-                    computeLength);
+                AscendC::Cast(selfCompute, selfLocal, AscendC::RoundMode::CAST_NONE, computeLength);
+                AscendC::Cast(otherCompute, otherLocal, AscendC::RoundMode::CAST_NONE, computeLength);
+                AscendC::Compare(maskLocal, selfCompute, otherCompute, AscendC::CMPMODE::GT, computeLength);
             } else {
-                AscendC::Compare(
-                    maskLocal,
-                    selfLocal,
-                    otherLocal,
-                    AscendC::CMPMODE::GT,
-                    computeLength);
+                AscendC::Compare(maskLocal, selfLocal, otherLocal, AscendC::CMPMODE::GT, computeLength);
             }
             MaterializeMask(maskLocal, outputLocal, computeLength);
         }
@@ -1401,11 +1276,7 @@ public:
             1,
             rowLength,
         };
-        AscendC::Broadcast<T, 2, 0>(
-            materialized,
-            reusedRow,
-            destinationShape,
-            sourceShape);
+        AscendC::Broadcast<T, 2, 0>(materialized, reusedRow, destinationShape, sourceShape);
         return materialized;
     }
 
@@ -1419,19 +1290,9 @@ public:
         AscendC::LocalTensor<uint8_t> maskLocal =
             maskBuffer.Get<uint8_t>();
         if constexpr (ScalarSide == OperandSide::SELF) {
-            AscendC::CompareScalar(
-                maskLocal,
-                contiguousLocal,
-                scalar,
-                AscendC::CMPMODE::LT,
-                computeLength);
+            AscendC::CompareScalar(maskLocal, contiguousLocal, scalar, AscendC::CMPMODE::LT, computeLength);
         } else {
-            AscendC::CompareScalar(
-                maskLocal,
-                contiguousLocal,
-                scalar,
-                AscendC::CMPMODE::GT,
-                computeLength);
+            AscendC::CompareScalar(maskLocal, contiguousLocal, scalar, AscendC::CMPMODE::GT, computeLength);
         }
         MaterializeMask(maskLocal, outputLocal, computeLength);
     }
@@ -1451,11 +1312,7 @@ private:
             static_cast<half>(0),
             AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
             computeLength);
-        AscendC::Cast(
-            outputLocal,
-            selectLocal,
-            AscendC::RoundMode::CAST_NONE,
-            computeLength);
+        AscendC::Cast(outputLocal, selectLocal, AscendC::RoundMode::CAST_NONE, computeLength);
     }
 
     __aicore__ inline void ComputeExactInt32Vector(
@@ -1465,11 +1322,9 @@ private:
         uint32_t computeLength)
     {
         if constexpr (USE_INT32_MAX_EQ) {
-            ComputeExactInt32MaxEq(
-                selfLocal, otherLocal, outputLocal, computeLength);
+            ComputeExactInt32MaxEq(selfLocal, otherLocal, outputLocal, computeLength);
         } else {
-            ComputeExactInt32SignDiff(
-                selfLocal, otherLocal, outputLocal, computeLength);
+            ComputeExactInt32SignDiff(selfLocal, otherLocal, outputLocal, computeLength);
         }
     }
 
@@ -1491,18 +1346,8 @@ private:
             int32ZeroDiffMaskBuffer.Get<uint8_t>();
 
         AscendC::Max(maximum, selfLocal, otherLocal, computeLength);
-        AscendC::Compare(
-            selfIsMaximumMask,
-            maximum,
-            selfLocal,
-            AscendC::CMPMODE::EQ,
-            computeLength);
-        AscendC::Compare(
-            equalMask,
-            selfLocal,
-            otherLocal,
-            AscendC::CMPMODE::EQ,
-            computeLength);
+        AscendC::Compare(selfIsMaximumMask, maximum, selfLocal, AscendC::CMPMODE::EQ, computeLength);
+        AscendC::Compare(equalMask, selfLocal, otherLocal, AscendC::CMPMODE::EQ, computeLength);
 
         AscendC::LocalTensor<half> onesLocal = onesBuffer.Get<half>();
         AscendC::LocalTensor<half> zeroHalf =
@@ -1524,11 +1369,7 @@ private:
             temporary,
             AscendC::SELMODE::VSEL_TENSOR_TENSOR_MODE,
             computeLength);
-        AscendC::Cast(
-            outputLocal,
-            finalResult,
-            AscendC::RoundMode::CAST_NONE,
-            computeLength);
+        AscendC::Cast(outputLocal, finalResult, AscendC::RoundMode::CAST_NONE, computeLength);
     }
 
     __aicore__ inline void ComputeExactInt32SignDiff(
@@ -1552,38 +1393,15 @@ private:
         AscendC::LocalTensor<uint8_t> nonNegativeDiffMask =
             int32NonNegativeDiffMaskBuffer.Get<uint8_t>();
 
-        AscendC::ShiftRight(
-            scratch0, selfLocal, static_cast<int32_t>(31), computeLength);
-        AscendC::ShiftRight(
-            scratch1, otherLocal, static_cast<int32_t>(31), computeLength);
+        AscendC::ShiftRight(scratch0, selfLocal, static_cast<int32_t>(31), computeLength);
+        AscendC::ShiftRight(scratch1, otherLocal, static_cast<int32_t>(31), computeLength);
         AscendC::Duplicate(zeroInt, static_cast<int32_t>(0), computeLength);
-        AscendC::Compare(
-            sameSignMask,
-            scratch0,
-            scratch1,
-            AscendC::CMPMODE::EQ,
-            computeLength);
-        AscendC::Compare(
-            nonNegativeAMask,
-            scratch0,
-            zeroInt,
-            AscendC::CMPMODE::EQ,
-            computeLength);
+        AscendC::Compare(sameSignMask, scratch0, scratch1, AscendC::CMPMODE::EQ, computeLength);
+        AscendC::Compare(nonNegativeAMask, scratch0, zeroInt, AscendC::CMPMODE::EQ, computeLength);
         AscendC::Sub(scratch0, selfLocal, otherLocal, computeLength);
-        AscendC::ShiftRight(
-            scratch1, scratch0, static_cast<int32_t>(31), computeLength);
-        AscendC::Compare(
-            zeroDiffMask,
-            scratch0,
-            zeroInt,
-            AscendC::CMPMODE::EQ,
-            computeLength);
-        AscendC::Compare(
-            nonNegativeDiffMask,
-            scratch1,
-            zeroInt,
-            AscendC::CMPMODE::EQ,
-            computeLength);
+        AscendC::ShiftRight(scratch1, scratch0, static_cast<int32_t>(31), computeLength);
+        AscendC::Compare(zeroDiffMask, scratch0, zeroInt, AscendC::CMPMODE::EQ, computeLength);
+        AscendC::Compare(nonNegativeDiffMask, scratch1, zeroInt, AscendC::CMPMODE::EQ, computeLength);
 
         AscendC::LocalTensor<half> onesLocal = onesBuffer.Get<half>();
         AscendC::LocalTensor<half> zeroHalf =
@@ -1621,11 +1439,7 @@ private:
             temporary,
             AscendC::SELMODE::VSEL_TENSOR_TENSOR_MODE,
             computeLength);
-        AscendC::Cast(
-            outputLocal,
-            finalResult,
-            AscendC::RoundMode::CAST_NONE,
-            computeLength);
+        AscendC::Cast(outputLocal, finalResult, AscendC::RoundMode::CAST_NONE, computeLength);
     }
 
     AscendC::TBuf<AscendC::TPosition::VECCALC> maskBuffer;
@@ -1647,8 +1461,7 @@ private:
 };
 
 template <typename T, typename Policy>
-__aicore__ inline QueueInitPlan BuildQueueInitPlan(
-    const BroadcastTiling &tiling)
+__aicore__ inline QueueInitPlan BuildQueueInitPlan(const BroadcastTiling &tiling)
 {
     QueueInitPlan plan;
     uint32_t batchRows = 1;
@@ -1678,15 +1491,11 @@ __aicore__ inline QueueInitPlan BuildQueueInitPlan(
             } else {
                 plan.initializeOther = false;
             }
-        } else if constexpr (
-            Policy::METADATA == MetadataKind::INNER_RUN &&
-            Policy::PIPELINE == PipelineKind::NONE) {
+        } else if constexpr (Policy::METADATA == MetadataKind::INNER_RUN && Policy::PIPELINE == PipelineKind::NONE) {
             if (tiling.selfMode == INNER_RUN_SCALAR &&
                 tiling.otherMode == INNER_RUN_CONTIGUOUS) {
                 plan.initializeSelf = false;
-            } else if (
-                tiling.selfMode == INNER_RUN_CONTIGUOUS &&
-                tiling.otherMode == INNER_RUN_SCALAR) {
+            } else if (tiling.selfMode == INNER_RUN_CONTIGUOUS && tiling.otherMode == INNER_RUN_SCALAR) {
                 plan.initializeOther = false;
             }
         }
@@ -1694,8 +1503,7 @@ __aicore__ inline QueueInitPlan BuildQueueInitPlan(
 
     if constexpr (Policy::PIPELINE == PipelineKind::REUSED_SELF) {
         plan.otherBatchRows = batchRows;
-    } else if constexpr (
-        Policy::PIPELINE == PipelineKind::REUSED_OTHER) {
+    } else if constexpr (Policy::PIPELINE == PipelineKind::REUSED_OTHER) {
         plan.selfBatchRows = batchRows;
     }
     if constexpr (
@@ -1710,10 +1518,7 @@ __aicore__ inline QueueInitPlan BuildQueueInitPlan(
             tiling.selfRowStep == 0 &&
             tiling.otherRowStep != 0) {
             plan.otherBatchRows = batchRows;
-        } else if (
-            batchRows > 1 &&
-            tiling.otherRowStep == 0 &&
-            tiling.selfRowStep != 0) {
+        } else if (batchRows > 1 && tiling.otherRowStep == 0 && tiling.selfRowStep != 0) {
             plan.selfBatchRows = batchRows;
         }
     }
@@ -1731,11 +1536,7 @@ class Kernel {
     using Queues = QueueConfiguration<Policy::PIPELINE>;
 
 public:
-    __aicore__ inline void Init(
-        GM_ADDR self,
-        GM_ADDR other,
-        GM_ADDR output,
-        const BroadcastTiling &tiling)
+    __aicore__ inline void Init(GM_ADDR self, GM_ADDR other, GM_ADDR output, const BroadcastTiling &tiling)
     {
         this->tileElements = tiling.tileElements;
         const QueueInitPlan queuePlan =
@@ -1757,17 +1558,8 @@ public:
         // QueueInitPlan 是 policy 和 tiling 的唯一交界；资源类只
         // 执行计划，不再识别 tiling key。InitBuffer 顺序保持
         // self -> other -> output -> Vector scratch。
-        inputTransport.Init(
-            pipe,
-            self,
-            other,
-            tiling,
-            queuePlan);
-        outputTransport.Init(
-            pipe,
-            output,
-            tiling,
-            queuePlan);
+        inputTransport.Init(pipe, self, other, tiling, queuePlan);
+        outputTransport.Init(pipe, output, tiling, queuePlan);
 
         // Vector 临时区由不依赖 pipeline queue depth 的组件统一管理；
         // InitBuffer 调用顺序仍在三条 queue 之后。
@@ -1776,9 +1568,7 @@ public:
             // Broadcast 不允许 src/dst 地址重叠。两侧 VECIN queue 中的
             // materialized-side tensor 只保存 compact repeat；独立 TBuf
             // 保存展开后的完整 period，并直接交给 Compare。
-            pipe.InitBuffer(
-                materializedPeriodBuffer,
-                tiling.tileElements * static_cast<uint32_t>(sizeof(T)));
+            pipe.InitBuffer(materializedPeriodBuffer, tiling.tileElements * static_cast<uint32_t>(sizeof(T)));
         }
 
         if constexpr (Policy::METADATA == MetadataKind::BROADCAST ||
@@ -1789,8 +1579,7 @@ public:
             innerRunMetadata.Load(tiling);
             innerRunMetadata.batchRows = queuePlan.outputBatchRows;
         }
-        if constexpr (
-            Policy::METADATA == MetadataKind::MATERIALIZED_PERIOD) {
+        if constexpr (Policy::METADATA == MetadataKind::MATERIALIZED_PERIOD) {
             materializedPeriodMetadata.Load(tiling);
         }
     }
@@ -1803,17 +1592,13 @@ public:
         if constexpr (Policy::MAINLOOP == MainloopKind::DENSE_TILES) {
             this->template ProcessDenseTiles<
                 Policy::LOADER, Policy::SIDE>();
-        } else if constexpr (
-            Policy::MAINLOOP == MainloopKind::ALIGNED_ONE_TILE) {
+        } else if constexpr (Policy::MAINLOOP == MainloopKind::ALIGNED_ONE_TILE) {
             ProcessAlignedOneTile();
-        } else if constexpr (
-            Policy::MAINLOOP == MainloopKind::SCALAR_BROADCAST) {
+        } else if constexpr (Policy::MAINLOOP == MainloopKind::SCALAR_BROADCAST) {
             this->template ProcessScalarBroadcast<Policy::SIDE>();
-        } else if constexpr (
-            Policy::MAINLOOP == MainloopKind::INNER_RUN) {
+        } else if constexpr (Policy::MAINLOOP == MainloopKind::INNER_RUN) {
             ProcessInnerRunBroadcast();
-        } else if constexpr (
-            Policy::MAINLOOP == MainloopKind::CROSS_SCALAR_PERIOD) {
+        } else if constexpr (Policy::MAINLOOP == MainloopKind::CROSS_SCALAR_PERIOD) {
             this->template ProcessCrossScalarPeriods<Policy::SIDE>();
         } else {
             this->template ProcessMaterializedPeriods<
@@ -1826,16 +1611,13 @@ public:
     __aicore__ inline void ProcessCrossScalarPeriods()
     {
         constexpr OperandSide DenseSide = OPPOSITE_SIDE<ScalarSide>;
-        const uint32_t periodRows = static_cast<uint32_t>(
-            innerRunMetadata.periodRows);
-        const uint32_t validLength = static_cast<uint32_t>(
-            innerRunMetadata.runElements);
+        const uint32_t periodRows = static_cast<uint32_t>(innerRunMetadata.periodRows);
+        const uint32_t validLength = static_cast<uint32_t>(innerRunMetadata.runElements);
 
         // The dense period is identical for every outer period by Host
         // contract.  Retaining it for the complete core range is the material
         // difference from the rejected 4/8-row batch implementation.
-        inputTransport.template LoadCrossPeriodDenseRows<DenseSide>(
-            periodRows, validLength);
+        inputTransport.template LoadCrossPeriodDenseRows<DenseSide>(periodRows, validLength);
         AscendC::LocalTensor<T> denseLocal =
             inputTransport.template DeQue<DenseSide>();
 
@@ -1843,8 +1625,7 @@ public:
         workIterator.Init(innerRunMetadata);
         CrossScalarPeriodWork work{};
         while (workIterator.Next(innerRunMetadata, work)) {
-            inputTransport.template LoadCrossPeriodScalarStrip<ScalarSide>(
-                work.scalarOffset, periodRows);
+            inputTransport.template LoadCrossPeriodScalarStrip<ScalarSide>(work.scalarOffset, periodRows);
             AscendC::LocalTensor<T> scalarLocal =
                 inputTransport.template DeQue<ScalarSide>();
             AscendC::LocalTensor<uint8_t> outputLocal =
@@ -1858,8 +1639,7 @@ public:
             }
             inputTransport.template Free<ScalarSide>(scalarLocal);
             outputTransport.EnQue(outputLocal);
-            outputTransport.CopyRows(
-                work.outputOffset, periodRows, validLength);
+            outputTransport.CopyRows(work.outputOffset, periodRows, validLength);
         }
         inputTransport.template Free<DenseSide>(denseLocal);
     }
@@ -1908,21 +1688,11 @@ public:
                 broadcastRepeatLength,
             };
             if constexpr (MaterializedSide == OperandSide::SELF) {
-                AscendC::Broadcast<T, 2, 0>(
-                    materializedLocal,
-                    selfLocal,
-                    destinationShape,
-                    sourceShape);
-                ComputeLoadedInputs(
-                    materializedLocal, otherLocal, tileElements);
+                AscendC::Broadcast<T, 2, 0>(materializedLocal, selfLocal, destinationShape, sourceShape);
+                ComputeLoadedInputs(materializedLocal, otherLocal, tileElements);
             } else {
-                AscendC::Broadcast<T, 2, 0>(
-                    materializedLocal,
-                    otherLocal,
-                    destinationShape,
-                    sourceShape);
-                ComputeLoadedInputs(
-                    selfLocal, materializedLocal, tileElements);
+                AscendC::Broadcast<T, 2, 0>(materializedLocal, otherLocal, destinationShape, sourceShape);
+                ComputeLoadedInputs(selfLocal, materializedLocal, tileElements);
             }
             inputTransport.template Free<OperandSide::SELF>(selfLocal);
             inputTransport.template Free<OperandSide::OTHER>(otherLocal);
@@ -1933,9 +1703,7 @@ public:
                     materializedPeriodMetadata.repeatElements,
                     materializedPeriodMetadata.paddedRepeatElements);
             } else {
-                outputTransport.Copy(
-                    work.outputOffset,
-                    materializedPeriodMetadata.periodElements);
+                outputTransport.Copy(work.outputOffset, materializedPeriodMetadata.periodElements);
             }
         }
     }
@@ -1967,22 +1735,14 @@ public:
 
             if constexpr (Loader == LoaderKind::CONTIGUOUS) {
                 inputTransport.LoadPair(offset, validLength);
-            } else if constexpr (
-                Loader == LoaderKind::MATERIALIZED_SCALAR) {
-                inputTransport.template LoadScalarPair<PatternSide>(
-                    offset, validLength);
-            } else if constexpr (
-                Loader == LoaderKind::GENERAL_BROADCAST) {
-                inputTransport.LoadGeneralBroadcastPair(
-                    offset,
-                    validLength,
-                    broadcastMetadata);
+            } else if constexpr (Loader == LoaderKind::MATERIALIZED_SCALAR) {
+                inputTransport.template LoadScalarPair<PatternSide>(offset, validLength);
+            } else if constexpr (Loader == LoaderKind::GENERAL_BROADCAST) {
+                inputTransport.LoadGeneralBroadcastPair(offset, validLength, broadcastMetadata);
             } else if constexpr (Loader == LoaderKind::FLAT_REPEAT) {
-                inputTransport.template LoadFlatRepeatPair<PatternSide>(
-                    offset, validLength);
+                inputTransport.template LoadFlatRepeatPair<PatternSide>(offset, validLength);
             } else {
-                inputTransport.template LoadUnalignedRepeatPair<PatternSide>(
-                    offset, sourceOffset, validLength);
+                inputTransport.template LoadUnalignedRepeatPair<PatternSide>(offset, sourceOffset, validLength);
             }
             Compute();
             outputTransport.Copy(offset, validLength);
@@ -2016,24 +1776,16 @@ public:
                 const uint32_t validLength = remaining < tileElements
                     ? static_cast<uint32_t>(remaining)
                     : tileElements;
-                const uint32_t computeLength = AlignUp(
-                    validLength, ComputeAlignmentElements<T>());
+                const uint32_t computeLength = AlignUp(validLength, ComputeAlignmentElements<T>());
 
                 AscendC::LocalTensor<T> contiguousProduced =
-                    inputTransport.template AllocInnerRun<ContiguousSide>(
-                        offset,
-                        0,
-                        validLength,
-                        INNER_RUN_CONTIGUOUS);
-                inputTransport.template EnQue<ContiguousSide>(
-                    contiguousProduced);
+                    inputTransport.template AllocInnerRun<ContiguousSide>(offset, 0, validLength, INNER_RUN_CONTIGUOUS);
+                inputTransport.template EnQue<ContiguousSide>(contiguousProduced);
                 AscendC::LocalTensor<T> contiguousLocal =
                     inputTransport.template DeQue<ContiguousSide>();
-                ComputeLoadedScalar<ScalarSide>(
-                    contiguousLocal, scalar, computeLength);
+                ComputeLoadedScalar<ScalarSide>(contiguousLocal, scalar, computeLength);
                 outputTransport.Copy(offset, validLength);
-                inputTransport.template Free<ContiguousSide>(
-                    contiguousLocal);
+                inputTransport.template Free<ContiguousSide>(contiguousLocal);
                 offset += validLength;
             }
             return;
@@ -2051,14 +1803,12 @@ public:
         InnerRunWorkIterator workIterator;
         workIterator.Init(broadcastMetadata, innerRunMetadata);
         InnerRunPeriodWork work{};
-        while (workIterator.Next(
-            broadcastMetadata, innerRunMetadata, work)) {
+        while (workIterator.Next(broadcastMetadata, innerRunMetadata, work)) {
             ProcessInnerRunPeriodChunk(work);
         }
     }
 
-    __aicore__ inline void ProcessInnerRunPeriodChunk(
-        const InnerRunPeriodWork &work)
+    __aicore__ inline void ProcessInnerRunPeriodChunk(const InnerRunPeriodWork &work)
     {
         // chunk 左上角不再反解 ND 地址；调用方已用 N-D 游标维护好。
         for (uint32_t segmentIndex = 0;
@@ -2068,9 +1818,7 @@ public:
         }
     }
 
-    __aicore__ inline void ProcessInnerRunSegment(
-        const InnerRunPeriodWork &period,
-        uint32_t segmentIndex)
+    __aicore__ inline void ProcessInnerRunSegment(const InnerRunPeriodWork &period, uint32_t segmentIndex)
     {
         InnerRunTileWork tile{};
         tile.selfBase = period.selfBase;
@@ -2102,25 +1850,21 @@ public:
             if constexpr (ComputePolicy::USE_COMPARE_SCALAR) {
                 if (innerRunMetadata.selfMode == INNER_RUN_SCALAR &&
                     innerRunMetadata.otherMode == INNER_RUN_CONTIGUOUS) {
-                    ProcessScalarInnerRunSegment<OperandSide::SELF>(
-                        tile);
+                    ProcessScalarInnerRunSegment<OperandSide::SELF>(tile);
                     return;
                 }
                 if (innerRunMetadata.selfMode == INNER_RUN_CONTIGUOUS &&
                     innerRunMetadata.otherMode == INNER_RUN_SCALAR) {
-                    ProcessScalarInnerRunSegment<OperandSide::OTHER>(
-                        tile);
+                    ProcessScalarInnerRunSegment<OperandSide::OTHER>(tile);
                     return;
                 }
             }
             if (innerRunMetadata.selfRowStep == 0 && tile.rowCount > 1) {
-                ProcessReusedInnerRunSegmentByPolicy<OperandSide::SELF>(
-                    tile);
+                ProcessReusedInnerRunSegmentByPolicy<OperandSide::SELF>(tile);
                 return;
             }
             if (innerRunMetadata.otherRowStep == 0 && tile.rowCount > 1) {
-                ProcessReusedInnerRunSegmentByPolicy<OperandSide::OTHER>(
-                    tile);
+                ProcessReusedInnerRunSegmentByPolicy<OperandSide::OTHER>(tile);
                 return;
             }
             ProcessPerRowInnerRunSegment(tile);
@@ -2128,17 +1872,14 @@ public:
     }
 
     template <OperandSide ReusedSide>
-    __aicore__ inline void ProcessReusedInnerRunSegmentByPolicy(
-        const InnerRunTileWork &tile)
+    __aicore__ inline void ProcessReusedInnerRunSegmentByPolicy(const InnerRunTileWork &tile)
     {
         if constexpr (ComparePolicy<T>::USE_EXACT_INT32_VECTOR) {
             if (innerRunMetadata.batchRows > 1) {
                 if constexpr (USE_INT32_UB_BROADCAST) {
-                    ProcessUbBroadcastFlatReusedInnerRunRows<ReusedSide>(
-                        tile);
+                    ProcessUbBroadcastFlatReusedInnerRunRows<ReusedSide>(tile);
                 } else {
-                    ProcessSingleBufferedReusedInnerRunRows<ReusedSide>(
-                        tile);
+                    ProcessSingleBufferedReusedInnerRunRows<ReusedSide>(tile);
                 }
                 return;
             }
@@ -2147,14 +1888,11 @@ public:
     }
 
     template <OperandSide ReusedSide>
-    __aicore__ inline void ProcessReusedInnerRunSegment(
-        const InnerRunTileWork &tile)
+    __aicore__ inline void ProcessReusedInnerRunSegment(const InnerRunTileWork &tile)
     {
         constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
-        const uint64_t reusedBase = SelectOperandValue<ReusedSide>(
-            tile.selfBase, tile.otherBase);
-        uint64_t changingBase = SelectOperandValue<ChangingSide>(
-            tile.selfBase, tile.otherBase);
+        const uint64_t reusedBase = SelectOperandValue<ReusedSide>(tile.selfBase, tile.otherBase);
+        uint64_t changingBase = SelectOperandValue<ChangingSide>(tile.selfBase, tile.otherBase);
 
         AscendC::LocalTensor<T> reusedProduced =
             inputTransport.template AllocInnerRun<ReusedSide>(
@@ -2176,11 +1914,7 @@ public:
             inputTransport.template EnQue<ChangingSide>(changingProduced);
             AscendC::LocalTensor<T> changingLocal =
                 inputTransport.template DeQue<ChangingSide>();
-            ComputeInnerRunRowOrdered<ReusedSide>(
-                reusedLocal,
-                changingLocal,
-                rowOutputOffset,
-                tile.validLength);
+            ComputeInnerRunRowOrdered<ReusedSide>(reusedLocal, changingLocal, rowOutputOffset, tile.validLength);
             inputTransport.template Free<ChangingSide>(changingLocal);
             changingBase += innerRunMetadata.template RowStep<ChangingSide>();
             rowOutputOffset += innerRunMetadata.runElements;
@@ -2189,18 +1923,15 @@ public:
     }
 
     template <OperandSide ReusedSide>
-    __aicore__ inline void ProcessUbBroadcastFlatReusedInnerRunRows(
-        const InnerRunTileWork &tile)
+    __aicore__ inline void ProcessUbBroadcastFlatReusedInnerRunRows(const InnerRunTileWork &tile)
     {
         // Load the reused row once, expand it into a disjoint TBuf with one UB
         // Broadcast, then run the existing six-stage Max/EQ over a contiguous
         // rectangle. Changing input and output retain one 2D DMA per batch.
         // MTE3 writes only validLength bytes, so UB padding never reaches GM.
         constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
-        const uint64_t reusedBase = SelectOperandValue<ReusedSide>(
-            tile.selfBase, tile.otherBase);
-        uint64_t changingBase = SelectOperandValue<ChangingSide>(
-            tile.selfBase, tile.otherBase);
+        const uint64_t reusedBase = SelectOperandValue<ReusedSide>(tile.selfBase, tile.otherBase);
+        uint64_t changingBase = SelectOperandValue<ChangingSide>(tile.selfBase, tile.otherBase);
         const uint64_t changingRowStep =
             innerRunMetadata.template RowStep<ChangingSide>();
 
@@ -2235,8 +1966,7 @@ public:
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
             AscendC::LocalTensor<T> materializedReused =
-                compute.BroadcastReusedRows(
-                    reusedLocal, currentRows, tileElements);
+                compute.BroadcastReusedRows(reusedLocal, currentRows, tileElements);
             ComputeLoadedInputsOrderedTo<ReusedSide>(
                 materializedReused,
                 changingLocal,
@@ -2260,8 +1990,7 @@ public:
     }
 
     template <OperandSide ReusedSide>
-    __aicore__ inline void ProcessSingleBufferedReusedInnerRunRows(
-        const InnerRunTileWork &tile)
+    __aicore__ inline void ProcessSingleBufferedReusedInnerRunRows(const InnerRunTileWork &tile)
     {
         // INT32 key 9 transaction path: one queue slot contains batchRows
         // logical rows, but queue depth remains one.  The reused operand is
@@ -2269,10 +1998,8 @@ public:
         // strictly row-wise, and one 2D MTE3 writes the batch.  No prefetch or
         // overlap is introduced, so Task changes isolate issue/queue granularity.
         constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
-        const uint64_t reusedBase = SelectOperandValue<ReusedSide>(
-            tile.selfBase, tile.otherBase);
-        uint64_t changingBase = SelectOperandValue<ChangingSide>(
-            tile.selfBase, tile.otherBase);
+        const uint64_t reusedBase = SelectOperandValue<ReusedSide>(tile.selfBase, tile.otherBase);
+        uint64_t changingBase = SelectOperandValue<ChangingSide>(tile.selfBase, tile.otherBase);
         const uint64_t changingRowStep =
             innerRunMetadata.template RowStep<ChangingSide>();
 
@@ -2286,8 +2013,7 @@ public:
         AscendC::LocalTensor<T> reusedLocal =
             inputTransport.template DeQue<ReusedSide>();
 
-        const uint32_t computeLength = AlignUp(
-            tile.validLength, ComputeAlignmentElements<T>());
+        const uint32_t computeLength = AlignUp(tile.validLength, ComputeAlignmentElements<T>());
         uint64_t completedRows = 0;
         while (completedRows < tile.rowCount) {
             const uint64_t remainingRows =
@@ -2304,8 +2030,7 @@ public:
                     currentRows,
                     changingRowStep,
                     tile.validLength);
-            inputTransport.template EnQue<ChangingSide>(
-                changingProduced);
+            inputTransport.template EnQue<ChangingSide>(changingProduced);
             AscendC::LocalTensor<T> changingLocal =
                 inputTransport.template DeQue<ChangingSide>();
             AscendC::LocalTensor<uint8_t> outputLocal =
@@ -2335,8 +2060,7 @@ public:
     }
 
     template <OperandSide ReusedSide>
-    __aicore__ inline void ProcessPipelinedReusedInnerRunTiles(
-        const InnerRunTileWork &tile)
+    __aicore__ inline void ProcessPipelinedReusedInnerRunTiles(const InnerRunTileWork &tile)
     {
         // 这是 key 10/11 唯一的 INNER_RUN executor。一个 tile 包含
         // 当前 period chunk 内最多 batchRows 个
@@ -2347,10 +2071,8 @@ public:
         // batchRows=1 和不整除尾部也走同一生命周期，不再保留
         // 另一套 row executor。
         constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
-        const uint64_t reusedBase = SelectOperandValue<ReusedSide>(
-            tile.selfBase, tile.otherBase);
-        uint64_t changingBase = SelectOperandValue<ChangingSide>(
-            tile.selfBase, tile.otherBase);
+        const uint64_t reusedBase = SelectOperandValue<ReusedSide>(tile.selfBase, tile.otherBase);
+        uint64_t changingBase = SelectOperandValue<ChangingSide>(tile.selfBase, tile.otherBase);
         const uint64_t changingRowStep =
             innerRunMetadata.template RowStep<ChangingSide>();
 
@@ -2376,13 +2098,11 @@ public:
                 currentRows,
                 changingRowStep,
                 tile.validLength);
-        inputTransport.template EnQue<ChangingSide>(
-            firstChangingProduced);
+        inputTransport.template EnQue<ChangingSide>(firstChangingProduced);
         changingBase +=
             static_cast<uint64_t>(currentRows) * changingRowStep;
 
-        const uint32_t computeLength = AlignUp(
-            tile.validLength, ComputeAlignmentElements<T>());
+        const uint32_t computeLength = AlignUp(tile.validLength, ComputeAlignmentElements<T>());
         while (completedRows < tile.rowCount) {
             const uint64_t rowsAfterCurrent =
                 tile.rowCount - completedRows - currentRows;
@@ -2399,8 +2119,7 @@ public:
                         nextRows,
                         changingRowStep,
                         tile.validLength);
-                inputTransport.template EnQue<ChangingSide>(
-                    nextChangingProduced);
+                inputTransport.template EnQue<ChangingSide>(nextChangingProduced);
                 changingBase +=
                     static_cast<uint64_t>(nextRows) * changingRowStep;
             }
@@ -2430,8 +2149,7 @@ public:
         inputTransport.template Free<ReusedSide>(reusedLocal);
     }
 
-    __aicore__ inline void ProcessPerRowInnerRunSegment(
-        const InnerRunTileWork &tile)
+    __aicore__ inline void ProcessPerRowInnerRunSegment(const InnerRunTileWork &tile)
     {
         uint64_t selfRunBase = tile.selfBase;
         uint64_t otherRunBase = tile.otherBase;
@@ -2455,11 +2173,7 @@ public:
                 inputTransport.template DeQue<OperandSide::SELF>();
             AscendC::LocalTensor<T> otherLocal =
                 inputTransport.template DeQue<OperandSide::OTHER>();
-            ComputeInnerRunRowOrdered<OperandSide::SELF>(
-                selfLocal,
-                otherLocal,
-                rowOutputOffset,
-                tile.validLength);
+            ComputeInnerRunRowOrdered<OperandSide::SELF>(selfLocal, otherLocal, rowOutputOffset, tile.validLength);
             inputTransport.template Free<OperandSide::SELF>(selfLocal);
             inputTransport.template Free<OperandSide::OTHER>(otherLocal);
             selfRunBase += innerRunMetadata.selfRowStep;
@@ -2477,11 +2191,9 @@ private:
         uint32_t computeLength)
     {
         if constexpr (FirstSide == OperandSide::SELF) {
-            compute.CompareInputs(
-                firstLocal, secondLocal, outputLocal, computeLength);
+            compute.CompareInputs(firstLocal, secondLocal, outputLocal, computeLength);
         } else {
-            compute.CompareInputs(
-                secondLocal, firstLocal, outputLocal, computeLength);
+            compute.CompareInputs(secondLocal, firstLocal, outputLocal, computeLength);
         }
     }
 
@@ -2494,31 +2206,25 @@ private:
     {
         // 尾 segment 只向上补到 Vector 的 256B count 约束，
         // 不扩展到整个 UB tile。
-        const uint32_t computeLength = AlignUp(
-            validLength, ComputeAlignmentElements<T>());
+        const uint32_t computeLength = AlignUp(validLength, ComputeAlignmentElements<T>());
         AscendC::LocalTensor<uint8_t> outputLocal =
             outputTransport.Alloc();
-        ComputeLoadedInputsOrderedTo<FirstSide>(
-            firstLocal, secondLocal, outputLocal, computeLength);
+        ComputeLoadedInputsOrderedTo<FirstSide>(firstLocal, secondLocal, outputLocal, computeLength);
         outputTransport.EnQue(outputLocal);
         outputTransport.Copy(outputOffset, validLength);
     }
 
     template <OperandSide ScalarSide>
-    __aicore__ inline void ProcessScalarInnerRunSegment(
-        const InnerRunTileWork &tile)
+    __aicore__ inline void ProcessScalarInnerRunSegment(const InnerRunTileWork &tile)
     {
         constexpr OperandSide ContiguousSide = OPPOSITE_SIDE<ScalarSide>;
-        uint64_t scalarBase = SelectOperandValue<ScalarSide>(
-            tile.selfBase, tile.otherBase);
-        uint64_t contiguousBase = SelectOperandValue<ContiguousSide>(
-            tile.selfBase, tile.otherBase);
+        uint64_t scalarBase = SelectOperandValue<ScalarSide>(tile.selfBase, tile.otherBase);
+        uint64_t contiguousBase = SelectOperandValue<ContiguousSide>(tile.selfBase, tile.otherBase);
         const uint64_t scalarStep =
             innerRunMetadata.template RowStep<ScalarSide>();
         const uint64_t contiguousStep =
             innerRunMetadata.template RowStep<ContiguousSide>();
-        const uint32_t computeLength = AlignUp(
-            tile.validLength, ComputeAlignmentElements<T>());
+        const uint32_t computeLength = AlignUp(tile.validLength, ComputeAlignmentElements<T>());
 
         // 连续侧在外层行轴广播时，一个 LocalTensor 可供整个 chunk 复用；
         // 否则每行只更新地址并重新搬入连续输入。
@@ -2529,8 +2235,7 @@ private:
                     tile.segmentOffset,
                     tile.validLength,
                     INNER_RUN_CONTIGUOUS);
-            inputTransport.template EnQue<ContiguousSide>(
-                contiguousProduced);
+            inputTransport.template EnQue<ContiguousSide>(contiguousProduced);
             AscendC::LocalTensor<T> contiguousLocal =
                 inputTransport.template DeQue<ContiguousSide>();
             if (CanUseBatchedMte3FastPath(tile.validLength)) {
@@ -2540,20 +2245,15 @@ private:
                     tile.rowCount,
                     scalarStep,
                     computeLength};
-                ProcessBatchedMte3ScalarRows<ScalarSide>(
-                    contiguousLocal, batch);
-                inputTransport.template Free<ContiguousSide>(
-                    contiguousLocal);
+                ProcessBatchedMte3ScalarRows<ScalarSide>(contiguousLocal, batch);
+                inputTransport.template Free<ContiguousSide>(contiguousLocal);
                 return;
             }
             uint64_t outputOffset = tile.outputOffset;
             for (uint64_t row = 0; row < tile.rowCount; ++row) {
                 const T scalar =
                     inputTransport.template Value<ScalarSide>(scalarBase);
-                ComputeLoadedScalar<ScalarSide>(
-                    contiguousLocal,
-                    scalar,
-                    computeLength);
+                ComputeLoadedScalar<ScalarSide>(contiguousLocal, scalar, computeLength);
                 outputTransport.Copy(outputOffset, tile.validLength);
                 scalarBase += scalarStep;
                 outputOffset += innerRunMetadata.runElements;
@@ -2570,16 +2270,12 @@ private:
                     tile.segmentOffset,
                     tile.validLength,
                     INNER_RUN_CONTIGUOUS);
-            inputTransport.template EnQue<ContiguousSide>(
-                contiguousProduced);
+            inputTransport.template EnQue<ContiguousSide>(contiguousProduced);
             AscendC::LocalTensor<T> contiguousLocal =
                 inputTransport.template DeQue<ContiguousSide>();
             const T scalar =
                 inputTransport.template Value<ScalarSide>(scalarBase);
-            ComputeLoadedScalar<ScalarSide>(
-                contiguousLocal,
-                scalar,
-                computeLength);
+            ComputeLoadedScalar<ScalarSide>(contiguousLocal, scalar, computeLength);
             outputTransport.Copy(outputOffset, tile.validLength);
             inputTransport.template Free<ContiguousSide>(contiguousLocal);
             scalarBase += scalarStep;
@@ -2608,8 +2304,7 @@ private:
     {
         AscendC::LocalTensor<uint8_t> outputLocal =
             outputTransport.Alloc();
-        compute.CompareInputs(
-            selfLocal, otherLocal, outputLocal, computeLength);
+        compute.CompareInputs(selfLocal, otherLocal, outputLocal, computeLength);
         outputTransport.EnQue(outputLocal);
     }
 
@@ -2621,13 +2316,11 @@ private:
     {
         AscendC::LocalTensor<uint8_t> outputLocal =
             outputTransport.Alloc();
-        compute.template CompareScalar<ScalarSide>(
-            contiguousLocal, scalar, outputLocal, computeLength);
+        compute.template CompareScalar<ScalarSide>(contiguousLocal, scalar, outputLocal, computeLength);
         outputTransport.EnQue(outputLocal);
     }
 
-    __aicore__ inline bool CanUseBatchedMte3FastPath(
-        uint32_t validLength)
+    __aicore__ inline bool CanUseBatchedMte3FastPath(uint32_t validLength)
     {
         // Host 只会为 FP16/FP32、单 segment、可跨行复用连续输入的
         // scalar-contiguous pattern 设置 batchRows > 1。Device 再次
@@ -2639,9 +2332,7 @@ private:
 
 
     template <OperandSide ScalarSide>
-    __aicore__ inline void ProcessBatchedMte3ScalarRows(
-        AscendC::LocalTensor<T> contiguousLocal,
-        ScalarBatchWork work)
+    __aicore__ inline void ProcessBatchedMte3ScalarRows(AscendC::LocalTensor<T> contiguousLocal, ScalarBatchWork work)
     {
         // 将多行结果写入同一个 VECOUT tensor 的对齐 row slot，最后由
         // 一条二维 DataCopyPad 搬回连续 GM。对于 N=3000，UB row pitch
@@ -2658,8 +2349,7 @@ private:
                 outputTransport.Alloc();
             for (uint32_t row = 0; row < batchRows; ++row) {
                 const T scalar =
-                    inputTransport.template Value<ScalarSide>(
-                        work.scalarOffset);
+                    inputTransport.template Value<ScalarSide>(work.scalarOffset);
                 compute.template CompareScalar<ScalarSide>(
                     contiguousLocal,
                     scalar,
@@ -2668,10 +2358,7 @@ private:
                 work.scalarOffset += work.scalarStep;
             }
             outputTransport.EnQue(outputLocal);
-            outputTransport.CopyRows(
-                work.outputOffset,
-                batchRows,
-                static_cast<uint32_t>(innerRunMetadata.runElements));
+            outputTransport.CopyRows(work.outputOffset, batchRows, static_cast<uint32_t>(innerRunMetadata.runElements));
             work.outputOffset +=
                 static_cast<uint64_t>(batchRows) *
                 innerRunMetadata.runElements;
@@ -2698,11 +2385,7 @@ private:
 };
 
 template <BroadcastKey Key, typename T>
-__aicore__ inline void RunKey(
-    GM_ADDR self,
-    GM_ADDR other,
-    GM_ADDR output,
-    const BroadcastTiling &tilingData)
+__aicore__ inline void RunKey(GM_ADDR self, GM_ADDR other, GM_ADDR output, const BroadcastTiling &tilingData)
 {
     using Policy = KernelPolicy<Key>;
     // key 10/11 与 14--19 只对拥有原生 FP16/FP32 Compare 路径的 dtype
