@@ -91,14 +91,7 @@ enum class BroadcastPattern : uint8_t {
     GENERAL,
 };
 
-// Host compiler pipeline.  These structures deliberately do not cross the
-// Host/Device ABI boundary:
-//
-// Frontend/analysis owns rich broadcast facts; scheduling adds target-aware
-// choices; SelectedPlan is the single object lowered into GreaterTilingData.
-// The first refactor stage keeps the existing ABI payload intact so every key,
-// blockDim and field value remains byte-for-byte comparable with the golden
-// implementation.
+// Host-only analysis and the one selected Device contract.
 struct BroadcastAnalysis {
     GreaterTilingData metadata{};
     ge::DataType dataType = static_cast<ge::DataType>(-1);
@@ -110,14 +103,6 @@ struct BroadcastAnalysis {
 struct TargetInfo {
     uint32_t hardwareAiv = FALLBACK_BLOCK_DIM;
     uint64_t ubBytes = 0;
-};
-
-struct ScheduleFacts {
-    uint32_t vectorElements = 0;
-    uint32_t tileLength = 0;
-    uint32_t innerRunSegmentCount = 0;
-    bool empty = false;
-    bool useAlignedOneTile = false;
 };
 
 struct SelectedPlan {
@@ -227,9 +212,7 @@ uint32_t GetAvailableInnerRunAiv(const TargetInfo &target)
 }
 
 uint32_t ConfigureMultiCoreTiling(
-    const TargetInfo &target,
-    GreaterTilingData &tiling,
-    uint32_t vectorElements)
+    const TargetInfo &target, GreaterTilingData &tiling, uint32_t vectorElements)
 {
     // 每个核至少分到约一个完整 UB tile，避免小 tensor 为了“用满核”而
     // 产生大量启动开销。blockLength 对齐到 Vector 元素数，因此普通核的
@@ -249,9 +232,7 @@ uint32_t ConfigureMultiCoreTiling(
         CeilDiv(tiling.totalLength, tiling.blockLength));
 }
 
-uint32_t ConfigureInnerRunMultiCoreTiling(
-    const TargetInfo &target,
-    GreaterTilingData &tiling)
+uint32_t ConfigureInnerRunMultiCoreTiling(const TargetInfo &target, GreaterTilingData &tiling)
 {
     // blockDim 只表示 row partition 数。Device 用 quotient/remainder
     // 直接均分 innerRunRowCount，不再通过旧的 row tile/work unit 字段
@@ -275,9 +256,7 @@ uint32_t ConfigureInnerRunMultiCoreTiling(
     return static_cast<uint32_t>(usefulCoreCount);
 }
 
-uint32_t ConfigureMaterializedPeriodMultiCoreTiling(
-    const TargetInfo &target,
-    GreaterTilingData &tiling)
+uint32_t ConfigureMaterializedPeriodMultiCoreTiling(const TargetInfo &target, GreaterTilingData &tiling)
 {
     const uint32_t availableAiv = GetAvailableInnerRunAiv(target);
     tiling.blockLength = 0;
@@ -286,9 +265,7 @@ uint32_t ConfigureMaterializedPeriodMultiCoreTiling(
         FALLBACK_BLOCK_DIM));
 }
 
-uint32_t ConfigureCrossScalarPeriodMultiCoreTiling(
-    const TargetInfo &target,
-    GreaterTilingData &tiling)
+uint32_t ConfigureCrossScalarPeriodMultiCoreTiling(const TargetInfo &target, GreaterTilingData &tiling)
 {
     const uint32_t availableAiv = GetAvailableInnerRunAiv(target);
     const uint64_t periodCount =
@@ -773,10 +750,7 @@ uint64_t EstimateMaterializedPeriodUbBytes(
 }
 
 bool ConfigureMaterializedPeriod(
-    const TargetInfo &target,
-    GreaterTilingData &tiling,
-    ge::DataType dataType,
-    GreaterTilingKey &key)
+    const TargetInfo &target, GreaterTilingData &tiling, ge::DataType dataType, GreaterTilingKey &key)
 {
     if (!MATERIALIZED_PERIOD_ENABLED ||
         (dataType != ge::DT_FLOAT16 && dataType != ge::DT_FLOAT) ||
@@ -974,10 +948,7 @@ uint64_t EstimateCrossScalarPeriodUbBytes(
 }
 
 bool ConfigureCrossScalarPeriod(
-    const TargetInfo &target,
-    GreaterTilingData &tiling,
-    ge::DataType dataType,
-    GreaterTilingKey &key)
+    const TargetInfo &target, GreaterTilingData &tiling, ge::DataType dataType, GreaterTilingKey &key)
 {
     if (!CROSS_SCALAR_PERIOD_ENABLED ||
         (dataType != ge::DT_FLOAT16 && dataType != ge::DT_FLOAT) ||
@@ -1200,10 +1171,7 @@ uint32_t ChooseInt32ReusedRowBatchRows(
 }
 
 void ConfigureInt32ReusedRowBatch(
-    const TargetInfo &target,
-    GreaterTilingData &tiling,
-    ge::DataType dataType,
-    uint32_t blockDim)
+    const TargetInfo &target, GreaterTilingData &tiling, ge::DataType dataType, uint32_t blockDim)
 {
     if (!INT32_REUSED_ROW_BATCH_ENABLED || blockDim == 0 ||
         !IsInt32OneSideReusedInnerRun(tiling, dataType)) {
@@ -1306,10 +1274,7 @@ uint32_t ChoosePipelinedInnerRunBatchRows(
 }
 
 uint64_t GetInnerRunTilingKey(
-    const TargetInfo &target,
-    GreaterTilingData &tiling,
-    ge::DataType dataType,
-    uint32_t blockDim)
+    const TargetInfo &target, GreaterTilingData &tiling, ge::DataType dataType, uint32_t blockDim)
 {
     ConfigureScalarInnerRunOutputBatching(tiling, dataType);
     ConfigureInt32ReusedRowBatch(target, tiling, dataType, blockDim);
@@ -1354,15 +1319,10 @@ uint64_t GetInnerRunTilingKey(
         : GreaterTilingKey::INNER_RUN_REUSED_OTHER_PIPELINE);
 }
 
-bool BuildBroadcastAnalysis(
-    const gert::Shape &selfShape,
-    const gert::Shape &otherShape,
-    ge::DataType selfType,
-    ge::DataType otherType,
-    BroadcastAnalysis &analysis)
+bool BuildBroadcastAnalysis(const gert::Shape &selfShape, const gert::Shape &otherShape,
+    ge::DataType selfType, ge::DataType otherType, BroadcastAnalysis &analysis)
 {
-    // Frontend: translate CANN descriptors into one Host-only semantic fact
-    // bundle.  No tile, core, key or executor decision belongs here.
+    // This stage resolves broadcast semantics only; it never selects a tile or key.
     if (selfType != otherType) {
         return false;
     }
@@ -1384,144 +1344,80 @@ bool BuildBroadcastAnalysis(
     }
 
     analysis.shapesEqual = ShapesEqual(selfShape, otherShape);
-    analysis.pattern = ClassifyBroadcastPattern(
-        analysis.shapesEqual, metadata, analysis.typeSize);
+    analysis.pattern = ClassifyBroadcastPattern(analysis.shapesEqual, metadata, analysis.typeSize);
     return true;
 }
 
-bool BuildScheduleFacts(
-    const BroadcastAnalysis &analysis,
-    ScheduleFacts &facts)
+bool BuildSelectedPlan(const BroadcastAnalysis &analysis, const TargetInfo &target, SelectedPlan &plan)
 {
-    // Analysis pass: derive schedule-relevant facts without mutating semantic
-    // metadata.  Profitability and executor selection remain in SelectPlan.
-    facts = ScheduleFacts{};
     const GreaterTilingData &metadata = analysis.metadata;
+    plan = SelectedPlan{};
+    plan.tiling = metadata;
     if (metadata.totalLength == 0) {
-        facts.empty = true;
+        plan.tilingKey = GetTilingKey(analysis.pattern, false);
         return true;
     }
 
-    facts.vectorElements = VECTOR_BYTES / analysis.typeSize;
-    const uint32_t maxTileElements =
-        MAX_INPUT_TILE_BYTES / analysis.typeSize;
-    uint64_t logicalTileLength = std::min<uint64_t>(
-        metadata.totalLength, maxTileElements);
+    const uint32_t vectorElements = VECTOR_BYTES / analysis.typeSize;
+    const uint32_t maxTileElements = MAX_INPUT_TILE_BYTES / analysis.typeSize;
+    // A tile may not cross an unaligned repeat or INNER_RUN run boundary.
+    uint64_t logicalTileLength = std::min<uint64_t>(metadata.totalLength, maxTileElements);
     if (analysis.pattern == BroadcastPattern::SELF_UNALIGNED_REPEAT) {
-        logicalTileLength = std::min<uint64_t>(
-            logicalTileLength, metadata.selfLength);
-    } else if (
-        analysis.pattern == BroadcastPattern::OTHER_UNALIGNED_REPEAT) {
-        logicalTileLength = std::min<uint64_t>(
-            logicalTileLength, metadata.otherLength);
+        logicalTileLength = std::min<uint64_t>(logicalTileLength, metadata.selfLength);
+    } else if (analysis.pattern == BroadcastPattern::OTHER_UNALIGNED_REPEAT) {
+        logicalTileLength = std::min<uint64_t>(logicalTileLength, metadata.otherLength);
     } else if (analysis.pattern == BroadcastPattern::INNER_RUN) {
-        logicalTileLength = std::min<uint64_t>(
-            logicalTileLength, metadata.innerRunLength);
-        // Default zero preserves the production rule.  The calibration cap
-        // is analysis-only input to the existing batch planner; it does not
-        // introduce a new executor or Device contract.
+        logicalTileLength = std::min<uint64_t>(logicalTileLength, metadata.innerRunLength);
         if (INT32_MAX_TILE_ELEMENTS != 0 &&
             INT32_REUSED_ROW_BATCH_ENABLED &&
             INT32_UB_BROADCAST_FLAT_ENABLED &&
-            IsInt32OneSideReusedInnerRun(
-                metadata, analysis.dataType)) {
-            logicalTileLength = std::min<uint64_t>(
-                logicalTileLength, INT32_MAX_TILE_ELEMENTS);
+            IsInt32OneSideReusedInnerRun(metadata, analysis.dataType)) {
+            logicalTileLength = std::min<uint64_t>(logicalTileLength, INT32_MAX_TILE_ELEMENTS);
         }
     }
 
-    facts.tileLength = static_cast<uint32_t>(
-        AlignUp(logicalTileLength, facts.vectorElements));
+    plan.tiling.tileLength = static_cast<uint32_t>(AlignUp(logicalTileLength, vectorElements));
     if (analysis.pattern == BroadcastPattern::INNER_RUN) {
-        const uint64_t segmentCount = CeilDiv(
-            metadata.innerRunLength, facts.tileLength);
+        const uint64_t segmentCount = CeilDiv(metadata.innerRunLength, plan.tiling.tileLength);
         if (segmentCount > std::numeric_limits<uint32_t>::max()) {
             return false;
         }
-        facts.innerRunSegmentCount =
-            static_cast<uint32_t>(segmentCount);
+        plan.tiling.innerRunSegmentCount = static_cast<uint32_t>(segmentCount);
     }
 
-    const bool inputBytesAligned = metadata.totalLength %
-        (DATA_COPY_ALIGN_BYTES / analysis.typeSize) == 0;
-    const bool outputBytesAligned =
-        metadata.totalLength % DATA_COPY_ALIGN_BYTES == 0;
-    facts.useAlignedOneTile = analysis.shapesEqual &&
-        metadata.totalLength == facts.tileLength &&
+    const bool inputBytesAligned = metadata.totalLength % (DATA_COPY_ALIGN_BYTES / analysis.typeSize) == 0;
+    const bool outputBytesAligned = metadata.totalLength % DATA_COPY_ALIGN_BYTES == 0;
+    const bool useAlignedOneTile = analysis.shapesEqual && metadata.totalLength == plan.tiling.tileLength &&
         inputBytesAligned && outputBytesAligned;
+
+    // Preserve the established specialization priority before the generic INNER_RUN plan.
+    GreaterTilingKey materializedKey = GreaterTilingKey::MATERIALIZED_PERIOD_SELF;
+    const bool useMaterializedPeriod = analysis.pattern == BroadcastPattern::INNER_RUN &&
+        ConfigureMaterializedPeriod(target, plan.tiling, analysis.dataType, materializedKey);
+    GreaterTilingKey crossScalarPeriodKey = GreaterTilingKey::CROSS_PERIOD_SELF_SCALAR;
+    const bool useCrossScalarPeriod = !useMaterializedPeriod && analysis.pattern == BroadcastPattern::INNER_RUN &&
+        ConfigureCrossScalarPeriod(target, plan.tiling, analysis.dataType, crossScalarPeriodKey);
+
+    if (useMaterializedPeriod) {
+        plan.blockDim = ConfigureMaterializedPeriodMultiCoreTiling(target, plan.tiling);
+        plan.tilingKey = KeyValue(materializedKey);
+    } else if (useCrossScalarPeriod) {
+        plan.blockDim = ConfigureCrossScalarPeriodMultiCoreTiling(target, plan.tiling);
+        plan.tilingKey = KeyValue(crossScalarPeriodKey);
+    } else if (analysis.pattern == BroadcastPattern::INNER_RUN) {
+        plan.blockDim = ConfigureInnerRunMultiCoreTiling(target, plan.tiling);
+        plan.tilingKey = GetInnerRunTilingKey(target, plan.tiling, analysis.dataType, plan.blockDim);
+    } else {
+        plan.blockDim = ConfigureMultiCoreTiling(target, plan.tiling, vectorElements);
+        plan.tilingKey = GetTilingKey(analysis.pattern, useAlignedOneTile);
+    }
     return true;
 }
 
-SelectedPlan SelectPlan(
-    const BroadcastAnalysis &analysis,
-    const ScheduleFacts &facts,
-    const TargetInfo &target)
+void EmitSelectedPlan(gert::TilingContext *context, const SelectedPlan &plan)
 {
-    // Scheduler: all profitability and legality choices converge here.  The
-    // result is singular; backend emission must not reconsider the decision.
-    plan = SelectedPlan{};
-    plan.tiling = analysis.metadata;
-    if (facts.empty) {
-        plan.tiling.blockLength = 0;
-        plan.tiling.tileLength = 0;
-        plan.tilingKey = GetTilingKey(analysis.pattern, false);
-        plan.blockDim = FALLBACK_BLOCK_DIM;
-        return plan;
-    }
-
-    plan.tiling.tileLength = facts.tileLength;
-    plan.tiling.innerRunSegmentCount = facts.innerRunSegmentCount;
-
-    GreaterTilingKey materializedKey =
-        GreaterTilingKey::MATERIALIZED_PERIOD_SELF;
-    const bool useMaterializedPeriod =
-        analysis.pattern == BroadcastPattern::INNER_RUN &&
-        ConfigureMaterializedPeriod(
-            target, plan.tiling, analysis.dataType, materializedKey);
-    GreaterTilingKey crossScalarPeriodKey =
-        GreaterTilingKey::CROSS_PERIOD_SELF_SCALAR;
-    const bool useCrossScalarPeriod =
-        !useMaterializedPeriod &&
-        analysis.pattern == BroadcastPattern::INNER_RUN &&
-        ConfigureCrossScalarPeriod(
-            target,
-            plan.tiling,
-            analysis.dataType,
-            crossScalarPeriodKey);
-
-    if (useMaterializedPeriod) {
-        plan.blockDim = ConfigureMaterializedPeriodMultiCoreTiling(
-            target, plan.tiling);
-        plan.tilingKey = KeyValue(materializedKey);
-    } else if (useCrossScalarPeriod) {
-        plan.blockDim = ConfigureCrossScalarPeriodMultiCoreTiling(
-            target, plan.tiling);
-        plan.tilingKey = KeyValue(crossScalarPeriodKey);
-    } else if (analysis.pattern == BroadcastPattern::INNER_RUN) {
-        plan.blockDim = ConfigureInnerRunMultiCoreTiling(
-            target, plan.tiling);
-        plan.tilingKey = GetInnerRunTilingKey(
-            target,
-            plan.tiling,
-            analysis.dataType,
-            plan.blockDim);
-    } else {
-        plan.blockDim = ConfigureMultiCoreTiling(
-            target, plan.tiling, facts.vectorElements);
-        plan.tilingKey = GetTilingKey(
-            analysis.pattern, facts.useAlignedOneTile);
-    }
-    return plan;
-}
-
-void EmitSelectedPlan(
-    gert::TilingContext *context,
-    const SelectedPlan &plan)
-{
-    // Backend: a deliberately dumb lowering step.  It serializes exactly one
-    // selected contract and never changes executor, tile or blockDim.
-    GreaterTilingData *tiling =
-        context->GetTilingData<GreaterTilingData>();
+    // Backend serialization is intentionally free of scheduling decisions.
+    GreaterTilingData *tiling = context->GetTilingData<GreaterTilingData>();
     *tiling = plan.tiling;
     context->SetTilingKey(plan.tilingKey);
     context->SetBlockDim(plan.blockDim);
@@ -1535,35 +1431,21 @@ namespace optiling {
 
 static ge::graphStatus TilingFunc(gert::TilingContext *context)
 {
-    // Explicit Host compiler pipeline.  Only frontend and backend know the
-    // CANN context; intermediate stages exchange Host-only facts and one
-    // selected execution contract.
     const gert::Shape &selfShape = context->GetInputShape(0)->GetOriginShape();
     const gert::Shape &otherShape = context->GetInputShape(1)->GetOriginShape();
     const ge::DataType selfType = context->GetInputDesc(0)->GetDataType();
     const ge::DataType otherType = context->GetInputDesc(1)->GetDataType();
 
     BroadcastAnalysis analysis{};
-    if (!BuildBroadcastAnalysis(
-            selfShape,
-            otherShape,
-            selfType,
-            otherType,
-            analysis)) {
+    if (!BuildBroadcastAnalysis(selfShape, otherShape, selfType, otherType, analysis)) {
         return ge::GRAPH_FAILED;
     }
 
-    ScheduleFacts facts{};
-    if (!BuildScheduleFacts(analysis, facts)) {
+    const TargetInfo target = analysis.metadata.totalLength == 0 ? TargetInfo{} : GetTargetInfo(context);
+    SelectedPlan plan{};
+    if (!BuildSelectedPlan(analysis, target, plan)) {
         return ge::GRAPH_FAILED;
     }
-
-    // Empty tensors never query target resources in the golden path.  Keep
-    // that behavior while still passing a complete target object downstream.
-    const TargetInfo target = facts.empty
-        ? TargetInfo{}
-        : GetTargetInfo(context);
-    const SelectedPlan plan = SelectPlan(analysis, facts, target);
     EmitSelectedPlan(context, plan);
     return ge::GRAPH_SUCCESS;
 }
