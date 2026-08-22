@@ -969,6 +969,24 @@ compile/build 与完整设备 correctness 仍是等价性门禁，未通过前�
 key 数值经脚本逐项确认未变。旧的比赛式 CMake cache 名只留在仓库顶层兼容
 边界，保证历史实验命令仍可复现，不再渗入 op_host/op_kernel 源码。
 
+第三轮结构收敛把“语义、物理计划、资源、数据布局变换、计算”分成了可检查的
+边界，但仍在编译期静态融合，不引入运行时虚函数或新的 tiling key。Host 的
+`LayoutIR` 唯一拥有规范化广播 metadata，`LowerLayout` 只把它降低为既有
+`BroadcastTiling + key + blockDim` 设备契约；18 个 key 的 Device 映射改为显式
+`PolicySpec`，不再由嵌套三元表达式反推 backend 行为。`ResourcePlan` 统一决定
+queue 行数、compute 元素数和 materializer 容量，`InputMaterializer` 独占 reused-row
+的 UB 展开，`CompareCompute` 只接收连续 tensor，不再知道输入如何物化。
+
+INT32 single-buffer 的 row-wise 与 UB-flat executor 合并为同一 transport mainloop，
+只由编译期 `MaterializeKind` 选择 compute 视图；可能含 scalar changing input 的
+batch-1 通用 leaf 和 double-buffer pipeline 刻意保持独立，避免扩大行为变化。
+同时删除所有 dtype policy 都不会实例化的 exact-scalar 死分支。Host/Kernel 合计由
+3961 行降至 3891 行，净减 70 行。23 个 tiling ABI 字段的类型与顺序、18 个 key
+数值和 policy 映射、`InitBuffer` 资源顺序均保持不变；本地 85 项模型/证据测试、
+policy suite、脚本语法和 diff 门禁通过。由于组件边界变化仍可能影响 Bisheng
+内联与对象布局，只有完成 CANN 8.5 五 dtype compile probe、正式构建、完整设备
+correctness 与同环境 profile 后，才能声明生成代码和性能等价。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

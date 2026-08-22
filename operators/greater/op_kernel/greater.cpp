@@ -67,6 +67,11 @@ enum class PipelineKind : uint8_t {
     REUSED_OTHER,
 };
 
+enum class MaterializeKind : uint8_t {
+    NONE,
+    REUSED_ROWS,
+};
+
 enum class MainloopKind : uint8_t {
     DENSE_TILES,
     ALIGNED_ONE_TILE,
@@ -76,72 +81,69 @@ enum class MainloopKind : uint8_t {
     CROSS_SCALAR_PERIOD,
 };
 
-template <BroadcastKey Key>
-struct KernelPolicy {
-    static constexpr bool IS_MATERIALIZED_PERIOD =
-        Key == BroadcastKey::MATERIALIZED_PERIOD_SELF ||
-        Key == BroadcastKey::MATERIALIZED_PERIOD_OTHER ||
-        Key == BroadcastKey::PADDED_MATERIALIZED_PERIOD_SELF ||
-        Key == BroadcastKey::PADDED_MATERIALIZED_PERIOD_OTHER;
-    static constexpr bool IS_PADDED_MATERIALIZED_PERIOD =
-        Key == BroadcastKey::PADDED_MATERIALIZED_PERIOD_SELF ||
-        Key == BroadcastKey::PADDED_MATERIALIZED_PERIOD_OTHER;
-    static constexpr bool IS_CROSS_SCALAR_PERIOD =
-        Key == BroadcastKey::CROSS_PERIOD_SELF_SCALAR ||
-        Key == BroadcastKey::CROSS_PERIOD_OTHER_SCALAR;
-    static constexpr bool IS_INNER_RUN =
-        Key == BroadcastKey::INNER_RUN ||
-        Key == BroadcastKey::INNER_RUN_REUSED_SELF_PIPELINE ||
-        Key == BroadcastKey::INNER_RUN_REUSED_OTHER_PIPELINE ||
-        IS_CROSS_SCALAR_PERIOD;
-    static constexpr bool USE_OTHER_SIDE =
-        Key == BroadcastKey::OTHER_SCALAR ||
-        Key == BroadcastKey::OTHER_FLAT_REPEAT ||
-        Key == BroadcastKey::OTHER_UNALIGNED_REPEAT ||
-        Key == BroadcastKey::INNER_RUN_REUSED_OTHER_PIPELINE ||
-        Key == BroadcastKey::MATERIALIZED_PERIOD_OTHER ||
-        Key == BroadcastKey::PADDED_MATERIALIZED_PERIOD_OTHER ||
-        Key == BroadcastKey::CROSS_PERIOD_OTHER_SCALAR;
-    static constexpr MetadataKind METADATA =
-        Key == BroadcastKey::GENERAL_BROADCAST
-        ? MetadataKind::BROADCAST
-        : (IS_INNER_RUN
-            ? MetadataKind::INNER_RUN
-            : (IS_MATERIALIZED_PERIOD
-                ? MetadataKind::MATERIALIZED_PERIOD
-                : MetadataKind::BASIC));
-    static constexpr MainloopKind MAINLOOP =
-        Key == BroadcastKey::ALIGNED_ONE_TILE
-        ? MainloopKind::ALIGNED_ONE_TILE
-        : (Key == BroadcastKey::SELF_SCALAR ||
-           Key == BroadcastKey::OTHER_SCALAR)
-            ? MainloopKind::SCALAR_BROADCAST
-            : (IS_CROSS_SCALAR_PERIOD
-                ? MainloopKind::CROSS_SCALAR_PERIOD
-                : (IS_INNER_RUN
-                    ? MainloopKind::INNER_RUN
-                : (IS_MATERIALIZED_PERIOD
-                    ? MainloopKind::MATERIALIZED_PERIOD
-                    : MainloopKind::DENSE_TILES)));
-    static constexpr LoaderKind LOADER =
-        Key == BroadcastKey::GENERAL_BROADCAST
-        ? LoaderKind::GENERAL_BROADCAST
-        : (Key == BroadcastKey::SELF_FLAT_REPEAT ||
-           Key == BroadcastKey::OTHER_FLAT_REPEAT)
-            ? LoaderKind::FLAT_REPEAT
-            : (Key == BroadcastKey::SELF_UNALIGNED_REPEAT ||
-               Key == BroadcastKey::OTHER_UNALIGNED_REPEAT)
-                ? LoaderKind::UNALIGNED_REPEAT
-                : LoaderKind::CONTIGUOUS;
-    static constexpr OperandSide SIDE = USE_OTHER_SIDE
-        ? OperandSide::OTHER : OperandSide::SELF;
-    static constexpr PipelineKind PIPELINE =
-        Key == BroadcastKey::INNER_RUN_REUSED_SELF_PIPELINE
-        ? PipelineKind::REUSED_SELF
-        : (Key == BroadcastKey::INNER_RUN_REUSED_OTHER_PIPELINE
-            ? PipelineKind::REUSED_OTHER
-            : PipelineKind::NONE);
+template <MetadataKind Metadata, MainloopKind Mainloop,
+    LoaderKind Loader = LoaderKind::CONTIGUOUS, OperandSide Side = OperandSide::SELF,
+    PipelineKind Pipeline = PipelineKind::NONE, bool PaddedRows = false>
+struct PolicySpec {
+    static constexpr MetadataKind METADATA = Metadata;
+    static constexpr MainloopKind MAINLOOP = Mainloop;
+    static constexpr LoaderKind LOADER = Loader;
+    static constexpr OperandSide SIDE = Side;
+    static constexpr PipelineKind PIPELINE = Pipeline;
+    static constexpr bool IS_MATERIALIZED_PERIOD = Mainloop == MainloopKind::MATERIALIZED_PERIOD;
+    static constexpr bool IS_PADDED_MATERIALIZED_PERIOD = PaddedRows;
+    static constexpr bool IS_CROSS_SCALAR_PERIOD = Mainloop == MainloopKind::CROSS_SCALAR_PERIOD;
 };
+
+template <BroadcastKey Key>
+struct KernelPolicy;
+
+template <> struct KernelPolicy<BroadcastKey::CONTIGUOUS>
+    : PolicySpec<MetadataKind::BASIC, MainloopKind::DENSE_TILES> {};
+template <> struct KernelPolicy<BroadcastKey::ALIGNED_ONE_TILE>
+    : PolicySpec<MetadataKind::BASIC, MainloopKind::ALIGNED_ONE_TILE> {};
+template <> struct KernelPolicy<BroadcastKey::SELF_SCALAR>
+    : PolicySpec<MetadataKind::BASIC, MainloopKind::SCALAR_BROADCAST> {};
+template <> struct KernelPolicy<BroadcastKey::OTHER_SCALAR>
+    : PolicySpec<MetadataKind::BASIC, MainloopKind::SCALAR_BROADCAST,
+        LoaderKind::CONTIGUOUS, OperandSide::OTHER> {};
+template <> struct KernelPolicy<BroadcastKey::GENERAL_BROADCAST>
+    : PolicySpec<MetadataKind::BROADCAST, MainloopKind::DENSE_TILES,
+        LoaderKind::GENERAL_BROADCAST> {};
+template <> struct KernelPolicy<BroadcastKey::SELF_FLAT_REPEAT>
+    : PolicySpec<MetadataKind::BASIC, MainloopKind::DENSE_TILES, LoaderKind::FLAT_REPEAT> {};
+template <> struct KernelPolicy<BroadcastKey::OTHER_FLAT_REPEAT>
+    : PolicySpec<MetadataKind::BASIC, MainloopKind::DENSE_TILES,
+        LoaderKind::FLAT_REPEAT, OperandSide::OTHER> {};
+template <> struct KernelPolicy<BroadcastKey::SELF_UNALIGNED_REPEAT>
+    : PolicySpec<MetadataKind::BASIC, MainloopKind::DENSE_TILES, LoaderKind::UNALIGNED_REPEAT> {};
+template <> struct KernelPolicy<BroadcastKey::OTHER_UNALIGNED_REPEAT>
+    : PolicySpec<MetadataKind::BASIC, MainloopKind::DENSE_TILES,
+        LoaderKind::UNALIGNED_REPEAT, OperandSide::OTHER> {};
+template <> struct KernelPolicy<BroadcastKey::INNER_RUN>
+    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN> {};
+template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_SELF_PIPELINE>
+    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
+        LoaderKind::CONTIGUOUS, OperandSide::SELF, PipelineKind::REUSED_SELF> {};
+template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_OTHER_PIPELINE>
+    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
+        LoaderKind::CONTIGUOUS, OperandSide::OTHER, PipelineKind::REUSED_OTHER> {};
+template <> struct KernelPolicy<BroadcastKey::MATERIALIZED_PERIOD_SELF>
+    : PolicySpec<MetadataKind::MATERIALIZED_PERIOD, MainloopKind::MATERIALIZED_PERIOD> {};
+template <> struct KernelPolicy<BroadcastKey::MATERIALIZED_PERIOD_OTHER>
+    : PolicySpec<MetadataKind::MATERIALIZED_PERIOD, MainloopKind::MATERIALIZED_PERIOD,
+        LoaderKind::CONTIGUOUS, OperandSide::OTHER> {};
+template <> struct KernelPolicy<BroadcastKey::PADDED_MATERIALIZED_PERIOD_SELF>
+    : PolicySpec<MetadataKind::MATERIALIZED_PERIOD, MainloopKind::MATERIALIZED_PERIOD,
+        LoaderKind::CONTIGUOUS, OperandSide::SELF, PipelineKind::NONE, true> {};
+template <> struct KernelPolicy<BroadcastKey::PADDED_MATERIALIZED_PERIOD_OTHER>
+    : PolicySpec<MetadataKind::MATERIALIZED_PERIOD, MainloopKind::MATERIALIZED_PERIOD,
+        LoaderKind::CONTIGUOUS, OperandSide::OTHER, PipelineKind::NONE, true> {};
+template <> struct KernelPolicy<BroadcastKey::CROSS_PERIOD_SELF_SCALAR>
+    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::CROSS_SCALAR_PERIOD> {};
+template <> struct KernelPolicy<BroadcastKey::CROSS_PERIOD_OTHER_SCALAR>
+    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::CROSS_SCALAR_PERIOD,
+        LoaderKind::CONTIGUOUS, OperandSide::OTHER> {};
 
 struct BroadcastMetadata {
     __aicore__ inline void Load(const BroadcastTiling &tiling)
@@ -254,12 +256,14 @@ struct CrossScalarPeriodWork {
     uint64_t scalarOffset;
 };
 
-struct QueueInitPlan {
+struct ResourcePlan {
     bool initializeSelf = true;
     bool initializeOther = true;
     uint32_t selfBatchRows = 1;
     uint32_t otherBatchRows = 1;
     uint32_t outputBatchRows = 1;
+    uint32_t computeElements = 0;
+    uint32_t materializedElements = 0;
 };
 
 struct DenseBroadcastAddressing {
@@ -568,7 +572,7 @@ public:
         AscendC::TPipe &pipe,
         GM_ADDR output,
         const BroadcastTiling &tiling,
-        const QueueInitPlan &plan)
+        const ResourcePlan &plan)
     {
         this->tileElements = tiling.tileElements;
         outputGm.SetGlobalBuffer((__gm__ uint8_t *)output, tiling.totalElements);
@@ -653,56 +657,38 @@ private:
     uint32_t tileElements = 0;
 };
 
-// 默认策略：输入类型本身可以直接执行 Vector Compare(GT)。
-template <typename T>
-struct ComparePolicy {
-    using ComputeType = T;
-    static constexpr bool NEED_CAST = false;
-    static constexpr bool USE_EXACT_SCALAR = false;
-    static constexpr bool USE_EXACT_INT32_VECTOR = false;
-    static constexpr bool USE_SCALAR_FILL = false;
-    // 当前默认策略只会实例化为 half/float；二者可直接使用
-    // CompareScalar，避免把广播标量 Duplicate 成整个 LocalTensor。
-    static constexpr bool USE_COMPARE_SCALAR = true;
+template <typename Compute, bool Cast, bool ExactInt32, bool ScalarFill, bool CompareScalar>
+struct ComputeSpec {
+    using ComputeType = Compute;
+    static constexpr bool NEED_CAST = Cast;
+    static constexpr bool USE_EXACT_INT32_VECTOR = ExactInt32;
+    static constexpr bool USE_SCALAR_FILL = ScalarFill;
+    static constexpr bool USE_COMPARE_SCALAR = CompareScalar;
 };
 
+// FP16/FP32 execute native GT and support direct CompareScalar.
+template <typename T>
+struct ComparePolicy : ComputeSpec<T, false, false, false, true> {};
+
 template <>
-struct ComparePolicy<bfloat16_t> {
+struct ComparePolicy<bfloat16_t> : ComputeSpec<float, true, false, false, false> {
     // BF16 与 FP32 指数位相同，BF16 尾数是 FP32 尾数的子集，因此
     // BF16 -> FP32 不丢失数值，Inf/NaN 的 Greater 语义也保持不变。
-    using ComputeType = float;
-    static constexpr bool NEED_CAST = true;
-    static constexpr bool USE_EXACT_SCALAR = false;
-    static constexpr bool USE_EXACT_INT32_VECTOR = false;
-    static constexpr bool USE_SCALAR_FILL = false;
-    static constexpr bool USE_COMPARE_SCALAR = false;
 };
 
 template <>
-struct ComparePolicy<int8_t> {
+struct ComparePolicy<int8_t> : ComputeSpec<half, true, false, true, false> {
     // 所有 int8 值都可以被 half 精确表示，先 Cast 再 Compare 不损失精度。
-    using ComputeType = half;
-    static constexpr bool NEED_CAST = true;
-    static constexpr bool USE_EXACT_SCALAR = false;
-    static constexpr bool USE_EXACT_INT32_VECTOR = false;
     // Atlas A2/Ascend 910B 的 Vector Duplicate 不支持 int8_t 输出。
     // 标量广播先用精确的 SetValue 填充输入 UB，后续仍 Cast 到 half 比较。
-    static constexpr bool USE_SCALAR_FILL = true;
-    static constexpr bool USE_COMPARE_SCALAR = false;
 };
 
 template <>
-struct ComparePolicy<int32_t> {
+struct ComparePolicy<int32_t> : ComputeSpec<int32_t, false, true, false, false> {
     // CANN 8.5 将 Ascend 910B 归入 Atlas A2 系列；该系列的 Compare 对
     // int32 只支持 CMPMODE::EQ，不支持这里需要的 CMPMODE::GT。也不能
     // 简单转 FP32：大于 2^24 后，相邻 int32 可能映射为同一个 float。
     // 这里改用 ShiftRight/Sub/Compare(EQ) 拼出全范围精确的向量 GT。
-    using ComputeType = int32_t;
-    static constexpr bool NEED_CAST = false;
-    static constexpr bool USE_EXACT_SCALAR = false;
-    static constexpr bool USE_EXACT_INT32_VECTOR = true;
-    static constexpr bool USE_SCALAR_FILL = false;
-    static constexpr bool USE_COMPARE_SCALAR = false;
 };
 
 __aicore__ inline uint32_t AlignUp(uint32_t value, uint32_t alignment)
@@ -734,7 +720,7 @@ public:
         GM_ADDR self,
         GM_ADDR other,
         const BroadcastTiling &tiling,
-        const QueueInitPlan &plan)
+        const ResourcePlan &plan)
     {
         this->selfElements = tiling.selfElements;
         this->otherElements = tiling.otherElements;
@@ -1161,6 +1147,38 @@ private:
     uint32_t tileElements = 0;
 };
 
+// Optional input-layout transform. Compute receives only contiguous tensors;
+// it does not know whether one operand was expanded from a reused row.
+template <typename T, bool Enabled>
+class InputMaterializer {
+public:
+    __aicore__ inline void Init(AscendC::TPipe &, uint32_t) {}
+};
+
+template <typename T>
+class InputMaterializer<T, true> {
+public:
+    __aicore__ inline void Init(AscendC::TPipe &pipe, uint32_t elements)
+    {
+        if (elements > 0) {
+            pipe.InitBuffer(buffer, elements * static_cast<uint32_t>(sizeof(T)));
+        }
+    }
+
+    __aicore__ inline AscendC::LocalTensor<T> BroadcastRows(
+        AscendC::LocalTensor<T> row, uint32_t rowCount, uint32_t rowLength)
+    {
+        AscendC::LocalTensor<T> output = buffer.Get<T>();
+        const uint32_t outputShape[2] = {rowCount, rowLength};
+        const uint32_t inputShape[2] = {1, rowLength};
+        AscendC::Broadcast<T, 2, 0>(output, row, outputShape, inputShape);
+        return output;
+    }
+
+private:
+    AscendC::TBuf<AscendC::TPosition::VECCALC> buffer;
+};
+
 // Vector owner：管理 Compare/Cast/Select 的全部 TBuf，并封装五 dtype 的
 // 数值语义。它不做 GM 寻址，也不拥有输入或输出 queue。
 template <typename T>
@@ -1169,38 +1187,30 @@ class CompareCompute {
     using ComputeType = typename Policy::ComputeType;
 
 public:
-    __aicore__ inline void Init(AscendC::TPipe &pipe, uint32_t tileElements, uint32_t batchRows)
+    __aicore__ inline void Init(AscendC::TPipe &pipe, uint32_t computeElements)
     {
-        uint32_t vectorLength = tileElements;
-        if constexpr (Policy::USE_EXACT_INT32_VECTOR &&
-                      USE_INT32_UB_BROADCAST) {
-            vectorLength *= batchRows;
-        }
-        if constexpr (!Policy::USE_EXACT_SCALAR) {
-            // Vector Compare 产生 packed bit mask；Select 展开为 half 0/1，
-            // 最后 Cast 成 uint8/bool。三块临时区仍与重构前完全相同。
-            const uint32_t maskBytes =
-                AlignUp((vectorLength + 7U) / 8U, UB_ALIGN_BYTES);
-            const uint32_t selectBytes = vectorLength * sizeof(half);
-            pipe.InitBuffer(maskBuffer, maskBytes);
-            pipe.InitBuffer(onesBuffer, selectBytes);
-            pipe.InitBuffer(selectBuffer, selectBytes);
-            AscendC::Duplicate(onesBuffer.Get<half>(), static_cast<half>(1), vectorLength);
-        }
+        // Vector Compare produces a packed mask; Select expands it to half
+        // zero/one and Cast writes uint8/bool.
+        const uint32_t maskBytes = AlignUp((computeElements + 7U) / 8U, UB_ALIGN_BYTES);
+        const uint32_t selectBytes = computeElements * sizeof(half);
+        pipe.InitBuffer(maskBuffer, maskBytes);
+        pipe.InitBuffer(onesBuffer, selectBytes);
+        pipe.InitBuffer(selectBuffer, selectBytes);
+        AscendC::Duplicate(onesBuffer.Get<half>(), static_cast<half>(1), computeElements);
 
         if constexpr (Policy::NEED_CAST) {
             // BF16/INT8 继续使用两块 ComputeType 转换区；这里只移动了
             // buffer 的所有权，没有改变类型、大小或 InitBuffer 顺序。
-            const uint32_t computeBytes = tileElements * sizeof(ComputeType);
+            const uint32_t computeBytes = computeElements * sizeof(ComputeType);
             pipe.InitBuffer(selfComputeBuffer, computeBytes);
             pipe.InitBuffer(otherComputeBuffer, computeBytes);
         }
 
         if constexpr (Policy::USE_EXACT_INT32_VECTOR) {
             const uint32_t maskBytes =
-                AlignUp((vectorLength + 7U) / 8U, UB_ALIGN_BYTES);
-            const uint32_t int32Bytes = vectorLength * sizeof(int32_t);
-            const uint32_t halfBytes = vectorLength * sizeof(half);
+                AlignUp((computeElements + 7U) / 8U, UB_ALIGN_BYTES);
+            const uint32_t int32Bytes = computeElements * sizeof(int32_t);
+            const uint32_t halfBytes = computeElements * sizeof(half);
             if constexpr (USE_INT32_MAX_EQ) {
                 pipe.InitBuffer(int32ZeroDiffMaskBuffer, maskBytes);
                 pipe.InitBuffer(int32Scratch0Buffer, int32Bytes);
@@ -1221,13 +1231,7 @@ public:
                 pipe.InitBuffer(int32SameSignResultBuffer, halfBytes);
                 pipe.InitBuffer(int32FinalResultBuffer, halfBytes);
             }
-            AscendC::Duplicate(int32ZeroHalfBuffer.Get<half>(), static_cast<half>(0), vectorLength);
-        }
-        if constexpr (Policy::USE_EXACT_INT32_VECTOR &&
-                      USE_INT32_UB_BROADCAST) {
-            if (batchRows > 1) {
-                pipe.InitBuffer(int32ReusedMaterializedBuffer, vectorLength * sizeof(int32_t));
-            }
+            AscendC::Duplicate(int32ZeroHalfBuffer.Get<half>(), static_cast<half>(0), computeElements);
         }
     }
 
@@ -1239,10 +1243,6 @@ public:
     {
         if constexpr (Policy::USE_EXACT_INT32_VECTOR) {
             ComputeExactInt32Vector(selfLocal, otherLocal, outputLocal, computeLength);
-        } else if constexpr (Policy::USE_EXACT_SCALAR) {
-            for (uint32_t i = 0; i < computeLength; ++i) {
-                outputLocal.SetValue(i, static_cast<uint8_t>(selfLocal.GetValue(i) > otherLocal.GetValue(i)));
-            }
         } else {
             AscendC::LocalTensor<uint8_t> maskLocal =
                 maskBuffer.Get<uint8_t>();
@@ -1259,25 +1259,6 @@ public:
             }
             MaterializeMask(maskLocal, outputLocal, computeLength);
         }
-    }
-
-    __aicore__ inline AscendC::LocalTensor<T> BroadcastReusedRows(
-        AscendC::LocalTensor<T> reusedRow,
-        uint32_t rowCount,
-        uint32_t rowLength)
-    {
-        AscendC::LocalTensor<T> materialized =
-            int32ReusedMaterializedBuffer.Get<T>();
-        const uint32_t destinationShape[2] = {
-            rowCount,
-            rowLength,
-        };
-        const uint32_t sourceShape[2] = {
-            1,
-            rowLength,
-        };
-        AscendC::Broadcast<T, 2, 0>(materialized, reusedRow, destinationShape, sourceShape);
-        return materialized;
     }
 
     template <OperandSide ScalarSide>
@@ -1456,20 +1437,25 @@ private:
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32ZeroHalfBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32SameSignResultBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32FinalResultBuffer;
-    AscendC::TBuf<AscendC::TPosition::VECCALC>
-        int32ReusedMaterializedBuffer;
 };
 
 template <typename T, typename Policy>
-__aicore__ inline QueueInitPlan BuildQueueInitPlan(const BroadcastTiling &tiling)
+__aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
 {
-    QueueInitPlan plan;
+    ResourcePlan plan;
+    plan.computeElements = tiling.tileElements;
     uint32_t batchRows = 1;
     if constexpr (Policy::METADATA == MetadataKind::INNER_RUN) {
         if constexpr (Policy::PIPELINE != PipelineKind::NONE ||
                       ComparePolicy<T>::USE_COMPARE_SCALAR ||
                       ComparePolicy<T>::USE_EXACT_INT32_VECTOR) {
             batchRows = tiling.batchRows;
+        }
+    }
+    if constexpr (ComparePolicy<T>::USE_EXACT_INT32_VECTOR && USE_INT32_UB_BROADCAST) {
+        if (batchRows > 1) {
+            plan.computeElements *= batchRows;
+            plan.materializedElements = plan.computeElements;
         }
     }
 
@@ -1534,13 +1520,15 @@ template <typename T,
           typename Policy = KernelPolicy<BroadcastKey::CONTIGUOUS>>
 class Kernel {
     using Queues = QueueConfiguration<Policy::PIPELINE>;
+    static constexpr bool USE_INPUT_MATERIALIZER =
+        ComparePolicy<T>::USE_EXACT_INT32_VECTOR && USE_INT32_UB_BROADCAST;
 
 public:
     __aicore__ inline void Init(GM_ADDR self, GM_ADDR other, GM_ADDR output, const BroadcastTiling &tiling)
     {
         this->tileElements = tiling.tileElements;
-        const QueueInitPlan queuePlan =
-            BuildQueueInitPlan<T, Policy>(tiling);
+        const ResourcePlan resourcePlan =
+            BuildResourcePlan<T, Policy>(tiling);
 
         // 所有 AIV 执行同一份 kernel，通过 block_idx 取得各自负责的扁平
         // 输出区间。最后一个核只处理剩余元素，不会越过 totalElements。
@@ -1555,15 +1543,16 @@ public:
                 : tiling.blockElements;
         }
 
-        // QueueInitPlan 是 policy 和 tiling 的唯一交界；资源类只
+        // ResourcePlan 是 policy 和 tiling 的唯一交界；资源类只
         // 执行计划，不再识别 tiling key。InitBuffer 顺序保持
         // self -> other -> output -> Vector scratch。
-        inputTransport.Init(pipe, self, other, tiling, queuePlan);
-        outputTransport.Init(pipe, output, tiling, queuePlan);
+        inputTransport.Init(pipe, self, other, tiling, resourcePlan);
+        outputTransport.Init(pipe, output, tiling, resourcePlan);
 
         // Vector 临时区由不依赖 pipeline queue depth 的组件统一管理；
         // InitBuffer 调用顺序仍在三条 queue 之后。
-        compute.Init(pipe, tiling.tileElements, queuePlan.outputBatchRows);
+        compute.Init(pipe, resourcePlan.computeElements);
+        materializer.Init(pipe, resourcePlan.materializedElements);
         if constexpr (Policy::IS_MATERIALIZED_PERIOD) {
             // Broadcast 不允许 src/dst 地址重叠。两侧 VECIN queue 中的
             // materialized-side tensor 只保存 compact repeat；独立 TBuf
@@ -1577,7 +1566,7 @@ public:
         }
         if constexpr (Policy::METADATA == MetadataKind::INNER_RUN) {
             innerRunMetadata.Load(tiling);
-            innerRunMetadata.batchRows = queuePlan.outputBatchRows;
+            innerRunMetadata.batchRows = resourcePlan.outputBatchRows;
         }
         if constexpr (Policy::METADATA == MetadataKind::MATERIALIZED_PERIOD) {
             materializedPeriodMetadata.Load(tiling);
@@ -1877,9 +1866,9 @@ public:
         if constexpr (ComparePolicy<T>::USE_EXACT_INT32_VECTOR) {
             if (innerRunMetadata.batchRows > 1) {
                 if constexpr (USE_INT32_UB_BROADCAST) {
-                    ProcessUbBroadcastFlatReusedInnerRunRows<ReusedSide>(tile);
+                    ProcessSingleBufferedReusedRows<ReusedSide, MaterializeKind::REUSED_ROWS>(tile);
                 } else {
-                    ProcessSingleBufferedReusedInnerRunRows<ReusedSide>(tile);
+                    ProcessSingleBufferedReusedRows<ReusedSide, MaterializeKind::NONE>(tile);
                 }
                 return;
             }
@@ -1922,13 +1911,12 @@ public:
         inputTransport.template Free<ReusedSide>(reusedLocal);
     }
 
-    template <OperandSide ReusedSide>
-    __aicore__ inline void ProcessUbBroadcastFlatReusedInnerRunRows(const InnerRunTileWork &tile)
+    template <OperandSide ReusedSide, MaterializeKind Materialize>
+    __aicore__ inline void ProcessSingleBufferedReusedRows(const InnerRunTileWork &tile)
     {
-        // Load the reused row once, expand it into a disjoint TBuf with one UB
-        // Broadcast, then run the existing six-stage Max/EQ over a contiguous
-        // rectangle. Changing input and output retain one 2D DMA per batch.
-        // MTE3 writes only validLength bytes, so UB padding never reaches GM.
+        // One queue slot contains batchRows logical rows while queue depth
+        // remains one. Loader and store geometry are shared; Materialize only
+        // selects whether Compute sees one row at a time or one flat matrix.
         constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
         const uint64_t reusedBase = SelectOperandValue<ReusedSide>(tile.selfBase, tile.otherBase);
         uint64_t changingBase = SelectOperandValue<ChangingSide>(tile.selfBase, tile.otherBase);
@@ -1945,6 +1933,7 @@ public:
         AscendC::LocalTensor<T> reusedLocal =
             inputTransport.template DeQue<ReusedSide>();
 
+        const uint32_t rowComputeLength = AlignUp(tile.validLength, ComputeAlignmentElements<T>());
         uint64_t completedRows = 0;
         while (completedRows < tile.rowCount) {
             const uint64_t remainingRows = tile.rowCount - completedRows;
@@ -1965,82 +1954,19 @@ public:
                 inputTransport.template DeQue<ChangingSide>();
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
-            AscendC::LocalTensor<T> materializedReused =
-                compute.BroadcastReusedRows(reusedLocal, currentRows, tileElements);
-            ComputeLoadedInputsOrderedTo<ReusedSide>(
-                materializedReused,
-                changingLocal,
-                outputLocal,
-                currentRows * tileElements);
-            inputTransport.template Free<ChangingSide>(changingLocal);
-            outputTransport.EnQue(outputLocal);
-            outputTransport.CopyStridedRows(
-                tile.outputOffset +
-                    completedRows * innerRunMetadata.runElements,
-                currentRows,
-                tile.validLength,
-                tileElements,
-                innerRunMetadata.runElements);
-
-            changingBase +=
-                static_cast<uint64_t>(currentRows) * changingRowStep;
-            completedRows += currentRows;
-        }
-        inputTransport.template Free<ReusedSide>(reusedLocal);
-    }
-
-    template <OperandSide ReusedSide>
-    __aicore__ inline void ProcessSingleBufferedReusedInnerRunRows(const InnerRunTileWork &tile)
-    {
-        // INT32 key 9 transaction path: one queue slot contains batchRows
-        // logical rows, but queue depth remains one.  The reused operand is
-        // loaded once; changing rows use one 2D MTE2, exact compare remains
-        // strictly row-wise, and one 2D MTE3 writes the batch.  No prefetch or
-        // overlap is introduced, so Task changes isolate issue/queue granularity.
-        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
-        const uint64_t reusedBase = SelectOperandValue<ReusedSide>(tile.selfBase, tile.otherBase);
-        uint64_t changingBase = SelectOperandValue<ChangingSide>(tile.selfBase, tile.otherBase);
-        const uint64_t changingRowStep =
-            innerRunMetadata.template RowStep<ChangingSide>();
-
-        AscendC::LocalTensor<T> reusedProduced =
-            inputTransport.template AllocInnerRun<ReusedSide>(
-                reusedBase,
-                tile.segmentOffset,
-                tile.validLength,
-                innerRunMetadata.template Mode<ReusedSide>());
-        inputTransport.template EnQue<ReusedSide>(reusedProduced);
-        AscendC::LocalTensor<T> reusedLocal =
-            inputTransport.template DeQue<ReusedSide>();
-
-        const uint32_t computeLength = AlignUp(tile.validLength, ComputeAlignmentElements<T>());
-        uint64_t completedRows = 0;
-        while (completedRows < tile.rowCount) {
-            const uint64_t remainingRows =
-                tile.rowCount - completedRows;
-            const uint32_t currentRows = static_cast<uint32_t>(
-                remainingRows < innerRunMetadata.batchRows
-                    ? remainingRows
-                    : innerRunMetadata.batchRows);
-
-            AscendC::LocalTensor<T> changingProduced =
-                inputTransport.template AllocInnerRunRows<ChangingSide>(
-                    changingBase,
-                    tile.segmentOffset,
-                    currentRows,
-                    changingRowStep,
-                    tile.validLength);
-            inputTransport.template EnQue<ChangingSide>(changingProduced);
-            AscendC::LocalTensor<T> changingLocal =
-                inputTransport.template DeQue<ChangingSide>();
-            AscendC::LocalTensor<uint8_t> outputLocal =
-                outputTransport.Alloc();
-            for (uint32_t row = 0; row < currentRows; ++row) {
+            if constexpr (Materialize == MaterializeKind::REUSED_ROWS) {
+                AscendC::LocalTensor<T> materializedReused =
+                    materializer.BroadcastRows(reusedLocal, currentRows, tileElements);
                 ComputeLoadedInputsOrderedTo<ReusedSide>(
-                    reusedLocal,
-                    changingLocal[row * tileElements],
-                    outputLocal[row * tileElements],
-                    computeLength);
+                    materializedReused, changingLocal, outputLocal, currentRows * tileElements);
+            } else {
+                for (uint32_t row = 0; row < currentRows; ++row) {
+                    ComputeLoadedInputsOrderedTo<ReusedSide>(
+                        reusedLocal,
+                        changingLocal[row * tileElements],
+                        outputLocal[row * tileElements],
+                        rowComputeLength);
+                }
             }
             inputTransport.template Free<ChangingSide>(changingLocal);
             outputTransport.EnQue(outputLocal);
@@ -2373,6 +2299,7 @@ private:
     InputTileIterator<T, Queues::SELF_DEPTH, Queues::OTHER_DEPTH>
         inputTransport;
     CompareCompute<T> compute;
+    InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     OutputEpilogue<Queues::OUTPUT_DEPTH> outputTransport;
     AscendC::TBuf<AscendC::TPosition::VECCALC>
         materializedPeriodBuffer;
