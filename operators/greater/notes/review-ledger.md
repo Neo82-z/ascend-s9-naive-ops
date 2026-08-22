@@ -925,6 +925,23 @@ ABI、同步与计算链均不变。A/B 强制同 commit/hardware/toolchain、ke
 5%、core spread 不超过 20% 才进入反序复验。详见
 [`int32-tile-batch-calibration.md`](int32-tile-batch-calibration.md)。
 
+上述正序设备 A/B 已完成并触发止损。`tile2048/batch4` 相对生产
+`tile4096/batch2`，reuse-other Task 从 `51.841038 us` 降至
+`48.080963 us`（`-7.253%`），reuse-self 从 `51.541031 us` 降至
+`48.840977 us`（`-5.239%`）；两个 `2024x30x100` control 的变化为
+`0.000%/+0.144%`，目标 core spread 为 `9.11%/9.66%`。两个方向都低于预先
+固定的 8% 保留门槛，故 `retain_int32_tile_batch=false`，不做反序复验，不试
+`1024x8`，不新增生产 Policy。
+
+该结果同时给 shadow model 提供了关键校准：six-stage chains 的静态
+`-16.67%` 准确对应设备 Vector active `-17.20%`，但总 Task 仅兑现其中约
+三至四成。候选把 segment 从 3 增至 5、总 GM 字节保持不变，MTE2 active
+反而增加 `1.93%/2.63%`，MTE3 仅下降 `3.26%/0.10%`。因此“调用数 Pareto
+严格支配”不是“设备时延严格支配”；今后的 shadow candidate 必须同时展示
+segment inflation 与 transfer bytes，且设备证据未过门禁时不得自动生成
+tiling key、executor 或动态选择规则。证据 controller 为
+`/cache/ma-user/ascend-s9-naive-ops/profiles/greater/controllers/int32-tile-batch-20260822T082331Z-p58100`。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

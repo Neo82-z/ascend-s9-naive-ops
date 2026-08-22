@@ -120,3 +120,16 @@ correctness 与两个 operand 方向，再采集同机 Task/Scalar/MTE2/Vector/M
 
 隔离设备 A/B 已实现，实验契约与运行方式见
 [`int32-tile-batch-calibration.md`](int32-tile-batch-calibration.md)。
+
+设备校准最终没有通过保留门禁。`tile2048/batch4` 的两个方向 Task 分别改善
+`7.25%` 与 `5.24%`，低于预先固定的 8%；control 最大回退仅 `0.14%`，目标
+core spread 低于 10%，所以这是稳定的小收益，而不是实验污染。静态模型预测的
+six-stage chain `-16.67%` 与设备 Vector active `-17.20%` 一致，但 MTE2 active
+增加约 2%，MTE3 active 只下降 `0.10%--3.26%`。根因是 segment 从 3 增至 5
+而总 GM 字节不变，调用数下降没有等比例缩短关键路径。
+
+因此 82 个“静态严格支配”layout 只能视为设备校准候选，不能视为自动 Policy
+机会。当前不再为该空间增加生产 Policy，也不继续 `1024×8`。后续报告阅读时
+必须把 `segment_count` 与 `mte2_bytes/mte3_bytes` 联合解释：segment inflation
+且 transfer bytes 不变是明确的校准风险，不纳入 Pareto 加权，也不产生新的
+key 或 executor。P2 的长期价值转为布局覆盖、合法性与模型误差分析。
