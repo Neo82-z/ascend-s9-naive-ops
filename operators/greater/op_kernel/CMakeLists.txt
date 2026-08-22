@@ -3,10 +3,10 @@
 # selected UB/batch policy in the build evidence.
 set(
   greater_kernel_compile_options
-  "-DASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE=${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE_VALUE}"
-  "-DASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT=${ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT_VALUE}"
+  "-DCONFIG_INT32_MAX_EQ=${CONFIG_INT32_MAX_EQ_VALUE}"
+  "-DCONFIG_INT32_UB_BROADCAST=${CONFIG_INT32_UB_BROADCAST_VALUE}"
 )
-if(ASCEND_S9_SAVE_KERNEL_TEMPS)
+if(CONFIG_SAVE_KERNEL_TEMPS)
   list(APPEND greater_kernel_compile_options --save-temp-files)
 endif()
 npu_op_kernel_options(

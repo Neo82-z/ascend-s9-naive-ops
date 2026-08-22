@@ -959,6 +959,16 @@ compile/build 与完整设备 correctness 仍是等价性门禁，未通过前�
 只有在正式 CANN build/correctness 证明 Host 等价后，才考虑让 queue plan 也只
 读取 key-specific metadata。函数签名与短调用同步压紧，但没有新增框架类型。
 
+随后完成纯命名收敛。生产 Host、Kernel 与 compile probe 不再出现
+`ASCEND_S9_GREATER_*`、`GREATER_MAX_*` 或 `GreaterTiling*`：编译开关统一为
+`CONFIG_*`，内部选择统一为 `USE_*`，共享契约改为 `BroadcastKey` 与
+`BroadcastTiling`。ABI 字段按单位和角色缩短，例如 `totalElements`、
+`runElements`、`periodRows`、`tileElements`、`segmentCount` 和 `batchRows`；Device
+组件同时收敛为 `device::Kernel`、`CompareCompute`、`OutputEpilogue`、
+`MetadataKind`、`LoaderKind` 与 `PipelineKind`。字段类型、顺序、数组长度及 18 个
+key 数值经脚本逐项确认未变。旧的比赛式 CMake cache 名只留在仓库顶层兼容
+边界，保证历史实验命令仍可复现，不再渗入 op_host/op_kernel 源码。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

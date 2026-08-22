@@ -1,10 +1,10 @@
 # Greater kernel compile probe
 
-This target compiles and instantiates the contiguous `KernelGreater` path for
+This target compiles and instantiates the contiguous `Kernel` path for
 FP16, FP32, BF16, INT32, and INT8. It does not compile
 `op_host/greater.cpp`, but it intentionally includes the shared
 `op_host/greater_tiling.h` contract and initializes the kernel through the same
-`GreaterTilingData` type as production. It is a compiler diagnostic target,
+`BroadcastTiling` type as production. It is a compiler diagnostic target,
 not a runnable operator or submission artifact.
 
 The normal probe entry remains key 0.  Its INT32 source also contains one

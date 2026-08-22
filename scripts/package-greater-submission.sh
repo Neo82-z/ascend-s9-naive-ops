@@ -224,7 +224,7 @@ if [[ -n "$(
   exit 1
 fi
 
-grep -qx '#define ASCEND_S9_GREATER_MTE3_BATCH_ROWS 8' \
+grep -qx '#define CONFIG_BATCH_ROWS 8' \
   "${clean_repo}/operators/greater/op_host/greater.cpp"
 
 controller_root="${clean_repo}/profiles/greater/clean-submission-${run_id}"
@@ -337,7 +337,7 @@ awk '
   "${run_kernel_raw}" > "${run_kernel}"
 
 cmp "${clean_repo}/operators/greater/op_kernel/greater.cpp" "${run_kernel}"
-grep -q 'innerRunBatchRowCount' "${run_kernel}"
+grep -q 'batchRows' "${run_kernel}"
 grep -q 'CanUseBatchedMte3FastPath' "${run_kernel}"
 if grep -Eq \
   'innerRunWorkUnitCount|innerRunRowsPerTile|innerRunRowTileCount' \
