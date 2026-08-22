@@ -864,6 +864,9 @@ reused-self、UB-Broadcast flat executor 已经被真实选择后生效；并进
 partition、period chunk、tiling key 和首次 leaf 均保持不变。若 OJ Case2 明显
 增加，才进入 `tileLength x batchRows` 联合搜索；不命中则停止沿 UB-limited
 batch 2 推导。该开关属于临时诊断，结论记录后必须从正式候选移除。
+设备 correctness 另加入仅 INT32 的 `(120,1,3000) vs (120,4,3000)`：模型为
+`tile=3008`、`period=4`、`minRowsPerCore=12`、`UB cap=selected=2`，fast-path
+覆盖 100%，用于证明启用包确实执行过诊断分支而不是只完成了编译。
 
 ## 回退实验、异常与猜想
 

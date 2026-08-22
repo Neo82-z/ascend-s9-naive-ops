@@ -272,6 +272,17 @@ LARGE_CASES = (
         (41, 31, 100),
         (torch.int32,),
     ),
+    # Diagnostic coverage for the long-run class where period/core would
+    # allow more rows but the 192 KiB Host model selects batchRows=2:
+    # tileLength=3008, periodRowCount=4, minRowsPerCore=12, UB cap=2.
+    # With the default-OFF diagnostic this remains an ordinary correctness
+    # regression; with it enabled the same reused-self leaf executes twice.
+    MatrixCase(
+        "int32-ub-limited-batch2-reuse-self",
+        (120, 1, 3000),
+        (120, 4, 3000),
+        (torch.int32,),
+    ),
     # Scalar-strip key9 fallback / key18-19 cross-period shapes.  Feature OFF
     # keeps key9; feature ON assigns complete periods and retains the dense side
     # across all periods owned by one core.  Period 13/14/15/16 and outer 40/41
