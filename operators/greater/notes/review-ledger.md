@@ -888,6 +888,14 @@ core、chunk、segment 分区与调用量逐层做守恒断言，并输出
 调用量回加与全局完全一致。此提交只新增模型、CLI/CSV 字段和回归测试，未改
 Host tiling、tiling data、key 或 device kernel。
 
+服务器在提交 `01ab43b` 上复现了公开代理 layout 的完整详细报告，数值与本地
+模型一致。对应结论图与可复用说明已固化为
+[`int32-p0-core-period-coverage.md`](int32-p0-core-period-coverage.md) 和
+[`assets/int32-p0-core-period-coverage.svg`](assets/int32-p0-core-period-coverage.svg)。
+该图明确区分“960 行属于 boundary fragment”与“0 行进入 fallback”，并把
+period 对齐的静态收益上限固定为 32/2056，即 1.56%；因此不为此代理 layout
+优先实现 P1 partition mutation，转入 P2 layout-suite/shadow planner。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

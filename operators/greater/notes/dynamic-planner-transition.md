@@ -174,6 +174,9 @@ python3 scripts/report-greater-pattern.py \
 
 这一阶段不改 tiling、key 或 kernel，也不需要设备/OJ 验证。
 
+公开代理 layout 的首轮分解与决策图见
+[`int32-p0-core-period-coverage.md`](int32-p0-core-period-coverage.md)。
+
 ### P1：period/core 边界损失
 
 只有 P0 证明 singleton/partial chunk 占比较高后，才研究调度。候选顺序为：
