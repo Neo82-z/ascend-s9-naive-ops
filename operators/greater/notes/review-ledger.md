@@ -896,6 +896,18 @@ Host tiling、tiling data、key 或 device kernel。
 period 对齐的静态收益上限固定为 32/2056，即 1.56%；因此不为此代理 layout
 优先实现 P1 partition mutation，转入 P2 layout-suite/shadow planner。
 
+P2 shadow planner 首轮只读实现完成。默认 suite 枚举 1152 个两侧对称 layout，
+其中 960 个属于 INT32 key9 one-side-reused scope，共生成 25414 个有限合法
+候选；完整候选写 CSV，JSON 只保留 current 与 Pareto，避免约 40 MB 的重复
+证据。82 个 layout 的当前 policy 在未加权成本向量上被严格支配，self/other
+各 41 个。公开 `2024 x 30 x 100` 仍为 Pareto，说明模型没有因偏好小 tile
+否定现有冠军。最干净的新校准点为 `80 x 8 x 9001`：当前 UB-flat
+`tile4096/batch2` 与 shadow `tile2048/batch4` 的 MTE2 calls 同为 1200，后者
+MTE3 与 six-stage chains 从 960 降至 800（-16.67%），峰值 UB 从 190464 B
+降至 182272 B，且 core spread 均为 0。该结论只用于选择设备 A/B，不是性能
+声明；生产 tiling 与 kernel 未修改。详细边界、字段和止损门禁见
+[`int32-shadow-layout-suite.md`](int32-shadow-layout-suite.md)。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

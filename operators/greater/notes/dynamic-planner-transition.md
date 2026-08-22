@@ -200,6 +200,14 @@ Host。公开 shape 与随机 layout suite 用于检查：
 - flat materialization 是否重复读取 GM；
 - 对齐 control 和短 tensor 是否产生退化建议。
 
+P2 第一阶段已经实现为独立的 `shadow_planner.py` 和
+`report-greater-shadow-layout-suite.py`。它只覆盖 INT32 key9 one-side-reused
+类，显式分离 legality、resource 与未加权 cost vector，并输出完整候选 CSV、
+紧凑 current/Pareto JSON 和 fallback/singleton/multi-segment/slot-utilization
+四组排序。默认 1152-layout suite 的结果与第一个建议校准点见
+[`int32-shadow-layout-suite.md`](int32-shadow-layout-suite.md)。生产 Host/Kernel
+仍未改变。
+
 ### P3：设备校准
 
 从 shadow planner 只选择 2--3 个结构差异最大的候选做同机 A/B。校准固定
