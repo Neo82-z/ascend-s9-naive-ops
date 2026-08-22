@@ -93,6 +93,133 @@ class PatternModelTests(unittest.TestCase):
             split["row_count"],
         )
 
+    def test_int32_coverage_details_partition_core_period_and_output(self) -> None:
+        analysis = build_pattern_report(
+            (41, 3, 100),
+            (41, 1, 100),
+            "int32",
+            int32_reused_row_batch_enabled=True,
+            int32_ub_broadcast_flat_enabled=True,
+            int32_coverage_details_enabled=True,
+        )["int32_batch_analysis"]
+        assert analysis is not None
+
+        self.assertEqual(analysis["coverage_detail_level"],
+                         "core-period-segment")
+        self.assertTrue(analysis["coverage_exact"])
+        self.assertEqual(analysis["expected_output_elements"], 41 * 3 * 100)
+        self.assertEqual(
+            analysis["covered_output_elements"],
+            analysis["expected_output_elements"],
+        )
+        self.assertEqual(analysis["period_chunk_size_histogram"], {
+            "1": 2,
+            "2": 2,
+            "3": 39,
+        })
+        self.assertEqual(analysis["actual_batch_size_histogram"], {
+            "2": 2,
+            "3": 39,
+        })
+        self.assertEqual(analysis["core_boundary_fragment_chunk_count"], 4)
+        self.assertEqual(analysis["core_boundary_fragment_rows"], 6)
+
+        cores = analysis["core_coverage"]
+        assert cores is not None
+        self.assertEqual(len(cores), analysis["block_dim"])
+        expected_row_begin = 0
+        covered_elements = 0
+        for core in cores:
+            self.assertEqual(core["row_begin"], expected_row_begin)
+            expected_chunk_begin = core["row_begin"]
+            for chunk in core["period_chunks"]:
+                self.assertEqual(chunk["row_begin"], expected_chunk_begin)
+                expected_chunk_begin = chunk["row_end"]
+                self.assertEqual(
+                    sum(
+                        segment["covered_output_elements"]
+                        for segment in chunk["segments"]
+                    ),
+                    chunk["row_count"] * 100,
+                )
+            self.assertEqual(expected_chunk_begin, core["row_end"])
+            expected_row_begin = core["row_end"]
+            covered_elements += core["covered_output_elements"]
+
+        self.assertEqual(expected_row_begin, analysis["row_count"])
+        self.assertEqual(covered_elements,
+                         analysis["expected_output_elements"])
+        self.assertEqual(
+            sum(core["mte2_calls"] for core in cores),
+            analysis["estimated_fast_mte2_calls"]
+            + analysis["estimated_fallback_mte2_calls"],
+        )
+        self.assertEqual(
+            sum(core["mte3_calls"] for core in cores),
+            analysis["estimated_mte3_calls"],
+        )
+        self.assertEqual(
+            sum(core["ub_broadcast_calls"] for core in cores),
+            analysis["estimated_ub_broadcast_calls"],
+        )
+        self.assertEqual(
+            sum(core["six_stage_chains"] for core in cores),
+            analysis["estimated_six_stage_chains"],
+        )
+
+    def test_int32_segment_coverage_exposes_long_run_tail(self) -> None:
+        analysis = build_pattern_report(
+            (80, 8, 9001),
+            (80, 1, 9001),
+            "int32",
+            int32_reused_row_batch_enabled=True,
+            int32_ub_broadcast_flat_enabled=True,
+            int32_coverage_details_enabled=True,
+        )["int32_batch_analysis"]
+        assert analysis is not None
+
+        segments = analysis["segment_coverage"]
+        self.assertEqual(
+            [segment["valid_length"] for segment in segments],
+            [4096, 4096, 809],
+        )
+        self.assertEqual(
+            [segment["segment_offset"] for segment in segments],
+            [0, 4096, 8192],
+        )
+        self.assertEqual(
+            sum(segment["covered_output_elements"] for segment in segments),
+            analysis["expected_output_elements"],
+        )
+        self.assertEqual(
+            sum(
+                segment["estimated_fast_mte2_calls"]
+                + segment["estimated_fallback_mte2_calls"]
+                for segment in segments
+            ),
+            analysis["estimated_fast_mte2_calls"]
+            + analysis["estimated_fallback_mte2_calls"],
+        )
+        self.assertEqual(
+            sum(segment["estimated_mte3_calls"] for segment in segments),
+            analysis["estimated_mte3_calls"],
+        )
+        self.assertEqual(analysis["core_boundary_fragment_chunk_count"], 0)
+
+    def test_int32_coverage_details_are_opt_in(self) -> None:
+        analysis = build_pattern_report(
+            (41, 3, 100),
+            (41, 1, 100),
+            "int32",
+            int32_reused_row_batch_enabled=True,
+            int32_ub_broadcast_flat_enabled=True,
+        )["int32_batch_analysis"]
+        assert analysis is not None
+
+        self.assertEqual(analysis["coverage_detail_level"], "aggregate")
+        self.assertIsNone(analysis["core_coverage"])
+        self.assertTrue(analysis["coverage_exact"])
+
     def test_int32_batch_report_is_operand_symmetric(self) -> None:
         common = {
             "int32_reused_row_batch_enabled": True,

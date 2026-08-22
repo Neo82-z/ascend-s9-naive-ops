@@ -9,6 +9,7 @@ can be reduced to a finite stride signature before spending NPU profile time.
 from __future__ import annotations
 
 import math
+from collections import Counter
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -452,6 +453,7 @@ def analyze_int32_reused_row_batch(
     enabled: bool,
     ub_bytes: int,
     ub_broadcast_flat: bool,
+    include_coverage_details: bool = False,
 ) -> dict[str, Any]:
     """Explain Host selection and Device fast-path coverage for one layout.
 
@@ -566,23 +568,61 @@ def analyze_int32_reused_row_batch(
     core_fast_path_rows: list[int] = []
     core_fast_path_batches: list[int] = []
     core_work_units: list[int] = []
+    core_coverage: list[dict[str, Any]] = []
+    period_chunk_size_histogram: Counter[int] = Counter()
+    actual_batch_size_histogram: Counter[int] = Counter()
+    full_period_chunks = 0
+    core_boundary_fragment_chunks = 0
+    core_boundary_fragment_rows = 0
 
     if block_count > 0:
+        expected_core_begin = 0
         for block_index in range(block_count):
             row_begin, row_end = core_row_range(
                 metadata.run_count, block_count, block_index
             )
+            if row_begin != expected_core_begin or row_end < row_begin:
+                raise AssertionError("core row ranges do not partition rows")
+            expected_core_begin = row_end
+            core_row_begin = row_begin
             core_fast_rows = 0
             core_batches = 0
             core_fallback_rows = 0
-            while row_begin < row_end:
-                row_in_period = row_begin % metadata.period_rows
-                chunk_rows = min(
-                    row_end - row_begin,
-                    metadata.period_rows - row_in_period,
+            core_full_batch_rows = 0
+            core_partial_batch_rows = 0
+            core_period_chunks: list[dict[str, Any]] = []
+            cursor_chunks = inner_run_cursor_chunks(
+                metadata, row_begin, row_end
+            )
+            expected_chunk_begin = row_begin
+            for chunk_index, chunk in enumerate(cursor_chunks):
+                if chunk.row_begin != expected_chunk_begin:
+                    raise AssertionError(
+                        "period chunks do not partition the core row range"
+                    )
+                chunk_rows = chunk.row_count
+                chunk_end = chunk.row_begin + chunk_rows
+                expected_chunk_begin = chunk_end
+                row_in_period = chunk.row_begin % metadata.period_rows
+                if chunk.output_offset != (
+                    chunk.row_begin * metadata.run_length
+                ):
+                    raise AssertionError("chunk output base is inconsistent")
+                starts_on_period_boundary = row_in_period == 0
+                ends_on_period_boundary = (
+                    chunk_end % metadata.period_rows == 0
                 )
+                if starts_on_period_boundary and ends_on_period_boundary:
+                    full_period_chunks += 1
+                else:
+                    core_boundary_fragment_chunks += 1
+                    core_boundary_fragment_rows += chunk_rows
                 period_chunk_sizes.append(chunk_rows)
+                period_chunk_size_histogram[chunk_rows] += 1
+                chunk_batch_sizes: list[int] = []
+                path = "fallback"
                 if selected_batch_rows > 1 and chunk_rows > 1:
+                    path = "fast"
                     fast_path_chunks += 1
                     fast_path_rows += chunk_rows
                     core_fast_rows += chunk_rows
@@ -593,11 +633,15 @@ def analyze_int32_reused_row_batch(
                             chunk_rows - completed_rows,
                         )
                         fast_batch_sizes.append(current_rows)
+                        actual_batch_size_histogram[current_rows] += 1
+                        chunk_batch_sizes.append(current_rows)
                         core_batches += 1
                         if current_rows == selected_batch_rows:
                             full_batch_rows += current_rows
+                            core_full_batch_rows += current_rows
                         else:
                             partial_batch_rows += current_rows
+                            core_partial_batch_rows += current_rows
                         if current_rows == 1:
                             singleton_fast_batch_rows += 1
                         completed_rows += current_rows
@@ -605,12 +649,181 @@ def analyze_int32_reused_row_batch(
                     fallback_chunks += 1
                     fallback_rows += chunk_rows
                     core_fallback_rows += chunk_rows
-                row_begin += chunk_rows
+                if include_coverage_details:
+                    segment_records: list[dict[str, Any]] = []
+                    expected_segment_offset = 0
+                    for segment_index in range(segment_count):
+                        segment_offset = segment_index * tile_length
+                        valid_length = min(
+                            tile_length,
+                            metadata.run_length - segment_offset,
+                        )
+                        if segment_offset != expected_segment_offset:
+                            raise AssertionError(
+                                "segments do not partition the run"
+                            )
+                        expected_segment_offset += valid_length
+                        batch_count = len(chunk_batch_sizes)
+                        if path == "fast":
+                            segment_mte2_calls = 1 + batch_count
+                            segment_mte3_calls = batch_count
+                            segment_broadcast_calls = (
+                                batch_count if ub_broadcast_flat else 0
+                            )
+                            segment_six_stage_chains = (
+                                batch_count
+                                if ub_broadcast_flat
+                                else chunk_rows
+                            )
+                        else:
+                            segment_mte2_calls = 1 + chunk_rows
+                            segment_mte3_calls = chunk_rows
+                            segment_broadcast_calls = 0
+                            segment_six_stage_chains = chunk_rows
+                        segment_records.append(
+                            {
+                                "segment_index": segment_index,
+                                "segment_offset": segment_offset,
+                                "valid_length": valid_length,
+                                "self_offset": (
+                                    chunk.self_offset + segment_offset
+                                ),
+                                "other_offset": (
+                                    chunk.other_offset + segment_offset
+                                ),
+                                "output_offset": (
+                                    chunk.output_offset + segment_offset
+                                ),
+                                "row_output_stride": metadata.run_length,
+                                "last_row_output_end": (
+                                    (chunk_end - 1) * metadata.run_length
+                                    + segment_offset
+                                    + valid_length
+                                ),
+                                "covered_output_elements": (
+                                    chunk_rows * valid_length
+                                ),
+                                "mte2_calls": segment_mte2_calls,
+                                "ub_broadcast_calls": (
+                                    segment_broadcast_calls
+                                ),
+                                "six_stage_chains": (
+                                    segment_six_stage_chains
+                                ),
+                                "mte3_calls": segment_mte3_calls,
+                            }
+                        )
+                    if expected_segment_offset != metadata.run_length:
+                        raise AssertionError(
+                            "segments do not cover the complete run"
+                        )
+                    core_period_chunks.append(
+                        {
+                            "chunk_index": chunk_index,
+                            "period_index": (
+                                chunk.row_begin // metadata.period_rows
+                            ),
+                            "row_begin": chunk.row_begin,
+                            "row_end": chunk_end,
+                            "row_count": chunk_rows,
+                            "row_in_period": row_in_period,
+                            "starts_on_period_boundary": (
+                                starts_on_period_boundary
+                            ),
+                            "ends_on_period_boundary": (
+                                ends_on_period_boundary
+                            ),
+                            "output_offset": chunk.output_offset,
+                            "self_offset": chunk.self_offset,
+                            "other_offset": chunk.other_offset,
+                            "path": path,
+                            "batch_sizes": chunk_batch_sizes,
+                            "segments": segment_records,
+                        }
+                    )
+            if expected_chunk_begin != row_end:
+                raise AssertionError(
+                    "period chunks do not cover the core row range"
+                )
             core_fast_path_rows.append(core_fast_rows)
             core_fast_path_batches.append(core_batches)
-            core_work_units.append(
-                (core_batches + core_fallback_rows) * segment_count
-            )
+            core_units = (
+                core_batches + core_fallback_rows
+            ) * segment_count
+            core_work_units.append(core_units)
+            if include_coverage_details:
+                core_mte2_calls = sum(
+                    segment["mte2_calls"]
+                    for chunk in core_period_chunks
+                    for segment in chunk["segments"]
+                )
+                core_mte3_calls = sum(
+                    segment["mte3_calls"]
+                    for chunk in core_period_chunks
+                    for segment in chunk["segments"]
+                )
+                core_broadcast_calls = sum(
+                    segment["ub_broadcast_calls"]
+                    for chunk in core_period_chunks
+                    for segment in chunk["segments"]
+                )
+                core_six_stage_chains = sum(
+                    segment["six_stage_chains"]
+                    for chunk in core_period_chunks
+                    for segment in chunk["segments"]
+                )
+                core_chunk_histogram = Counter(
+                    chunk["row_count"] for chunk in core_period_chunks
+                )
+                core_batch_histogram = Counter(
+                    batch_rows
+                    for chunk in core_period_chunks
+                    for batch_rows in chunk["batch_sizes"]
+                )
+                core_coverage.append(
+                    {
+                        "block_index": block_index,
+                        "row_begin": core_row_begin,
+                        "row_end": row_end,
+                        "row_count": row_end - core_row_begin,
+                        "starts_on_period_boundary": (
+                            core_row_begin % metadata.period_rows == 0
+                        ),
+                        "ends_on_period_boundary": (
+                            row_end % metadata.period_rows == 0
+                        ),
+                        "period_chunk_count": len(core_period_chunks),
+                        "period_chunk_size_histogram": {
+                            str(size): count
+                            for size, count in sorted(
+                                core_chunk_histogram.items()
+                            )
+                        },
+                        "fast_path_rows": core_fast_rows,
+                        "fallback_rows": core_fallback_rows,
+                        "fast_batch_count": core_batches,
+                        "actual_batch_size_histogram": {
+                            str(size): count
+                            for size, count in sorted(
+                                core_batch_histogram.items()
+                            )
+                        },
+                        "full_batch_rows": core_full_batch_rows,
+                        "partial_batch_rows": core_partial_batch_rows,
+                        "work_units": core_units,
+                        "mte2_calls": core_mte2_calls,
+                        "ub_broadcast_calls": core_broadcast_calls,
+                        "six_stage_chains": core_six_stage_chains,
+                        "mte3_calls": core_mte3_calls,
+                        "covered_output_elements": (
+                            (row_end - core_row_begin)
+                            * metadata.run_length
+                        ),
+                        "period_chunks": core_period_chunks,
+                    }
+                )
+        if expected_core_begin != metadata.run_count:
+            raise AssertionError("core row ranges do not cover all rows")
 
     fast_batch_count = len(fast_batch_sizes)
     total_rows = metadata.run_count
@@ -652,6 +865,73 @@ def analyze_int32_reused_row_batch(
         + fallback_rows
     ) * segment_count
 
+    segment_coverage: list[dict[str, Any]] = []
+    covered_output_elements = 0
+    expected_segment_offset = 0
+    for segment_index in range(segment_count):
+        segment_offset = segment_index * tile_length
+        valid_length = min(
+            tile_length, metadata.run_length - segment_offset
+        )
+        if segment_offset != expected_segment_offset:
+            raise AssertionError("segment coverage contains a gap")
+        expected_segment_offset += valid_length
+        segment_elements = total_rows * valid_length
+        covered_output_elements += segment_elements
+        segment_coverage.append(
+            {
+                "segment_index": segment_index,
+                "segment_offset": segment_offset,
+                "valid_length": valid_length,
+                "fast_path_rows": fast_path_rows,
+                "fallback_rows": fallback_rows,
+                "covered_output_elements": segment_elements,
+                "estimated_fast_mte2_calls": (
+                    fast_path_chunks + fast_batch_count
+                ),
+                "estimated_fallback_mte2_calls": (
+                    fallback_chunks + fallback_rows
+                ),
+                "estimated_ub_broadcast_calls": (
+                    fast_batch_count if ub_broadcast_flat else 0
+                ),
+                "estimated_six_stage_chains": (
+                    fast_batch_count if ub_broadcast_flat else fast_path_rows
+                ) + fallback_rows,
+                "estimated_mte3_calls": fast_batch_count + fallback_rows,
+            }
+        )
+    expected_output_elements = total_rows * metadata.run_length
+    coverage_exact = (
+        expected_segment_offset == metadata.run_length
+        and covered_output_elements == expected_output_elements
+    )
+    if not coverage_exact:
+        raise AssertionError("segment coverage does not cover output exactly")
+    if include_coverage_details:
+        if sum(core["covered_output_elements"] for core in core_coverage) != (
+            expected_output_elements
+        ):
+            raise AssertionError("per-core output coverage is inconsistent")
+        if sum(core["mte2_calls"] for core in core_coverage) != (
+            fast_mte2_calls + fallback_mte2_calls
+        ):
+            raise AssertionError("per-core MTE2 call count is inconsistent")
+        if sum(core["mte3_calls"] for core in core_coverage) != mte3_calls:
+            raise AssertionError("per-core MTE3 call count is inconsistent")
+        if sum(
+            core["ub_broadcast_calls"] for core in core_coverage
+        ) != broadcast_calls:
+            raise AssertionError(
+                "per-core UB broadcast call count is inconsistent"
+            )
+        if sum(
+            core["six_stage_chains"] for core in core_coverage
+        ) != six_stage_chains:
+            raise AssertionError(
+                "per-core six-stage chain count is inconsistent"
+            )
+
     selected_ub_bytes = int32_row_batch_ub_bytes(
         tile_length,
         selected_batch_rows,
@@ -689,6 +969,15 @@ def analyze_int32_reused_row_batch(
         "period_chunk_count": len(period_chunk_sizes),
         "period_chunk_rows_min": min(period_chunk_sizes, default=0),
         "period_chunk_rows_max": max(period_chunk_sizes, default=0),
+        "period_chunk_size_histogram": {
+            str(size): count
+            for size, count in sorted(period_chunk_size_histogram.items())
+        },
+        "full_period_chunk_count": full_period_chunks,
+        "core_boundary_fragment_chunk_count": (
+            core_boundary_fragment_chunks
+        ),
+        "core_boundary_fragment_rows": core_boundary_fragment_rows,
         "fast_path_chunk_count": fast_path_chunks,
         "fallback_chunk_count": fallback_chunks,
         "fast_path_rows": fast_path_rows,
@@ -701,6 +990,10 @@ def analyze_int32_reused_row_batch(
         "full_batch_row_ratio": full_batch_row_ratio,
         "actual_batch_rows_min": min(fast_batch_sizes, default=0),
         "actual_batch_rows_max": max(fast_batch_sizes, default=0),
+        "actual_batch_size_histogram": {
+            str(size): count
+            for size, count in sorted(actual_batch_size_histogram.items())
+        },
         "average_actual_batch_rows": average_actual_batch_rows,
         "batch_slot_utilization": batch_slot_utilization,
         "core_fast_path_rows_min": min(core_fast_path_rows, default=0),
@@ -719,6 +1012,14 @@ def analyze_int32_reused_row_batch(
         "estimated_mte3_calls": mte3_calls,
         "estimated_ub_broadcast_calls": broadcast_calls,
         "estimated_six_stage_chains": six_stage_chains,
+        "expected_output_elements": expected_output_elements,
+        "covered_output_elements": covered_output_elements,
+        "coverage_exact": coverage_exact,
+        "segment_coverage": segment_coverage,
+        "core_coverage": core_coverage if include_coverage_details else None,
+        "coverage_detail_level": (
+            "core-period-segment" if include_coverage_details else "aggregate"
+        ),
         "estimate_scope": "Host selection plus source-level Device calls",
     }
 
@@ -1334,6 +1635,7 @@ def build_pattern_report(
     cross_scalar_period_enabled: bool = False,
     int32_reused_row_batch_enabled: bool = False,
     int32_ub_broadcast_flat_enabled: bool = False,
+    int32_coverage_details_enabled: bool = False,
     platform_ub_bytes: int = 192 * 1024,
 ) -> dict[str, Any]:
     if dtype not in DTYPE_BYTES:
@@ -1545,6 +1847,7 @@ def build_pattern_report(
             enabled=int32_reused_row_batch_enabled,
             ub_bytes=platform_ub_bytes,
             ub_broadcast_flat=int32_ub_broadcast_flat_enabled,
+            include_coverage_details=int32_coverage_details_enabled,
         )
         if int32_batch_analysis["fast_path_enabled"]:
             selected_batch_rows = int32_batch_analysis[

@@ -875,6 +875,19 @@ reused-self flat 的全局 batch 限制为 2”这一类，至少该类不占可
 染色，转入可解释的 planner 与 coverage 基础设施，详见
 `dynamic-planner-transition.md`。
 
+P0 coverage reporter 已从全局平均值扩展到 core → period chunk → run segment
+三级证据树，且保持默认关闭详细树，不影响 960-shape sweep 的体积。每个 core
+报告连续 row range、chunk/batch 直方图、fast/fallback、work units 与静态
+MTE2/MTE3；每个 chunk 报告 period 坐标、三侧 offset、leaf 和实际 batch；
+每个 segment 报告有效长度及 MTE2/Broadcast/six-stage/MTE3 调用数。模型对
+core、chunk、segment 分区与调用量逐层做守恒断言，并输出
+`coverage_exact`。`41 x 3 x 100` 的固定反例显示 40 核会产生 43 个 chunk：
+39 个完整 period、4 个核边界 fragment（共 6 行），其中 2 行进入 fallback；
+这说明 reporter 已能把“平均 fast ratio 98.37%”还原为确切的碎片位置。
+`80 x 8 x 9001` 长 run 则分为 `4096/4096/809` 三个 segment，每段的静态
+调用量回加与全局完全一致。此提交只新增模型、CLI/CSV 字段和回归测试，未改
+Host tiling、tiling data、key 或 device kernel。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

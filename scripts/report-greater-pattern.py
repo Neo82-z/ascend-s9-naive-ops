@@ -39,6 +39,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--int32-row-batch", action="store_true")
     parser.add_argument("--int32-ub-broadcast-flat", action="store_true")
     parser.add_argument(
+        "--int32-coverage-details",
+        action="store_true",
+        help=(
+            "include the per-core, per-period-chunk, and per-segment "
+            "INT32 coverage map in JSON output"
+        ),
+    )
+    parser.add_argument(
         "--ub-kib",
         type=int,
         default=192,
@@ -122,6 +130,54 @@ def print_summary(report: dict) -> None:
             f"{analysis['period_chunk_rows_max']},"
             f"rejections:{','.join(analysis['gate_rejections']) or 'none'}"
         )
+        print(
+            "int32_batch_partition="
+            f"period_chunks:{analysis['period_chunk_count']},"
+            f"full_period_chunks:{analysis['full_period_chunk_count']},"
+            f"boundary_fragment_chunks:"
+            f"{analysis['core_boundary_fragment_chunk_count']},"
+            f"boundary_fragment_rows:"
+            f"{analysis['core_boundary_fragment_rows']},"
+            f"chunk_histogram:"
+            f"{json.dumps(analysis['period_chunk_size_histogram'], sort_keys=True)},"
+            f"batch_histogram:"
+            f"{json.dumps(analysis['actual_batch_size_histogram'], sort_keys=True)},"
+            f"coverage_exact:{str(analysis['coverage_exact']).lower()}"
+        )
+        for segment in analysis["segment_coverage"]:
+            print(
+                "int32_segment_coverage="
+                f"segment:{segment['segment_index']},"
+                f"offset:{segment['segment_offset']},"
+                f"length:{segment['valid_length']},"
+                f"elements:{segment['covered_output_elements']},"
+                f"fast_rows:{segment['fast_path_rows']},"
+                f"fallback_rows:{segment['fallback_rows']},"
+                f"mte2_calls:"
+                f"{segment['estimated_fast_mte2_calls'] + segment['estimated_fallback_mte2_calls']},"
+                f"mte3_calls:{segment['estimated_mte3_calls']}"
+            )
+        if analysis["core_coverage"] is not None:
+            for core in analysis["core_coverage"]:
+                print(
+                    "int32_core_coverage="
+                    f"core:{core['block_index']},"
+                    f"rows:{core['row_begin']}..{core['row_end']},"
+                    f"chunks:{core['period_chunk_count']},"
+                    f"chunk_histogram:"
+                    f"{json.dumps(core['period_chunk_size_histogram'], sort_keys=True)},"
+                    f"fast_rows:{core['fast_path_rows']},"
+                    f"fallback_rows:{core['fallback_rows']},"
+                    f"batches:{core['fast_batch_count']},"
+                    f"batch_histogram:"
+                    f"{json.dumps(core['actual_batch_size_histogram'], sort_keys=True)},"
+                    f"work_units:{core['work_units']},"
+                    f"mte2_calls:{core['mte2_calls']},"
+                    f"broadcast_calls:{core['ub_broadcast_calls']},"
+                    f"six_stage_chains:{core['six_stage_chains']},"
+                    f"mte3_calls:{core['mte3_calls']},"
+                    f"elements:{core['covered_output_elements']}"
+                )
 
 
 def main() -> int:
@@ -134,6 +190,14 @@ def main() -> int:
         raise SystemExit(
             "--int32-ub-broadcast-flat requires --int32-row-batch"
         )
+    if args.int32_coverage_details and not args.int32_row_batch:
+        raise SystemExit(
+            "--int32-coverage-details requires --int32-row-batch"
+        )
+    if args.int32_coverage_details and args.dtype != "int32":
+        raise SystemExit(
+            "--int32-coverage-details requires --dtype int32"
+        )
     report = build_pattern_report(
         args.self_shape,
         args.other_shape,
@@ -144,6 +208,7 @@ def main() -> int:
         cross_scalar_period_enabled=args.cross_scalar_period,
         int32_reused_row_batch_enabled=args.int32_row_batch,
         int32_ub_broadcast_flat_enabled=args.int32_ub_broadcast_flat,
+        int32_coverage_details_enabled=args.int32_coverage_details,
         platform_ub_bytes=args.ub_kib * 1024,
     )
     if args.format == "summary":

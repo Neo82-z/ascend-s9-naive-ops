@@ -89,12 +89,18 @@ CSV_FIELDS = (
     "batch_slot_utilization",
     "period_chunk_rows_min",
     "period_chunk_rows_max",
+    "period_chunk_size_histogram",
+    "full_period_chunk_count",
+    "core_boundary_fragment_chunk_count",
+    "core_boundary_fragment_rows",
     "fast_batch_count",
+    "actual_batch_size_histogram",
     "estimated_fast_mte2_calls",
     "estimated_fallback_mte2_calls",
     "estimated_ub_broadcast_calls",
     "estimated_six_stage_chains",
     "estimated_mte3_calls",
+    "coverage_exact",
     "gate_rejections",
 )
 
@@ -162,12 +168,18 @@ def main() -> int:
                             "batch_slot_utilization": 0.0,
                             "period_chunk_rows_min": 0,
                             "period_chunk_rows_max": 0,
+                            "period_chunk_size_histogram": {},
+                            "full_period_chunk_count": 0,
+                            "core_boundary_fragment_chunk_count": 0,
+                            "core_boundary_fragment_rows": 0,
                             "fast_batch_count": 0,
+                            "actual_batch_size_histogram": {},
                             "estimated_fast_mte2_calls": 0,
                             "estimated_fallback_mte2_calls": 0,
                             "estimated_ub_broadcast_calls": 0,
                             "estimated_six_stage_chains": 0,
                             "estimated_mte3_calls": 0,
+                            "coverage_exact": None,
                             "gate_rejections": [
                                 f"current-pattern-{report['pattern']}"
                             ],
@@ -218,7 +230,26 @@ def main() -> int:
                         "period_chunk_rows_max": analysis[
                             "period_chunk_rows_max"
                         ],
+                        "period_chunk_size_histogram": json.dumps(
+                            analysis["period_chunk_size_histogram"],
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ),
+                        "full_period_chunk_count": analysis[
+                            "full_period_chunk_count"
+                        ],
+                        "core_boundary_fragment_chunk_count": analysis[
+                            "core_boundary_fragment_chunk_count"
+                        ],
+                        "core_boundary_fragment_rows": analysis[
+                            "core_boundary_fragment_rows"
+                        ],
                         "fast_batch_count": analysis["fast_batch_count"],
+                        "actual_batch_size_histogram": json.dumps(
+                            analysis["actual_batch_size_histogram"],
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ),
                         "estimated_fast_mte2_calls": analysis[
                             "estimated_fast_mte2_calls"
                         ],
@@ -234,6 +265,7 @@ def main() -> int:
                         "estimated_mte3_calls": analysis[
                             "estimated_mte3_calls"
                         ],
+                        "coverage_exact": analysis["coverage_exact"],
                         "gate_rejections": "+".join(
                             analysis["gate_rejections"]
                         ),

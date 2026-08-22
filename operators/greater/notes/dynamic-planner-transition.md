@@ -142,8 +142,37 @@ fast/fallback 行数
 - 每个 segment 上述统计是否相同；
 - MTE2、Broadcast、six-stage chain、MTE3 的静态调用数。
 
-现有 reporter 已有总量，下一步是把聚合结果分解到 core、period 和 segment，
-并加入“所有输出恰好覆盖一次”的断言。这一步不改 kernel，也不需要 OJ。
+P0 已实现为 opt-in 的 Host-only coverage map。`report-greater-pattern.py` 在
+`--int32-coverage-details` 下输出：
+
+- 每核连续 row range、period chunk 与 batch size 直方图；
+- 每个 chunk 的 period 坐标、self/other/output 起始 offset、fast/fallback
+  leaf、实际 batch 列表；
+- 每个 run segment 的 offset、有效长度、跨行 output stride、静态 MTE2、
+  UB Broadcast、six-stage chain 与 MTE3 调用数；
+- 全局 full-period chunk、core-boundary fragment chunk/row、fast/fallback、
+  满/部分 batch 和 segment 汇总。
+
+模型同时逐层断言 core range、period chunk 和 run segment 都连续分区，并验证
+per-core/per-segment 的输出元素数与调用数回加后严格等于全局总数。因此
+`coverage_exact=true` 的含义是每个输出坐标由上述笛卡尔分区恰好覆盖一次，
+而不只是“各项总和碰巧相同”。默认关闭详细树，批量 shape sweep 仍只保存紧凑
+聚合列。
+
+例如：
+
+```bash
+python3 scripts/report-greater-pattern.py \
+  --self-shape 41,3,100 \
+  --other-shape 41,1,100 \
+  --dtype int32 \
+  --int32-row-batch \
+  --int32-ub-broadcast-flat \
+  --int32-coverage-details \
+  --format json
+```
+
+这一阶段不改 tiling、key 或 kernel，也不需要设备/OJ 验证。
 
 ### P1：period/core 边界损失
 
