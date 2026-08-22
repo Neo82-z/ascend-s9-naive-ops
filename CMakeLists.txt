@@ -48,6 +48,11 @@ option(
   OFF
 )
 option(
+  ASCEND_S9_GREATER_DIAGNOSTIC_INT32_UB_BATCH2_REPEAT
+  "Repeat only reused-self INT32 flat batches whose size two is UB-limited"
+  OFF
+)
+option(
   ASCEND_S9_GREATER_MATERIALIZED_PERIOD
   "Enable the experimental Greater whole-period materialization policy"
   OFF
@@ -82,6 +87,12 @@ else()
   set(ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT_VALUE 0)
 endif()
 
+if(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_UB_BATCH2_REPEAT)
+  set(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_UB_BATCH2_REPEAT_VALUE 1)
+else()
+  set(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_UB_BATCH2_REPEAT_VALUE 0)
+endif()
+
 if(ASCEND_S9_GREATER_MATERIALIZED_PERIOD)
   set(ASCEND_S9_GREATER_MATERIALIZED_PERIOD_VALUE 1)
 else()
@@ -104,6 +115,13 @@ if(ASCEND_S9_OPERATOR STREQUAL "greater")
     message(
       FATAL_ERROR
       "INT32 UB-broadcast flat mode requires reused-row batching and Max/EQ"
+    )
+  endif()
+  if(ASCEND_S9_GREATER_DIAGNOSTIC_INT32_UB_BATCH2_REPEAT AND
+     NOT ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT)
+    message(
+      FATAL_ERROR
+      "INT32 UB-limited batch-two diagnostic requires UB-broadcast flat mode"
     )
   endif()
   if(NOT ASCEND_S9_GREATER_INNER_RUN_CORE_CAP MATCHES "^[0-9]+$")

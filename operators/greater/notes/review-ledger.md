@@ -854,6 +854,17 @@ fast-path 行覆盖 100%，满 batch 行比例约 98.42%，平均实际 batch �
 run 较长（例如 tile 约 3008）会被硬限制为 batch 2，即使 period 和 core 行数
 都很大；这已成为解释 OJ 仅改善 3.54% 的首要可检验假设，而非既定结论。
 
+为只检验这一条假设，增加默认关闭的
+`ASCEND_S9_GREATER_DIAGNOSTIC_INT32_UB_BATCH2_REPEAT`。探针仅在 INT32 key9、
+reused-self、UB-Broadcast flat executor 已经被真实选择后生效；并进一步要求
+`batchRowCount == 2`、`periodRowCount > 2` 且 `rowCount / blockDim > 2`。
+当前 Host chooser 除 `uint16_t`（显然大于 2）外只受 period、每核行数和 UB
+约束，因此这些条件可以在不扩展 tiling ABI 的情况下严格反推出 batch 2 由 UB
+限制。命中时完整 executor 额外执行一次并覆盖写回相同结果；blockDim、core
+partition、period chunk、tiling key 和首次 leaf 均保持不变。若 OJ Case2 明显
+增加，才进入 `tileLength x batchRows` 联合搜索；不命中则停止沿 UB-limited
+batch 2 推导。该开关属于临时诊断，结论记录后必须从正式候选移除。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
