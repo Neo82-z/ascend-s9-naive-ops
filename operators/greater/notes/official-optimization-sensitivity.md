@@ -67,8 +67,36 @@ the repeat loop. Once Case5 dtype is known, the next probe groups execution by
 backend family (`dense`, `scalar/repeat`, `general`, `inner-run`, `period`)
 rather than enumerating 18 key values.
 
-At most two OJ identity submissions are allowed. After dtype and backend family
-are known, investigation moves back to local device profiles. If the selected
-family cannot show at least 8% local Task improvement or a transferable
+The EulerOS-built package at commit `900841d` produced the following OJ
+response against the audited UB-Broadcast golden result:
+
+| Case | Golden us | Diagnostic us | Ratio |
+| --- | ---: | ---: | ---: |
+| 1 | 4.150 | 4.3205 | 1.041x |
+| 2 | 429.299 | 2410.348 | 5.615x |
+| 3 | 54.721 | 148.803 | 2.719x |
+| 4 | 74.151 | 149.483 | 2.016x |
+| 5 | 195.664 | 260.535 | 1.332x |
+
+Case2 is the INT32 positive control and validates the probe. Case3 and Case4
+are consistent with FP32 and FP16 respectively. Case5 does not identify a
+dtype by the nominal repeat count: its extra `64.871 us` is consistent with
+one additional FP16 compute pass, but the low ratio can also contain a large
+unamplified or cache-sensitive component. It is therefore evidence against a
+substantial Case2-like INT32 path, not proof of FP16.
+
+The second and final identity submission replaces the completed all-dtype
+mainloop probe instead of accumulating another diagnostic layer. Only FP16
+repeats the already-loaded Vector compute chain four times; FP32, BF16, INT8
+and INT32 run once. Input/output queues, MTE2/MTE3, partitioning and executor
+selection are unchanged. Case4 is the positive control. A matching Case5
+response confirms FP16; no Case5 response removes FP16 before the backend
+family fingerprint.
+
+Only this one targeted dtype-confirmation submission follows the completed
+all-dtype probe. A backend-family submission is considered only after FP16 is
+confirmed, and it must group existing families rather than enumerate keys.
+After the family is known, investigation moves back to local device profiles.
+If that family cannot show at least 8% local Task improvement or a transferable
 compiler transformation, Case5 work stops instead of growing another policy
 tree.

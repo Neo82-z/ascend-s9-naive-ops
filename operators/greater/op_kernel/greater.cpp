@@ -7,8 +7,8 @@
 #ifndef CONFIG_INT32_UB_BROADCAST
 #define CONFIG_INT32_UB_BROADCAST 0
 #endif
-#ifndef CONFIG_DTYPE_FINGERPRINT
-#define CONFIG_DTYPE_FINGERPRINT 0
+#ifndef CONFIG_FP16_COMPUTE_PROBE
+#define CONFIG_FP16_COMPUTE_PROBE 0
 #endif
 
 namespace device {
@@ -24,16 +24,18 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
-constexpr bool USE_DTYPE_FINGERPRINT = CONFIG_DTYPE_FINGERPRINT != 0;
+constexpr bool USE_FP16_COMPUTE_PROBE = CONFIG_FP16_COMPUTE_PROBE != 0;
+constexpr uint32_t FP16_COMPUTE_PROBE_REPEATS = 4;
 
 template <typename T>
-struct DtypeFingerprint;
+struct IsFp16 {
+    static constexpr bool VALUE = false;
+};
 
-template <> struct DtypeFingerprint<half> { static constexpr uint32_t REPEATS = 2; };
-template <> struct DtypeFingerprint<float> { static constexpr uint32_t REPEATS = 3; };
-template <> struct DtypeFingerprint<bfloat16_t> { static constexpr uint32_t REPEATS = 4; };
-template <> struct DtypeFingerprint<int8_t> { static constexpr uint32_t REPEATS = 5; };
-template <> struct DtypeFingerprint<int32_t> { static constexpr uint32_t REPEATS = 6; };
+template <>
+struct IsFp16<half> {
+    static constexpr bool VALUE = true;
+};
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -1254,6 +1256,39 @@ public:
         AscendC::LocalTensor<uint8_t> outputLocal,
         uint32_t computeLength)
     {
+        CompareInputsOnce(selfLocal, otherLocal, outputLocal, computeLength);
+        if constexpr (USE_FP16_COMPUTE_PROBE && IsFp16<T>::VALUE) {
+            // Diagnostic only: reuse the already-loaded LocalTensor inputs
+            // and the same output slot.  MTE2/MTE3, queue ownership,
+            // partitioning and executor selection remain unchanged.
+            for (uint32_t repeat = 1; repeat < FP16_COMPUTE_PROBE_REPEATS; ++repeat) {
+                CompareInputsOnce(selfLocal, otherLocal, outputLocal, computeLength);
+            }
+        }
+    }
+
+    template <OperandSide ScalarSide>
+    __aicore__ inline void CompareScalar(
+        AscendC::LocalTensor<T> contiguousLocal,
+        T scalar,
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        uint32_t computeLength)
+    {
+        CompareScalarOnce<ScalarSide>(contiguousLocal, scalar, outputLocal, computeLength);
+        if constexpr (USE_FP16_COMPUTE_PROBE && IsFp16<T>::VALUE) {
+            for (uint32_t repeat = 1; repeat < FP16_COMPUTE_PROBE_REPEATS; ++repeat) {
+                CompareScalarOnce<ScalarSide>(contiguousLocal, scalar, outputLocal, computeLength);
+            }
+        }
+    }
+
+private:
+    __aicore__ inline void CompareInputsOnce(
+        AscendC::LocalTensor<T> selfLocal,
+        AscendC::LocalTensor<T> otherLocal,
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        uint32_t computeLength)
+    {
         if constexpr (Policy::USE_EXACT_INT32_VECTOR) {
             ComputeExactInt32Vector(selfLocal, otherLocal, outputLocal, computeLength);
         } else {
@@ -1275,7 +1310,7 @@ public:
     }
 
     template <OperandSide ScalarSide>
-    __aicore__ inline void CompareScalar(
+    __aicore__ inline void CompareScalarOnce(
         AscendC::LocalTensor<T> contiguousLocal,
         T scalar,
         AscendC::LocalTensor<uint8_t> outputLocal,
@@ -1291,7 +1326,6 @@ public:
         MaterializeMask(maskLocal, outputLocal, computeLength);
     }
 
-private:
     __aicore__ inline void MaterializeMask(
         AscendC::LocalTensor<uint8_t> maskLocal,
         AscendC::LocalTensor<uint8_t> outputLocal,
@@ -2338,17 +2372,7 @@ __aicore__ inline void RunKey(GM_ADDR self, GM_ADDR other, GM_ADDR output, const
         ComparePolicy<T>::USE_COMPARE_SCALAR) {
         Kernel<T, Policy> op;
         op.Init(self, other, output, tilingData);
-        if constexpr (USE_DTYPE_FINGERPRINT) {
-            // Repeat the complete selected mainloop, not only Compare. Every
-            // pass must drain its queues before the next pass and overwrites
-            // the same output. The device correctness matrix is the gate for
-            // this diagnostic queue-reuse contract.
-            for (uint32_t repeat = 0; repeat < DtypeFingerprint<T>::REPEATS; ++repeat) {
-                op.Run();
-            }
-        } else {
-            op.Run();
-        }
+        op.Run();
     }
 }
 

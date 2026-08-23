@@ -8,3 +8,4 @@ period-policies,5776180,key14-19 materialized and cross-scalar policies,4.1300,8
 int32-dynamic-batch,27eec9f,dynamic INT32 reused-row batching,5.7280,589.3600,58.6520,79.2840,203.5280,936.5520,official result supplied with packaged commit
 int32-six-stage,6361872,six-stage signed Max and equality lowering,4.1500,445.0690,56.1710,75.2515,195.9540,776.5955,repeated official result for restored six-stage implementation
 int32-ub-broadcast,7c782bc,UB Broadcast plus one flat INT32 compute chain,4.1500,429.2990,54.7210,74.1510,195.6640,757.9850,current audited OJ golden result
+dtype-fingerprint,900841d,complete mainloop repeats FP16x2 FP32x3 BF16x4 INT8x5 INT32x6,4.3205,2410.3480,148.8030,149.4830,260.5350,2973.4895,diagnostic OJ result; Case2 INT32 positive control is 5.615x
