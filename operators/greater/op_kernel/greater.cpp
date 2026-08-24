@@ -7,6 +7,9 @@
 #ifndef CONFIG_INT32_UB_BROADCAST
 #define CONFIG_INT32_UB_BROADCAST 0
 #endif
+#ifndef CONFIG_FP32_INNER_RUN_PROBE
+#define CONFIG_FP32_INNER_RUN_PROBE 0
+#endif
 
 namespace device {
 
@@ -21,6 +24,7 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
+constexpr bool PROBE_FP32_INNER_RUN = CONFIG_FP32_INNER_RUN_PROBE != 0;
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -687,6 +691,7 @@ private:
 template <typename Compute, bool Cast, bool ExactInt32, bool ScalarFill, bool CompareScalar>
 struct ComputeSpec {
     using ComputeType = Compute;
+    static constexpr bool IS_FP32 = false;
     static constexpr bool NEED_CAST = Cast;
     static constexpr bool USE_EXACT_INT32_VECTOR = ExactInt32;
     static constexpr bool USE_SCALAR_FILL = ScalarFill;
@@ -696,6 +701,11 @@ struct ComputeSpec {
 // FP16/FP32 execute native GT and support direct CompareScalar.
 template <typename T>
 struct ComparePolicy : ComputeSpec<T, false, false, false, true> {};
+
+template <>
+struct ComparePolicy<float> : ComputeSpec<float, false, false, false, true> {
+    static constexpr bool IS_FP32 = true;
+};
 
 template <>
 struct ComparePolicy<bfloat16_t> : ComputeSpec<float, true, false, false, false> {
@@ -2348,6 +2358,16 @@ __aicore__ inline void RunKey(GM_ADDR self, GM_ADDR other, GM_ADDR output, const
         Kernel<T, Policy> op;
         op.Init(self, other, output, tilingData);
         op.Run();
+        if constexpr (
+            PROBE_FP32_INNER_RUN &&
+            ComparePolicy<T>::IS_FP32 &&
+            Policy::MAINLOOP == MainloopKind::INNER_RUN) {
+            // Diagnostic only: repeat the already selected executor without
+            // changing key, blockDim, partition or queue ownership.
+            op.Run();
+            op.Run();
+            op.Run();
+        }
     }
 }
 

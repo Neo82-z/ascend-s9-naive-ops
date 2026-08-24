@@ -63,6 +63,11 @@ option(
   "Enable the experimental Greater cross-broadcast scalar-period policy"
   OFF
 )
+option(
+  ASCEND_S9_GREATER_FP32_INNER_RUN_PROBE
+  "Repeat only the FP32 INNER_RUN executor for OJ identification"
+  OFF
+)
 
 if(ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER)
   set(ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER_VALUE 1)
@@ -100,6 +105,12 @@ else()
   set(ASCEND_S9_GREATER_CROSS_SCALAR_PERIOD_VALUE 0)
 endif()
 
+if(ASCEND_S9_GREATER_FP32_INNER_RUN_PROBE)
+  set(ASCEND_S9_GREATER_FP32_INNER_RUN_PROBE_VALUE 1)
+else()
+  set(ASCEND_S9_GREATER_FP32_INNER_RUN_PROBE_VALUE 0)
+endif()
+
 # Operator sources consume short, semantic configuration names. The legacy
 # cache names remain only at this repository boundary so archived experiment
 # commands keep reproducing the same build.
@@ -112,6 +123,7 @@ set(CONFIG_INT32_UB_BROADCAST_VALUE ${ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT_
 set(CONFIG_INT32_TILE_CAP ${ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS})
 set(CONFIG_MATERIALIZED_PERIOD_VALUE ${ASCEND_S9_GREATER_MATERIALIZED_PERIOD_VALUE})
 set(CONFIG_CROSS_SCALAR_PERIOD_VALUE ${ASCEND_S9_GREATER_CROSS_SCALAR_PERIOD_VALUE})
+set(CONFIG_FP32_INNER_RUN_PROBE_VALUE ${ASCEND_S9_GREATER_FP32_INNER_RUN_PROBE_VALUE})
 set(CONFIG_SAVE_KERNEL_TEMPS ${ASCEND_S9_SAVE_KERNEL_TEMPS})
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AscendS9Operators.cmake")
