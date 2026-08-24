@@ -7,8 +7,8 @@
 #ifndef CONFIG_INT32_UB_BROADCAST
 #define CONFIG_INT32_UB_BROADCAST 0
 #endif
-#ifndef CONFIG_FP16_COMPUTE_PROBE
-#define CONFIG_FP16_COMPUTE_PROBE 0
+#ifndef CONFIG_FP16_EXECUTOR_PROBE
+#define CONFIG_FP16_EXECUTOR_PROBE 0
 #endif
 
 namespace device {
@@ -24,8 +24,8 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
-constexpr bool USE_FP16_COMPUTE_PROBE = CONFIG_FP16_COMPUTE_PROBE != 0;
-constexpr uint32_t FP16_COMPUTE_PROBE_REPEATS = 4;
+constexpr bool USE_FP16_EXECUTOR_PROBE = CONFIG_FP16_EXECUTOR_PROBE != 0;
+constexpr uint32_t FP16_EXECUTOR_PROBE_REPEATS = 4;
 
 template <typename T>
 struct IsFp16 {
@@ -1257,14 +1257,6 @@ public:
         uint32_t computeLength)
     {
         CompareInputsOnce(selfLocal, otherLocal, outputLocal, computeLength);
-        if constexpr (USE_FP16_COMPUTE_PROBE && IsFp16<T>::VALUE) {
-            // Diagnostic only: reuse the already-loaded LocalTensor inputs
-            // and the same output slot.  MTE2/MTE3, queue ownership,
-            // partitioning and executor selection remain unchanged.
-            for (uint32_t repeat = 1; repeat < FP16_COMPUTE_PROBE_REPEATS; ++repeat) {
-                CompareInputsOnce(selfLocal, otherLocal, outputLocal, computeLength);
-            }
-        }
     }
 
     template <OperandSide ScalarSide>
@@ -1275,11 +1267,6 @@ public:
         uint32_t computeLength)
     {
         CompareScalarOnce<ScalarSide>(contiguousLocal, scalar, outputLocal, computeLength);
-        if constexpr (USE_FP16_COMPUTE_PROBE && IsFp16<T>::VALUE) {
-            for (uint32_t repeat = 1; repeat < FP16_COMPUTE_PROBE_REPEATS; ++repeat) {
-                CompareScalarOnce<ScalarSide>(contiguousLocal, scalar, outputLocal, computeLength);
-            }
-        }
     }
 
 private:
@@ -1621,6 +1608,20 @@ public:
     }
 
     __aicore__ inline void Run()
+    {
+        RunOnce();
+        if constexpr (USE_FP16_EXECUTOR_PROBE && IsFp16<T>::VALUE) {
+            // Diagnostic only: every pass begins after all queues have
+            // returned to their initial empty state. Tiling, partitioning,
+            // key routing and blockDim stay unchanged; each pass overwrites
+            // the same output with the same correct result.
+            for (uint32_t repeat = 1; repeat < FP16_EXECUTOR_PROBE_REPEATS; ++repeat) {
+                RunOnce();
+            }
+        }
+    }
+
+    __aicore__ inline void RunOnce()
     {
         // Policy 是 key 到执行结构的唯一映射。这里等价于 CUTLASS 的
         // kernel mainloop 选择：所有分支均在编译期消除，device 稳态循环
