@@ -7,8 +7,8 @@
 #ifndef CONFIG_INT32_UB_BROADCAST
 #define CONFIG_INT32_UB_BROADCAST 0
 #endif
-#ifndef CONFIG_FP32_INNER_RUN_PROBE
-#define CONFIG_FP32_INNER_RUN_PROBE 0
+#ifndef CONFIG_FP32_PERIOD_PROBE
+#define CONFIG_FP32_PERIOD_PROBE 0
 #endif
 
 namespace device {
@@ -24,7 +24,7 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
-constexpr bool PROBE_FP32_INNER_RUN = CONFIG_FP32_INNER_RUN_PROBE != 0;
+constexpr bool PROBE_FP32_PERIOD = CONFIG_FP32_PERIOD_PROBE != 0;
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -2359,9 +2359,10 @@ __aicore__ inline void RunKey(GM_ADDR self, GM_ADDR other, GM_ADDR output, const
         op.Init(self, other, output, tilingData);
         op.Run();
         if constexpr (
-            PROBE_FP32_INNER_RUN &&
+            PROBE_FP32_PERIOD &&
             ComparePolicy<T>::IS_FP32 &&
-            Policy::MAINLOOP == MainloopKind::INNER_RUN) {
+            (Policy::MAINLOOP == MainloopKind::MATERIALIZED_PERIOD ||
+             Policy::MAINLOOP == MainloopKind::CROSS_SCALAR_PERIOD)) {
             // Diagnostic only: repeat the already selected executor without
             // changing key, blockDim, partition or queue ownership.
             op.Run();

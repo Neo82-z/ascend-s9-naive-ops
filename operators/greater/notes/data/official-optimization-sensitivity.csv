@@ -12,3 +12,4 @@ dtype-fingerprint,900841d,complete mainloop repeats FP16x2 FP32x3 BF16x4 INT8x5 
 fp16-executor-fingerprint,e2d4909,repeat selected FP16 executor four times,6.7560,445.8600,58.6120,80.0680,202.1200,793.4160,diagnostic OJ result; no material Case5 response
 bf16-executor-fingerprint,de0b7d4,repeat selected BF16 executor four times,3.9400,426.5090,148.9030,73.4020,197.6740,850.4280,diagnostic OJ result; Case3 BF16 confirmed
 fp32-executor-fingerprint,9bfed44,repeat selected FP32 executor four times,5.4200,446.1400,58.6960,79.5480,296.9680,886.7720,diagnostic OJ result; Case5 FP32 confirmed
+fp32-inner-run-family,49d7000,repeat only FP32 key9-11 executors four times,5.6200,446.2160,58.9880,80.5000,206.9880,798.3120,diagnostic OJ result; Case5 does not materially respond so key9-11 are excluded

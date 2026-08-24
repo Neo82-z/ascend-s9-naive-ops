@@ -19,7 +19,7 @@ cross_scalar_period="${5:-OFF}"
 int32_reused_row_batch="${ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH:-OFF}"
 int32_max_eq_compare="${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:-OFF}"
 int32_ub_broadcast_flat="${ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT:-OFF}"
-fp32_inner_run_probe="${ASCEND_S9_GREATER_FP32_INNER_RUN_PROBE:-OFF}"
+fp32_period_probe="${ASCEND_S9_GREATER_FP32_PERIOD_PROBE:-OFF}"
 int32_max_tile_elements="${ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS:-0}"
 save_kernel_temps="${ASCEND_S9_SAVE_KERNEL_TEMPS:-ON}"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
@@ -64,9 +64,9 @@ if [[ "${int32_ub_broadcast_flat}" != "ON" && \
   echo "INT32 UB-broadcast flat mode must be ON or OFF" >&2
   exit 2
 fi
-if [[ "${fp32_inner_run_probe}" != "ON" && \
-      "${fp32_inner_run_probe}" != "OFF" ]]; then
-  echo "FP32 INNER_RUN probe must be ON or OFF" >&2
+if [[ "${fp32_period_probe}" != "ON" && \
+      "${fp32_period_probe}" != "OFF" ]]; then
+  echo "FP32 period probe must be ON or OFF" >&2
   exit 2
 fi
 if [[ "${int32_ub_broadcast_flat}" == "ON" && \
@@ -177,8 +177,8 @@ fi
 if [[ "${int32_ub_broadcast_flat}" == "ON" ]]; then
   config_label+="-i32ubflat1"
 fi
-if [[ "${fp32_inner_run_probe}" == "ON" ]]; then
-  config_label+="-fp32irprobe1"
+if [[ "${fp32_period_probe}" == "ON" ]]; then
+  config_label+="-fp32periodprobe1"
 fi
 if [[ "${int32_max_tile_elements}" != "0" ]]; then
   config_label+="-i32tile${int32_max_tile_elements}"
@@ -239,7 +239,7 @@ fi
   echo "  -DASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH=${int32_reused_row_batch}"
   echo "  -DASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE=${int32_max_eq_compare}"
   echo "  -DASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT=${int32_ub_broadcast_flat}"
-  echo "  -DASCEND_S9_GREATER_FP32_INNER_RUN_PROBE=${fp32_inner_run_probe}"
+  echo "  -DASCEND_S9_GREATER_FP32_PERIOD_PROBE=${fp32_period_probe}"
   echo "  -DASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS=${int32_max_tile_elements}"
   echo "  -DASCEND_S9_GREATER_MATERIALIZED_PERIOD=${materialized_period}"
   echo "  -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD=${cross_scalar_period}"
@@ -257,7 +257,7 @@ fi
     -DASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH="${int32_reused_row_batch}" \
     -DASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE="${int32_max_eq_compare}" \
     -DASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT="${int32_ub_broadcast_flat}" \
-    -DASCEND_S9_GREATER_FP32_INNER_RUN_PROBE="${fp32_inner_run_probe}" \
+    -DASCEND_S9_GREATER_FP32_PERIOD_PROBE="${fp32_period_probe}" \
     -DASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS="${int32_max_tile_elements}" \
     -DASCEND_S9_GREATER_MATERIALIZED_PERIOD="${materialized_period}" \
     -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD="${cross_scalar_period}" \
@@ -370,7 +370,7 @@ fi
   echo "int32_reused_row_batch=${int32_reused_row_batch}"
   echo "int32_max_eq_compare=${int32_max_eq_compare}"
   echo "int32_ub_broadcast_flat=${int32_ub_broadcast_flat}"
-  echo "fp32_inner_run_probe=${fp32_inner_run_probe}"
+  echo "fp32_period_probe=${fp32_period_probe}"
   echo "int32_max_tile_elements=${int32_max_tile_elements}"
   echo "materialized_period=${materialized_period}"
   echo "cross_scalar_period=${cross_scalar_period}"

@@ -116,3 +116,11 @@ credited to Case5 unless a later contract makes non-empty GENERAL reachable.
 The next Case5 identity probe should therefore group existing FP32 fast-path
 families (`dense/scalar/repeat`, `inner-run`, `materialized/cross-period`) rather
 than testing key 4 or enumerating all key values.
+
+The first family probe repeated only FP32 key9--11 executors four times. Case5
+was `206.988 us`, versus `195.664 us` in the golden package and `296.968 us`
+when every FP32 executor was repeated. Case1--4 also moved upward in the same
+run, so the small Case5 increase is consistent with run-wide drift rather than
+family amplification. FP32 INNER_RUN is excluded. The next probe replaces it
+with one combined FP32 period family covering materialized keys 14--17 and
+cross-scalar keys 18--19.
