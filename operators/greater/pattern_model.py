@@ -129,6 +129,53 @@ def broadcast_metadata(
     return tuple(output), tuple(self_stride), tuple(other_stride)
 
 
+def general_broadcast_cursor_offsets(
+    self_shape: tuple[int, ...],
+    other_shape: tuple[int, ...],
+    *,
+    output_begin: int = 0,
+    count: int | None = None,
+) -> tuple[tuple[int, int], ...]:
+    """Mirror the key4 mixed-radix cursor without per-element division."""
+    output, self_stride, other_stride = broadcast_metadata(
+        self_shape, other_shape
+    )
+    total = math.prod(output)
+    if not 0 <= output_begin <= total:
+        raise ValueError("output_begin is outside the broadcast output")
+    if count is None:
+        count = total - output_begin
+    if count < 0 or output_begin + count > total:
+        raise ValueError("cursor range is outside the broadcast output")
+    if count == 0:
+        return ()
+
+    coordinates = [0] * len(output)
+    remaining = output_begin
+    self_offset = 0
+    other_offset = 0
+    for index in range(len(output) - 1, -1, -1):
+        coordinates[index] = remaining % output[index]
+        remaining //= output[index]
+        self_offset += coordinates[index] * self_stride[index]
+        other_offset += coordinates[index] * other_stride[index]
+
+    offsets: list[tuple[int, int]] = []
+    for _ in range(count):
+        offsets.append((self_offset, other_offset))
+        for index in range(len(output) - 1, -1, -1):
+            next_coordinate = coordinates[index] + 1
+            if next_coordinate < output[index]:
+                coordinates[index] = next_coordinate
+                self_offset += self_stride[index]
+                other_offset += other_stride[index]
+                break
+            self_offset -= coordinates[index] * self_stride[index]
+            other_offset -= coordinates[index] * other_stride[index]
+            coordinates[index] = 0
+    return tuple(offsets)
+
+
 def derive_inner_run(
     self_shape: tuple[int, ...], other_shape: tuple[int, ...]
 ) -> RunMetadata | None:
@@ -2018,6 +2065,17 @@ def build_pattern_report(
         "double_buffer_rejections": double_buffer_rejections,
         "cross_scalar_period_rejections": cross_scalar_period_rejections,
         "int32_batch_analysis": int32_batch_analysis,
+        "general_fallback": {
+            "selected": current_key == 4,
+            "nonempty": current_key == 4 and total > 0,
+            "reason": (
+                "empty-output-no-device-work"
+                if current_key == 4 and total == 0
+                else "nonempty-unclassified-layout"
+                if current_key == 4
+                else "classified-fast-path"
+            ),
+        },
     }
     if metadata is not None:
         core_rows = [

@@ -607,6 +607,8 @@ BroadcastPattern ClassifyBroadcastPattern(bool shapesEqual, BroadcastTiling &til
     if (BuildInnerRunMetadata(tiling)) {
         return BroadcastPattern::INNER_RUN;
     }
+    // 当前 shape-only、dense-contiguous 契约下，任意合法非空广播至少能
+    // 提取一个 INNER_RUN；GENERAL 仅为未来 stride/layout 扩展保留。
     return BroadcastPattern::GENERAL;
 }
 

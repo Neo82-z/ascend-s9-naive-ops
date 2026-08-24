@@ -266,26 +266,53 @@ struct ResourcePlan {
     uint32_t materializedElements = 0;
 };
 
-struct DenseBroadcastAddressing {
-    template <OperandSide Side>
-    __aicore__ static inline uint64_t Offset(uint64_t outputOffset, const BroadcastMetadata &metadata)
+// GENERAL 每个 tile 只做一次 mixed-radix 解码；后续元素通过坐标进位和
+// stride 加减推进，避免为 self/other 分别执行逐元素除法和取模。
+struct GeneralBroadcastCursor {
+    __aicore__ inline void Init(uint64_t outputOffset, const BroadcastMetadata &metadata)
     {
-        uint64_t inputOffset = 0;
-        for (uint32_t dimension = metadata.rank;
-             dimension > 0;
-             --dimension) {
+        selfOffset = 0;
+        otherOffset = 0;
+        for (uint32_t dimension = metadata.rank; dimension > 0; --dimension) {
             const uint32_t index = dimension - 1;
-            const uint64_t coordinate =
-                outputOffset % metadata.outputShape[index];
+            const uint64_t coordinate = outputOffset % metadata.outputShape[index];
             outputOffset /= metadata.outputShape[index];
-            if constexpr (Side == OperandSide::SELF) {
-                inputOffset += coordinate * metadata.selfStride[index];
-            } else {
-                inputOffset += coordinate * metadata.otherStride[index];
-            }
+            coordinates[index] = coordinate;
+            selfOffset += coordinate * metadata.selfStride[index];
+            otherOffset += coordinate * metadata.otherStride[index];
         }
-        return inputOffset;
     }
+
+    template <OperandSide Side>
+    __aicore__ inline uint64_t Offset() const
+    {
+        if constexpr (Side == OperandSide::SELF) {
+            return selfOffset;
+        }
+        return otherOffset;
+    }
+
+    __aicore__ inline void Advance(const BroadcastMetadata &metadata)
+    {
+        for (uint32_t dimension = metadata.rank; dimension > 0; --dimension) {
+            const uint32_t index = dimension - 1;
+            const uint64_t nextCoordinate = coordinates[index] + 1;
+            if (nextCoordinate < metadata.outputShape[index]) {
+                coordinates[index] = nextCoordinate;
+                selfOffset += metadata.selfStride[index];
+                otherOffset += metadata.otherStride[index];
+                return;
+            }
+
+            selfOffset -= coordinates[index] * metadata.selfStride[index];
+            otherOffset -= coordinates[index] * metadata.otherStride[index];
+            coordinates[index] = 0;
+        }
+    }
+
+    uint64_t selfOffset = 0;
+    uint64_t otherOffset = 0;
+    uint64_t coordinates[MAX_BROADCAST_DIMS] = {};
 };
 
 // INNER_RUN 的每核广播游标。Init 同时解码两侧输入的起始地址，避免对
@@ -863,25 +890,20 @@ public:
         const BroadcastMetadata &metadata)
     {
         LocalPair local = AllocPair();
-        for (uint32_t i = 0; i < tileElements; ++i) {
-            if (i < validLength) {
-                // GENERAL 的逐元素 ND offset 是正确性 fallback，也是当前
-                // 已知 Scalar 热点；本轮只迁移所有权，不改变寻址算法。
-                const uint64_t outputOffset = offset + i;
-                local.self.SetValue(
-                    i,
-                    selfGm.GetValue(
-                        DenseBroadcastAddressing::Offset<OperandSide::SELF>(
-                            outputOffset, metadata)));
-                local.other.SetValue(
-                    i,
-                    otherGm.GetValue(
-                        DenseBroadcastAddressing::Offset<OperandSide::OTHER>(
-                            outputOffset, metadata)));
-            } else {
-                local.self.SetValue(i, static_cast<T>(0));
-                local.other.SetValue(i, static_cast<T>(0));
-            }
+        GeneralBroadcastCursor cursor;
+        cursor.Init(offset, metadata);
+        for (uint32_t i = 0; i < validLength; ++i) {
+            local.self.SetValue(
+                i,
+                selfGm.GetValue(cursor.Offset<OperandSide::SELF>()));
+            local.other.SetValue(
+                i,
+                otherGm.GetValue(cursor.Offset<OperandSide::OTHER>()));
+            cursor.Advance(metadata);
+        }
+        for (uint32_t i = validLength; i < tileElements; ++i) {
+            local.self.SetValue(i, static_cast<T>(0));
+            local.other.SetValue(i, static_cast<T>(0));
         }
         EnQuePair(local);
     }

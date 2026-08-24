@@ -3,12 +3,97 @@
 
 from __future__ import annotations
 
+import itertools
+import math
+import random
 import unittest
 
-from operators.greater.pattern_model import build_pattern_report
+from operators.greater.pattern_model import (
+    broadcast_metadata,
+    build_pattern_report,
+    general_broadcast_cursor_offsets,
+)
 
 
 class PatternModelTests(unittest.TestCase):
+    def test_general_cursor_matches_direct_nd_addressing(self) -> None:
+        rng = random.Random(20260824)
+        for _ in range(500):
+            rank = rng.randint(1, 8)
+            output = tuple(rng.choice((1, 2, 3, 5)) for _ in range(rank))
+            self_shape = tuple(
+                extent if rng.choice((False, True)) else 1
+                for extent in output
+            )
+            other_shape = tuple(
+                extent if rng.choice((False, True)) else 1
+                for extent in output
+            )
+            output_shape, self_stride, other_stride = broadcast_metadata(
+                self_shape, other_shape
+            )
+            total = math.prod(output_shape)
+            begin = rng.randrange(total)
+            count = rng.randint(1, total - begin)
+
+            expected = []
+            for linear in range(begin, begin + count):
+                remaining = linear
+                self_offset = 0
+                other_offset = 0
+                for index in range(rank - 1, -1, -1):
+                    coordinate = remaining % output_shape[index]
+                    remaining //= output_shape[index]
+                    self_offset += coordinate * self_stride[index]
+                    other_offset += coordinate * other_stride[index]
+                expected.append((self_offset, other_offset))
+
+            self.assertEqual(
+                general_broadcast_cursor_offsets(
+                    self_shape,
+                    other_shape,
+                    output_begin=begin,
+                    count=count,
+                ),
+                tuple(expected),
+            )
+
+    def test_nonempty_dense_broadcasts_do_not_select_general(self) -> None:
+        shapes = [()]
+        for rank in range(1, 5):
+            shapes.extend(itertools.product((1, 2, 3), repeat=rank))
+
+        legal_pairs = 0
+        for self_shape in shapes:
+            for other_shape in shapes:
+                try:
+                    report = build_pattern_report(
+                        tuple(self_shape), tuple(other_shape), "float32"
+                    )
+                except ValueError:
+                    continue
+                if report["total_length"] == 0:
+                    continue
+                legal_pairs += 1
+                self.assertNotEqual(report["tiling_key"], 4)
+                self.assertEqual(
+                    report["general_fallback"]["reason"],
+                    "classified-fast-path",
+                )
+
+        self.assertGreater(legal_pairs, 1000)
+
+    def test_empty_broadcast_general_path_has_no_device_work(self) -> None:
+        report = build_pattern_report((0, 3), (1, 3), "float32")
+
+        self.assertEqual(report["tiling_key"], 4)
+        self.assertEqual(report["total_length"], 0)
+        self.assertEqual(report["general_fallback"], {
+            "selected": True,
+            "nonempty": False,
+            "reason": "empty-output-no-device-work",
+        })
+
     def test_int32_ub_broadcast_report_explains_case2_like_batch(self) -> None:
         row_wise = build_pattern_report(
             (2024, 30, 100),

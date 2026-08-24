@@ -39,7 +39,7 @@ family. An INT32 key9 workload with at most four cores or negligible compute
 cannot be mathematically excluded, but it is no longer a useful leading
 hypothesis.
 
-## One-submission dtype fingerprint
+## Dtype fingerprint
 
 The first identity probe repeats the complete selected Device mainloop while
 holding key, blockDim, partition, metadata and first execution unchanged:
@@ -60,12 +60,9 @@ respond to compute-, MTE- and queue-dominated cases. Init and kernel launch
 remain single, so the observed ratio is not expected to equal the repeat count
 exactly; only a large, ordered response is used for identity.
 
-The probe is diagnostic-only and defaults off. Before OJ it must pass all five
-CANN compile probes, the complete correctness matrix and a source/object audit
-showing that the production-OFF build is unchanged and the ON build contains
-the repeat loop. Once Case5 dtype is known, the next probe groups execution by
-backend family (`dense`, `scalar/repeat`, `general`, `inner-run`, `period`)
-rather than enumerating 18 key values.
+The probe was diagnostic-only. The production tree no longer contains its
+configuration or repeated execution. Every diagnostic package passed the
+complete correctness matrix before OJ submission.
 
 The EulerOS-built package at commit `900841d` produced the following OJ
 response against the audited UB-Broadcast golden result:
@@ -78,25 +75,44 @@ response against the audited UB-Broadcast golden result:
 | 4 | 74.151 | 149.483 | 2.016x |
 | 5 | 195.664 | 260.535 | 1.332x |
 
-Case2 is the INT32 positive control and validates the probe. Case3 and Case4
-are consistent with FP32 and FP16 respectively. Case5 does not identify a
-dtype by the nominal repeat count: its extra `64.871 us` is consistent with
-one additional FP16 compute pass, but the low ratio can also contain a large
-unamplified or cache-sensitive component. It is therefore evidence against a
-substantial Case2-like INT32 path, not proof of FP16.
+Case2 is the INT32 positive control and validates the mechanism, but one mixed
+submission cannot identify the other dtypes from nominal repeat ratios. Cache,
+transport and fixed launch cost are not amplified equally.
 
-The second and final identity submission replaces the completed all-dtype
-mainloop probe instead of accumulating another diagnostic layer. Only FP16
-repeats the already-loaded Vector compute chain four times; FP32, BF16, INT8
-and INT32 run once. Input/output queues, MTE2/MTE3, partitioning and executor
-selection are unchanged. Case4 is the positive control. A matching Case5
-response confirms FP16; no Case5 response removes FP16 before the backend
-family fingerprint.
+The follow-up submissions therefore enabled one dtype at a time and repeated
+the complete selected executor four times. They produced the decisive result:
 
-Only this one targeted dtype-confirmation submission follows the completed
-all-dtype probe. A backend-family submission is considered only after FP16 is
-confirmed, and it must group existing families rather than enumerate keys.
-After the family is known, investigation moves back to local device profiles.
-If that family cannot show at least 8% local Task improvement or a transferable
-compiler transformation, Case5 work stops instead of growing another policy
-tree.
+| Enabled dtype | Case1 us | Case2 us | Case3 us | Case4 us | Case5 us | Identity result |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| FP16 | 6.756 | 445.860 | 58.612 | 80.068 | 202.120 | no material Case5 response |
+| BF16 | 3.940 | 426.509 | 148.903 | 73.402 | 197.674 | Case3 is BF16 |
+| FP32 | 5.420 | 446.140 | 58.696 | 79.548 | 296.968 | Case5 is FP32 |
+
+Relative to the `195.664 us` golden Case5, the FP32 package adds
+`101.304 us` (`+51.8%`), while the BF16 and FP16 packages remain in its normal
+noise band. Case5 is therefore confirmed as FP32. This identifies dtype only;
+it does not identify a tiling key or executor family.
+
+## GENERAL reachability
+
+The current operator receives dense contiguous tensors and Host tiling derives
+strides from shapes. Under that contract every legal, non-empty broadcast has
+at least one scalar-or-contiguous suffix: the innermost output axis whose
+extent exceeds one. `BuildInnerRunMetadata` therefore classifies any layout
+not already handled by dense, scalar or repeat paths as INNER_RUN.
+
+The Host model now enforces this property by exhaustive enumeration through
+rank four and randomized cursor checks through rank eight. No legal non-empty
+dense broadcast selects key 4. Empty broadcasts may retain key 4 metadata, but
+the Device returns before doing work because `totalElements == 0`.
+
+This explains the apparent conflict with early results: `[2024,3000]` versus
+`[3000]` did use key 4 before repeat and INNER_RUN classification existed. It
+does not do so in the current tree. Key 4 remains a correctness fallback for a
+future strided/layout extension, and its Device addressing now uses one initial
+mixed-radix decode followed by an incremental cursor. That change must not be
+credited to Case5 unless a later contract makes non-empty GENERAL reachable.
+
+The next Case5 identity probe should therefore group existing FP32 fast-path
+families (`dense/scalar/repeat`, `inner-run`, `materialized/cross-period`) rather
+than testing key 4 or enumerating all key values.

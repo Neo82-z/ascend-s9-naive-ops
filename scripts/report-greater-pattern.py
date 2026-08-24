@@ -72,6 +72,13 @@ def print_summary(report: dict) -> None:
         f"current_key={report['tiling_key']} "
         f"current_policy={report['current_policy']}"
     )
+    fallback = report["general_fallback"]
+    print(
+        "general_fallback="
+        f"selected:{str(fallback['selected']).lower()},"
+        f"nonempty:{str(fallback['nonempty']).lower()},"
+        f"reason:{fallback['reason']}"
+    )
     current = report["current_cost"]
     if current is not None:
         print(

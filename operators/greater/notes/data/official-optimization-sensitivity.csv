@@ -9,3 +9,6 @@ int32-dynamic-batch,27eec9f,dynamic INT32 reused-row batching,5.7280,589.3600,58
 int32-six-stage,6361872,six-stage signed Max and equality lowering,4.1500,445.0690,56.1710,75.2515,195.9540,776.5955,repeated official result for restored six-stage implementation
 int32-ub-broadcast,7c782bc,UB Broadcast plus one flat INT32 compute chain,4.1500,429.2990,54.7210,74.1510,195.6640,757.9850,current audited OJ golden result
 dtype-fingerprint,900841d,complete mainloop repeats FP16x2 FP32x3 BF16x4 INT8x5 INT32x6,4.3205,2410.3480,148.8030,149.4830,260.5350,2973.4895,diagnostic OJ result; Case2 INT32 positive control is 5.615x
+fp16-executor-fingerprint,e2d4909,repeat selected FP16 executor four times,6.7560,445.8600,58.6120,80.0680,202.1200,793.4160,diagnostic OJ result; no material Case5 response
+bf16-executor-fingerprint,de0b7d4,repeat selected BF16 executor four times,3.9400,426.5090,148.9030,73.4020,197.6740,850.4280,diagnostic OJ result; Case3 BF16 confirmed
+fp32-executor-fingerprint,9bfed44,repeat selected FP32 executor four times,5.4200,446.1400,58.6960,79.5480,296.9680,886.7720,diagnostic OJ result; Case5 FP32 confirmed
