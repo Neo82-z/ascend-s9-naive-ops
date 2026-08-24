@@ -150,7 +150,8 @@ Case5 = FP32
 ```
 
 This is an identity result, not a retained optimization. Production must first
-remove the dense probe and restore one execution. Subsequent Case5 work should
-profile the existing FP32 contiguous transport/compute path and distinguish
-key0 from key1 only if that distinction changes the proposed implementation;
-it should not reopen the eliminated broadcast families.
+remove the dense probe and restore one execution. Because key0 and key1 use
+different dense executors, the final identity probe narrows the same diagnostic
+switch to FP32 key0 (`CONTIGUOUS`) only. A Case5 increase confirms key0; no
+increase identifies key1 (`ALIGNED_ONE_TILE`). This probe must not reopen the
+eliminated broadcast families.

@@ -2361,8 +2361,7 @@ __aicore__ inline void RunKey(GM_ADDR self, GM_ADDR other, GM_ADDR output, const
         if constexpr (
             PROBE_FP32_DENSE &&
             ComparePolicy<T>::IS_FP32 &&
-            (Key == BroadcastKey::CONTIGUOUS ||
-             Key == BroadcastKey::ALIGNED_ONE_TILE)) {
+            Key == BroadcastKey::CONTIGUOUS) {
             // Diagnostic only: repeat the already selected executor without
             // changing key, blockDim, partition or queue ownership.
             op.Run();
