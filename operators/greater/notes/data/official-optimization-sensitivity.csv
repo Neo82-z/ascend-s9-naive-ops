@@ -13,3 +13,4 @@ fp16-executor-fingerprint,e2d4909,repeat selected FP16 executor four times,6.756
 bf16-executor-fingerprint,de0b7d4,repeat selected BF16 executor four times,3.9400,426.5090,148.9030,73.4020,197.6740,850.4280,diagnostic OJ result; Case3 BF16 confirmed
 fp32-executor-fingerprint,9bfed44,repeat selected FP32 executor four times,5.4200,446.1400,58.6960,79.5480,296.9680,886.7720,diagnostic OJ result; Case5 FP32 confirmed
 fp32-inner-run-family,49d7000,repeat only FP32 key9-11 executors four times,5.6200,446.2160,58.9880,80.5000,206.9880,798.3120,diagnostic OJ result; Case5 does not materially respond so key9-11 are excluded
+fp32-period-family,f88be6e,repeat only FP32 key14-19 executors four times,3.7800,433.0185,55.6910,74.0315,192.7440,759.2650,diagnostic OJ result; Case5 does not respond so key14-19 are excluded

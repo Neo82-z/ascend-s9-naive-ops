@@ -124,3 +124,11 @@ run, so the small Case5 increase is consistent with run-wide drift rather than
 family amplification. FP32 INNER_RUN is excluded. The next probe replaces it
 with one combined FP32 period family covering materialized keys 14--17 and
 cross-scalar keys 18--19.
+
+The period-family package then measured Case5 at `192.744 us`, slightly below
+the golden value while the total changed from `757.985 us` to `759.265 us`.
+There is no amplification: keys 14--19 are excluded. Together with the Host
+reachability proof for key 4, only FP32 dense keys 0/1 and scalar/repeat keys
+2/3/5--8 remain. The next binary probe targets exactly keys 0/1; it compares
+the `BroadcastKey` template value rather than `MainloopKind::DENSE_TILES`, so
+the retired GENERAL family cannot be included accidentally.
