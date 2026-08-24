@@ -204,3 +204,23 @@ aligned `DataCopy` for both MTE2 inputs and the MTE3 output. The tail retains
 the original padded copies, fixed compute length, partition and queue plan.
 This experiment isolates copy-command overhead before considering a different
 tile size or pipeline.
+
+The candidate passed the installed-OPP identity gates and produced the
+following five-repeat medians on the same CANN 8.5 / Ascend 910B4 setup:
+
+| Probe | Golden us | Aligned-DMA us | Change |
+| --- | ---: | ---: | ---: |
+| key1 control | 4.260 | 4.260 | 0.00% |
+| key0 one-core tail | 4.720 | 5.000 | +5.93% |
+| key0, 80 tiles | 9.940 | 9.480 | -4.63% |
+| key0, 160 tiles | 13.240 | 13.280 | +0.30% |
+| key0, large aligned | 71.961 | 71.981 | +0.03% |
+| key0, large + one element | 71.921 | 71.961 | +0.06% |
+
+The apparent 80-tile improvement neither crosses the 8% retention gate nor
+repeats at 160 tiles or the large shapes. Large-shape MTE2 also increased from
+`59.982/60.023 us` to `60.506/60.375 us`, while Vector stayed exactly
+`6.774 us`. Full-tile aligned `DataCopy` is therefore rejected and production
+restores `DataCopyPad`. Copy-command selection is not a material source of the
+FP32 key0 latency; future work must not repeat this candidate without new
+code-generation evidence.

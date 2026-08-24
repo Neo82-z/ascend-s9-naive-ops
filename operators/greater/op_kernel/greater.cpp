@@ -1751,15 +1751,7 @@ public:
             }
 
             if constexpr (Loader == LoaderKind::CONTIGUOUS) {
-                if constexpr (ComparePolicy<T>::IS_FP32) {
-                    if (validLength == tileElements) {
-                        inputTransport.LoadAlignedPair(offset, validLength);
-                    } else {
-                        inputTransport.LoadPair(offset, validLength);
-                    }
-                } else {
-                    inputTransport.LoadPair(offset, validLength);
-                }
+                inputTransport.LoadPair(offset, validLength);
             } else if constexpr (Loader == LoaderKind::MATERIALIZED_SCALAR) {
                 inputTransport.template LoadScalarPair<PatternSide>(offset, validLength);
             } else if constexpr (Loader == LoaderKind::GENERAL_BROADCAST) {
@@ -1770,15 +1762,7 @@ public:
                 inputTransport.template LoadUnalignedRepeatPair<PatternSide>(offset, sourceOffset, validLength);
             }
             Compute();
-            if constexpr (Loader == LoaderKind::CONTIGUOUS && ComparePolicy<T>::IS_FP32) {
-                if (validLength == tileElements) {
-                    outputTransport.CopyAligned(offset, validLength);
-                } else {
-                    outputTransport.Copy(offset, validLength);
-                }
-            } else {
-                outputTransport.Copy(offset, validLength);
-            }
+            outputTransport.Copy(offset, validLength);
             offset += validLength;
         }
     }
