@@ -132,3 +132,25 @@ reachability proof for key 4, only FP32 dense keys 0/1 and scalar/repeat keys
 2/3/5--8 remain. The next binary probe targets exactly keys 0/1; it compares
 the `BroadcastKey` template value rather than `MainloopKind::DENSE_TILES`, so
 the retired GENERAL family cannot be included accidentally.
+
+The dense-family probe is decisive. Case5 increased from the golden
+`195.664 us` to `288.366 us`, an increase of `92.702 us` (`+47.38%`), while
+Case1--4 stayed near their normal ranges. The package compared the compile-time
+key directly and amplified only `CONTIGUOUS`/`ALIGNED_ONE_TILE`, so Case5 is
+confirmed as FP32 key0/1. The scalar/repeat probe is cancelled: it would no
+longer add identity information. The complete hidden-workload chain is now:
+
+```text
+Case5 = FP32
+      = key0/1 dense
+      != key9--11 INNER_RUN
+      != key14--19 period
+      != key4 GENERAL
+      != key2/3/5--8 scalar or repeat
+```
+
+This is an identity result, not a retained optimization. Production must first
+remove the dense probe and restore one execution. Subsequent Case5 work should
+profile the existing FP32 contiguous transport/compute path and distinguish
+key0 from key1 only if that distinction changes the proposed implementation;
+it should not reopen the eliminated broadcast families.
