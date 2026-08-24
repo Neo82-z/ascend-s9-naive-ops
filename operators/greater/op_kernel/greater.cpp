@@ -7,9 +7,6 @@
 #ifndef CONFIG_INT32_UB_BROADCAST
 #define CONFIG_INT32_UB_BROADCAST 0
 #endif
-#ifndef CONFIG_FP32_EXECUTOR_PROBE
-#define CONFIG_FP32_EXECUTOR_PROBE 0
-#endif
 
 namespace device {
 
@@ -24,18 +21,6 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
-constexpr bool USE_FP32_EXECUTOR_PROBE = CONFIG_FP32_EXECUTOR_PROBE != 0;
-constexpr uint32_t FP32_EXECUTOR_PROBE_REPEATS = 4;
-
-template <typename T>
-struct IsFp32 {
-    static constexpr bool VALUE = false;
-};
-
-template <>
-struct IsFp32<float> {
-    static constexpr bool VALUE = true;
-};
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -1256,26 +1241,6 @@ public:
         AscendC::LocalTensor<uint8_t> outputLocal,
         uint32_t computeLength)
     {
-        CompareInputsOnce(selfLocal, otherLocal, outputLocal, computeLength);
-    }
-
-    template <OperandSide ScalarSide>
-    __aicore__ inline void CompareScalar(
-        AscendC::LocalTensor<T> contiguousLocal,
-        T scalar,
-        AscendC::LocalTensor<uint8_t> outputLocal,
-        uint32_t computeLength)
-    {
-        CompareScalarOnce<ScalarSide>(contiguousLocal, scalar, outputLocal, computeLength);
-    }
-
-private:
-    __aicore__ inline void CompareInputsOnce(
-        AscendC::LocalTensor<T> selfLocal,
-        AscendC::LocalTensor<T> otherLocal,
-        AscendC::LocalTensor<uint8_t> outputLocal,
-        uint32_t computeLength)
-    {
         if constexpr (Policy::USE_EXACT_INT32_VECTOR) {
             ComputeExactInt32Vector(selfLocal, otherLocal, outputLocal, computeLength);
         } else {
@@ -1297,7 +1262,7 @@ private:
     }
 
     template <OperandSide ScalarSide>
-    __aicore__ inline void CompareScalarOnce(
+    __aicore__ inline void CompareScalar(
         AscendC::LocalTensor<T> contiguousLocal,
         T scalar,
         AscendC::LocalTensor<uint8_t> outputLocal,
@@ -1313,6 +1278,7 @@ private:
         MaterializeMask(maskLocal, outputLocal, computeLength);
     }
 
+private:
     __aicore__ inline void MaterializeMask(
         AscendC::LocalTensor<uint8_t> maskLocal,
         AscendC::LocalTensor<uint8_t> outputLocal,
@@ -1608,20 +1574,6 @@ public:
     }
 
     __aicore__ inline void Run()
-    {
-        RunOnce();
-        if constexpr (USE_FP32_EXECUTOR_PROBE && IsFp32<T>::VALUE) {
-            // Diagnostic only: every pass begins after all queues have
-            // returned to their initial empty state. Tiling, partitioning,
-            // key routing and blockDim stay unchanged; each pass overwrites
-            // the same output with the same correct result.
-            for (uint32_t repeat = 1; repeat < FP32_EXECUTOR_PROBE_REPEATS; ++repeat) {
-                RunOnce();
-            }
-        }
-    }
-
-    __aicore__ inline void RunOnce()
     {
         // Policy 是 key 到执行结构的唯一映射。这里等价于 CUTLASS 的
         // kernel mainloop 选择：所有分支均在编译期消除，device 稳态循环

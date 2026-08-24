@@ -17,7 +17,6 @@ submission_save_kernel_temps="${ASCEND_S9_SUBMISSION_SAVE_KERNEL_TEMPS:-OFF}"
 submission_int32_reused_row_batch="${ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH:-OFF}"
 submission_int32_max_eq_compare="${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:-OFF}"
 submission_int32_ub_broadcast_flat="${ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT:-OFF}"
-submission_fp32_executor_probe="${ASCEND_S9_GREATER_DIAGNOSTIC_FP32_EXECUTOR:-OFF}"
 
 # The official runner starts msprof during the package acceptance check.  On
 # CANN 8.5, msprof's storage limit must be at least 200 MB.  Keep enough
@@ -154,11 +153,6 @@ if [[ "${submission_int32_ub_broadcast_flat}" == "ON" && \
   echo "INT32 UB-broadcast flat mode requires row batching and Max/EQ" >&2
   exit 2
 fi
-if [[ "${submission_fp32_executor_probe}" != "ON" && \
-      "${submission_fp32_executor_probe}" != "OFF" ]]; then
-  echo "ASCEND_S9_GREATER_DIAGNOSTIC_FP32_EXECUTOR must be ON or OFF" >&2
-  exit 2
-fi
 
 case_dir="$(realpath "${case_dir}")"
 mkdir -p "${destination_root}"
@@ -218,7 +212,6 @@ echo "submission_save_kernel_temps=${submission_save_kernel_temps}"
 echo "submission_int32_reused_row_batch=${submission_int32_reused_row_batch}"
 echo "submission_int32_max_eq_compare=${submission_int32_max_eq_compare}"
 echo "submission_int32_ub_broadcast_flat=${submission_int32_ub_broadcast_flat}"
-echo "submission_fp32_executor_probe=${submission_fp32_executor_probe}"
 echo "isolated_worktree=${clean_repo}"
 
 git -C "${repo_root}" worktree add --detach "${clean_repo}" "${resolved_commit}"
@@ -247,9 +240,6 @@ fi
 if [[ "${submission_int32_ub_broadcast_flat}" == "ON" ]]; then
   submission_configuration+="-i32ubflat1"
 fi
-if [[ "${submission_fp32_executor_probe}" == "ON" ]]; then
-  submission_configuration+="-fp32executor4"
-fi
 
 (
   cd "${clean_repo}"
@@ -259,7 +249,6 @@ fi
   ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH="${submission_int32_reused_row_batch}" \
   ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE="${submission_int32_max_eq_compare}" \
   ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT="${submission_int32_ub_broadcast_flat}" \
-  ASCEND_S9_GREATER_DIAGNOSTIC_FP32_EXECUTOR="${submission_fp32_executor_probe}" \
     ./scripts/build-greater-experiment.sh 0 8 ON ON ON
 ) 2>&1 | tee "${build_log}"
 
@@ -303,9 +292,6 @@ grep -Eq \
 grep -Eq \
   "^ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT:[^=]+=${submission_int32_ub_broadcast_flat}$" \
   "${cache}"
-grep -Eq \
-  "^ASCEND_S9_GREATER_DIAGNOSTIC_FP32_EXECUTOR:[^=]+=${submission_fp32_executor_probe}$" \
-  "${cache}"
 grep -Fx "commit=${resolved_commit}" "${build_evidence}/build-identity.txt"
 grep -Fx "configuration=${submission_configuration}" \
   "${build_evidence}/build-identity.txt"
@@ -320,8 +306,6 @@ grep -Fx "int32_reused_row_batch=${submission_int32_reused_row_batch}" \
 grep -Fx "int32_max_eq_compare=${submission_int32_max_eq_compare}" \
   "${build_evidence}/build-identity.txt"
 grep -Fx "int32_ub_broadcast_flat=${submission_int32_ub_broadcast_flat}" \
-  "${build_evidence}/build-identity.txt"
-grep -Fx "fp32_executor_probe=${submission_fp32_executor_probe}" \
   "${build_evidence}/build-identity.txt"
 test -s "${build_evidence}/run.sha256"
 test -s "${build_evidence}/source-files.sha256"
