@@ -187,3 +187,20 @@ UB report remains authoritative. No tile increase is retained until the
 profile shows a source-level issue bottleneck and an A/B keeps blockDim and
 controls stable. Double buffering is considered only after that result,
 because increasing queue depth alone does not create overlap.
+
+The CANN 8.5 / Ascend 910B4 golden profile measured:
+
+| Probe | Task us | Scalar us | MTE2 us | Vector us | MTE3 us | Core spread |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| key0, 80 tiles | 9.940 | 2.517 | 5.782 | 0.408 | 0.467 | 0.306 |
+| key0, 160 tiles | 13.240 | 3.011 | 8.642 | 0.762 | 1.026 | 0.231 |
+| key0, large aligned | 71.961 | 12.886 | 59.982 | 6.774 | 13.315 | 0.059 |
+| key0, large + one element | 71.921 | 12.890 | 60.023 | 6.774 | 12.914 | 0.058 |
+
+The large path is MTE2 dominated, while the aligned and one-element-tail
+shapes are indistinguishable and already have balanced core work. The first
+candidate therefore changes only full FP32 key0 tiles from `DataCopyPad` to
+aligned `DataCopy` for both MTE2 inputs and the MTE3 output. The tail retains
+the original padded copies, fixed compute length, partition and queue plan.
+This experiment isolates copy-command overhead before considering a different
+tile size or pipeline.
