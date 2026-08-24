@@ -7,8 +7,8 @@
 #ifndef CONFIG_INT32_UB_BROADCAST
 #define CONFIG_INT32_UB_BROADCAST 0
 #endif
-#ifndef CONFIG_FP16_EXECUTOR_PROBE
-#define CONFIG_FP16_EXECUTOR_PROBE 0
+#ifndef CONFIG_BF16_EXECUTOR_PROBE
+#define CONFIG_BF16_EXECUTOR_PROBE 0
 #endif
 
 namespace device {
@@ -24,16 +24,16 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
-constexpr bool USE_FP16_EXECUTOR_PROBE = CONFIG_FP16_EXECUTOR_PROBE != 0;
-constexpr uint32_t FP16_EXECUTOR_PROBE_REPEATS = 4;
+constexpr bool USE_BF16_EXECUTOR_PROBE = CONFIG_BF16_EXECUTOR_PROBE != 0;
+constexpr uint32_t BF16_EXECUTOR_PROBE_REPEATS = 4;
 
 template <typename T>
-struct IsFp16 {
+struct IsBf16 {
     static constexpr bool VALUE = false;
 };
 
 template <>
-struct IsFp16<half> {
+struct IsBf16<bfloat16_t> {
     static constexpr bool VALUE = true;
 };
 
@@ -1610,12 +1610,12 @@ public:
     __aicore__ inline void Run()
     {
         RunOnce();
-        if constexpr (USE_FP16_EXECUTOR_PROBE && IsFp16<T>::VALUE) {
+        if constexpr (USE_BF16_EXECUTOR_PROBE && IsBf16<T>::VALUE) {
             // Diagnostic only: every pass begins after all queues have
             // returned to their initial empty state. Tiling, partitioning,
             // key routing and blockDim stay unchanged; each pass overwrites
             // the same output with the same correct result.
-            for (uint32_t repeat = 1; repeat < FP16_EXECUTOR_PROBE_REPEATS; ++repeat) {
+            for (uint32_t repeat = 1; repeat < BF16_EXECUTOR_PROBE_REPEATS; ++repeat) {
                 RunOnce();
             }
         }
