@@ -18,7 +18,7 @@ profile_protocol="greater-msprof-single-launch-v2"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--suite smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|int32-tile-batch|materialized-period|cross-scalar-period]" \
+  echo "usage: $0 --case-dir PATH [--suite smoke|case2|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|int32-tile-batch|materialized-period|cross-scalar-period]" \
     >&2
 }
 
@@ -62,7 +62,7 @@ if [[ -z "${expected_physical_soc}" ]]; then
   exit 2
 fi
 case "${profile_suite}" in
-  smoke|case2|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|int32-tile-batch|materialized-period|cross-scalar-period) ;;
+  smoke|case2|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|int32-tile-batch|materialized-period|cross-scalar-period) ;;
   *)
     usage
     exit 2
@@ -464,6 +464,18 @@ specs=(
 if [[ "${profile_suite}" == "smoke" ]]; then
   specs=(
     "fp16-profile-gate-smoke|two-sided-40x3072|float16"
+  )
+elif [[ "${profile_suite}" == "fp32-dense" ]]; then
+  # Case5 is confirmed as FP32 key0. These controls separate launch/tail,
+  # steady-state issue count and large-shape throughput. The 80/160-tile
+  # cases retain 40 active cores for both 4096- and 8192-element tiles.
+  specs=(
+    "fp32-dense-key1-control|fp32-dense-key1-4096|float32"
+    "fp32-dense-key0-tail|fp32-dense-key0-tail-4097|float32"
+    "fp32-dense-key0-80tiles|fp32-dense-key0-80tiles|float32"
+    "fp32-dense-key0-160tiles|fp32-dense-key0-160tiles|float32"
+    "fp32-dense-key0-large|same-2024x3000|float32"
+    "fp32-dense-key0-large-tail|fp32-dense-key0-large-tail|float32"
   )
 elif [[ "${profile_suite}" == "inner-run" ]]; then
   specs=(

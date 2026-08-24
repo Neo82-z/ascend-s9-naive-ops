@@ -7,9 +7,6 @@
 #ifndef CONFIG_INT32_UB_BROADCAST
 #define CONFIG_INT32_UB_BROADCAST 0
 #endif
-#ifndef CONFIG_FP32_DENSE_PROBE
-#define CONFIG_FP32_DENSE_PROBE 0
-#endif
 
 namespace device {
 
@@ -24,7 +21,6 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
-constexpr bool PROBE_FP32_DENSE = CONFIG_FP32_DENSE_PROBE != 0;
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -2358,16 +2354,6 @@ __aicore__ inline void RunKey(GM_ADDR self, GM_ADDR other, GM_ADDR output, const
         Kernel<T, Policy> op;
         op.Init(self, other, output, tilingData);
         op.Run();
-        if constexpr (
-            PROBE_FP32_DENSE &&
-            ComparePolicy<T>::IS_FP32 &&
-            Key == BroadcastKey::CONTIGUOUS) {
-            // Diagnostic only: repeat the already selected executor without
-            // changing key, blockDim, partition or queue ownership.
-            op.Run();
-            op.Run();
-            op.Run();
-        }
     }
 }
 

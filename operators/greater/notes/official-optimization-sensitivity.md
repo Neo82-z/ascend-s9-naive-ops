@@ -149,9 +149,41 @@ Case5 = FP32
       != key2/3/5--8 scalar or repeat
 ```
 
-This is an identity result, not a retained optimization. Production must first
-remove the dense probe and restore one execution. Because key0 and key1 use
-different dense executors, the final identity probe narrows the same diagnostic
-switch to FP32 key0 (`CONTIGUOUS`) only. A Case5 increase confirms key0; no
-increase identifies key1 (`ALIGNED_ONE_TILE`). This probe must not reopen the
-eliminated broadcast families.
+The final key0-only package measured Case5 at `308.226 us`, an increase of
+`112.562 us` (`+57.53%`) over the golden result. Case1--4 remained in their
+normal ranges. Case5 is therefore FP32 key0 (`CONTIGUOUS`), and key1
+(`ALIGNED_ONE_TILE`) is excluded. The extra `19.860 us` over the combined
+key0/1 probe is not an additive cost measurement: both packages execute the
+same four key0 mainloops, while independent OJ runs and the removed key1 probe
+change code layout and cache behavior.
+
+The dtype/key identity phase is complete. Production removes the probe rather
+than retaining an OFF configuration switch. Further Case5 work targets the
+ordinary FP32 contiguous multi-tile executor; it must not reopen the eliminated
+broadcast families or attribute this workload to GENERAL.
+
+## FP32 key0 optimization baseline
+
+The production key0 path uses a 4096-element FP32 tile. Every steady-state
+tile issues two MTE2 copies, one native Compare/Select/Cast chain and one MTE3
+copy. Its explicit UB allocation is approximately `52.5 KiB` per core:
+
+```text
+self + other queues       2 * 4096 * 4 B = 32 KiB
+output queue                  4096 * 1 B =  4 KiB
+mask buffer                ceil(4096/8) =  0.5 KiB
+ones + select buffers      2 * 4096 * 2 B = 16 KiB
+```
+
+The first production experiment should therefore measure whether fixed issue
+cost remains material before adding a new schedule. The `fp32-dense` profile
+suite includes key1 and one-core tail controls plus 80/160-tile key0 shapes
+whose blockDim remains 40 if a later candidate doubles the tile to 8192. It
+also includes aligned and tail versions near 6.07 million elements.
+
+An 8192-element single-buffer FP32 tile requires about `105 KiB`; 12288 needs
+about `157.5 KiB`. Both are plausible on a 192 KiB platform, but the compiler
+UB report remains authoritative. No tile increase is retained until the
+profile shows a source-level issue bottleneck and an A/B keeps blockDim and
+controls stable. Double buffering is considered only after that result,
+because increasing queue depth alone does not create overlap.

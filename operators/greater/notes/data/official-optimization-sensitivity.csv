@@ -15,3 +15,4 @@ fp32-executor-fingerprint,9bfed44,repeat selected FP32 executor four times,5.420
 fp32-inner-run-family,49d7000,repeat only FP32 key9-11 executors four times,5.6200,446.2160,58.9880,80.5000,206.9880,798.3120,diagnostic OJ result; Case5 does not materially respond so key9-11 are excluded
 fp32-period-family,f88be6e,repeat only FP32 key14-19 executors four times,3.7800,433.0185,55.6910,74.0315,192.7440,759.2650,diagnostic OJ result; Case5 does not respond so key14-19 are excluded
 fp32-dense-family,98ce8d1,repeat only FP32 key0-1 executors four times,4.1800,424.0785,55.0110,74.9315,288.3660,846.5670,diagnostic OJ result; Case5 responds by 47.38 percent so FP32 dense key0-1 is confirmed
+fp32-key0,4bc1a9d,repeat only FP32 key0 CONTIGUOUS executor four times,3.7705,428.4190,54.1810,75.0420,308.2260,869.6385,diagnostic OJ result; Case5 responds by 57.53 percent so FP32 key0 is confirmed and key1 is excluded

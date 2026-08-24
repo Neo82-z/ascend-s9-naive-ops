@@ -63,6 +63,40 @@ CASES = {
             (2024, 3008),
             "same-shape-alignment-control",
         ),
+        # FP32 key0/1 controls. 4096 elements is one complete 16 KiB input
+        # tile and selects key1; 4097 selects key0 on one core. The 80/160
+        # tile cases keep 40 active cores if a later candidate doubles the
+        # FP32 tile to 8192, isolating issue-count changes from blockDim.
+        BenchmarkCase(
+            "fp32-dense-key1-4096",
+            (4096,),
+            (4096,),
+            "fp32-aligned-one-tile-key1-control",
+        ),
+        BenchmarkCase(
+            "fp32-dense-key0-tail-4097",
+            (4097,),
+            (4097,),
+            "fp32-contiguous-key0-one-core-tail",
+        ),
+        BenchmarkCase(
+            "fp32-dense-key0-80tiles",
+            (80, 4096),
+            (80, 4096),
+            "fp32-contiguous-key0-40core-tile-control",
+        ),
+        BenchmarkCase(
+            "fp32-dense-key0-160tiles",
+            (160, 4096),
+            (160, 4096),
+            "fp32-contiguous-key0-40core-large-control",
+        ),
+        BenchmarkCase(
+            "fp32-dense-key0-large-tail",
+            (6072001,),
+            (6072001,),
+            "fp32-contiguous-key0-large-tail",
+        ),
         BenchmarkCase(
             "row-aligned-2024x3008",
             (2024, 3008),
