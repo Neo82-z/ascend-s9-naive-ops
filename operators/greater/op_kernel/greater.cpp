@@ -7,9 +7,6 @@
 #ifndef CONFIG_INT32_UB_BROADCAST
 #define CONFIG_INT32_UB_BROADCAST 0
 #endif
-#ifndef CONFIG_INT32_REUSE_MATERIALIZATION
-#define CONFIG_INT32_REUSE_MATERIALIZATION 0
-#endif
 
 namespace device {
 
@@ -24,8 +21,6 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
-constexpr bool REUSE_INT32_MATERIALIZATION =
-    CONFIG_INT32_REUSE_MATERIALIZATION != 0;
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -1967,15 +1962,6 @@ public:
             inputTransport.template DeQue<ReusedSide>();
 
         const uint32_t rowComputeLength = AlignUp(tile.validLength, ComputeAlignmentElements<T>());
-        AscendC::LocalTensor<T> persistentReused;
-        if constexpr (Materialize == MaterializeKind::REUSED_ROWS &&
-                      REUSE_INT32_MATERIALIZATION) {
-            // The reused source and batch pitch remain unchanged for the
-            // complete period chunk. Materialize the maximum rectangle once;
-            // a partial final batch consumes its valid row prefix.
-            persistentReused = materializer.BroadcastRows(
-                reusedLocal, innerRunMetadata.batchRows, tileElements);
-        }
         uint64_t completedRows = 0;
         while (completedRows < tile.rowCount) {
             const uint64_t remainingRows = tile.rowCount - completedRows;
@@ -1997,15 +1983,10 @@ public:
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
             if constexpr (Materialize == MaterializeKind::REUSED_ROWS) {
-                if constexpr (REUSE_INT32_MATERIALIZATION) {
-                    ComputeLoadedInputsOrderedTo<ReusedSide>(
-                        persistentReused, changingLocal, outputLocal, currentRows * tileElements);
-                } else {
-                    AscendC::LocalTensor<T> materializedReused =
-                        materializer.BroadcastRows(reusedLocal, currentRows, tileElements);
-                    ComputeLoadedInputsOrderedTo<ReusedSide>(
-                        materializedReused, changingLocal, outputLocal, currentRows * tileElements);
-                }
+                AscendC::LocalTensor<T> materializedReused =
+                    materializer.BroadcastRows(reusedLocal, currentRows, tileElements);
+                ComputeLoadedInputsOrderedTo<ReusedSide>(
+                    materializedReused, changingLocal, outputLocal, currentRows * tileElements);
             } else {
                 for (uint32_t row = 0; row < currentRows; ++row) {
                     ComputeLoadedInputsOrderedTo<ReusedSide>(

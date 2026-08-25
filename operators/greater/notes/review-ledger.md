@@ -995,6 +995,16 @@ proxy 分别变化 `-2.16%/-6.41%`，两个大尺寸只变化
 double-buffer。生产恢复 4096 single-buffer；仅保留 UB 预算模型作为
 planner 证据，移除未命中的 Device/CMake 实验分支。
 
+INT32 reused-row 的跨 batch UB 物化复用实验在设备 correctness 阶段即被拒绝。
+`(80,8,9001) > (80,1,9001)` 的 reuse-other 校准用例出现 7606 个错误，
+首个位置为 `[0,3,3588]`；`batchRows=2`，故首错位于第二个 batch、首个
+4096-element segment 内，排除了尾 segment 与 period/core 边界。该变化唯一
+删除了每个 batch 前的 UB Broadcast，因此只能确认当前 queue/Vector 依赖下
+物化结果不能无条件跨 batch 常驻，不能把原因夸大为某一种确定的硬件覆盖或
+compiler alias。公开 Case2 代理本来每个 chunk 只有一个 batch，静态可省调用为
+0；不为零预期收益引入 `PipeBarrier` 或手动 flag。未运行 profile/OJ，实验开关、
+Device 分支及临时 reporter 字段全部移除，恢复每 batch 物化的黄金实现。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

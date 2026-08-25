@@ -933,12 +933,6 @@ def analyze_int32_reused_row_batch(
     broadcast_calls = (
         fast_batch_count * segment_count if ub_broadcast_flat else 0
     )
-    hoisted_broadcast_calls = (
-        fast_path_chunks * segment_count if ub_broadcast_flat else 0
-    )
-    avoidable_broadcast_calls = (
-        broadcast_calls - hoisted_broadcast_calls
-    )
     six_stage_chains = (
         (
             fast_batch_count
@@ -1094,12 +1088,6 @@ def analyze_int32_reused_row_batch(
         "estimated_fallback_mte2_calls": fallback_mte2_calls,
         "estimated_mte3_calls": mte3_calls,
         "estimated_ub_broadcast_calls": broadcast_calls,
-        "estimated_hoisted_ub_broadcast_calls": (
-            hoisted_broadcast_calls
-        ),
-        "estimated_avoidable_ub_broadcast_calls": (
-            avoidable_broadcast_calls
-        ),
         "estimated_six_stage_chains": six_stage_chains,
         "expected_output_elements": expected_output_elements,
         "covered_output_elements": covered_output_elements,

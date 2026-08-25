@@ -129,9 +129,6 @@ class PatternModelTests(unittest.TestCase):
         self.assertEqual(analysis["fallback_rows"], 0)
         self.assertEqual(row_wise["estimated_six_stage_chains"], 60720)
         self.assertEqual(analysis["estimated_six_stage_chains"], 2056)
-        self.assertEqual(
-            analysis["estimated_avoidable_ub_broadcast_calls"], 0
-        )
 
     def test_int32_ub_broadcast_report_identifies_ub_limited_batch(self) -> None:
         report = build_pattern_report(
@@ -151,13 +148,6 @@ class PatternModelTests(unittest.TestCase):
         self.assertEqual(analysis["selected_batch_rows"], 2)
         self.assertEqual(analysis["limiting_factors"], ["UB"])
         self.assertGreater(analysis["fast_path_row_ratio"], 0.99)
-        self.assertEqual(analysis["estimated_ub_broadcast_calls"], 960)
-        self.assertEqual(
-            analysis["estimated_hoisted_ub_broadcast_calls"], 240
-        )
-        self.assertEqual(
-            analysis["estimated_avoidable_ub_broadcast_calls"], 720
-        )
 
     def test_int32_report_exposes_core_limited_and_singleton_chunks(self) -> None:
         core_limited = build_pattern_report(

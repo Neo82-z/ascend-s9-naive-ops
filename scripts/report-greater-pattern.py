@@ -185,14 +185,6 @@ def print_summary(report: dict) -> None:
                     f"mte3_calls:{core['mte3_calls']},"
                     f"elements:{core['covered_output_elements']}"
                 )
-        print(
-            "int32_materialization_reuse="
-            f"current_calls:{analysis['estimated_ub_broadcast_calls']},"
-            f"hoisted_calls:"
-            f"{analysis['estimated_hoisted_ub_broadcast_calls']},"
-            f"avoidable_calls:"
-            f"{analysis['estimated_avoidable_ub_broadcast_calls']}"
-        )
 
 
 def main() -> int:
