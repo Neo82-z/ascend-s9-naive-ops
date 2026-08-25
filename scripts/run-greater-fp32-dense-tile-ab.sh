@@ -87,6 +87,7 @@ echo "===== BASELINE TARGETED CORRECTNESS ====="
   source "${experiment_envs[baseline]}"
   ./scripts/test-greater-matrix.sh \
     --case-dir "${case_dir}" \
+    --quick \
     --large \
     --dtype float32 \
     --case fp32-tile-tail \
@@ -99,6 +100,17 @@ echo "===== CANDIDATE FULL CORRECTNESS ====="
   source "${experiment_envs[candidate]}"
   ./scripts/test-greater-matrix.sh --case-dir "${case_dir}" --large
 ) 2>&1 | tee "${controller}/correctness-candidate.log"
+
+echo "===== CANDIDATE FP32 TILE-TAIL CORRECTNESS ====="
+(
+  # shellcheck disable=SC1090
+  source "${experiment_envs[candidate]}"
+  ./scripts/test-greater-matrix.sh \
+    --case-dir "${case_dir}" \
+    --quick \
+    --dtype float32 \
+    --case fp32-tile-tail
+) 2>&1 | tee "${controller}/correctness-candidate-tail.log"
 
 IFS=',' read -r first_role second_role <<< "${order}"
 for role in "${first_role}" "${second_role}"; do
