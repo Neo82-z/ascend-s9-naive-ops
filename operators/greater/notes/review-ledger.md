@@ -987,6 +987,14 @@ policy suite、脚本语法和 diff 门禁通过。由于组件边界变化仍�
 内联与对象布局，只有完成 CANN 8.5 五 dtype compile probe、正式构建、完整设备
 correctness 与同环境 profile 后，才能声明生成代码和性能等价。
 
+FP32 key0 的 4096-element depth-2 queue 实验已在同一 CANN 8.5 /
+Ascend 910B4 session 上完成并拒绝。相对 4096 single-buffer，80/160-tile
+proxy 分别变化 `-2.16%/-6.41%`，两个大尺寸只变化
+`-1.58%/-0.76%`，单 tile 尾部回退 `+1.73%`，key1 control 为
+`-3.24%`。候选未达预先固定的 8% 门槛，不做 OJ，不继续 8192
+double-buffer。生产恢复 4096 single-buffer；仅保留 UB 预算模型作为
+planner 证据，移除未命中的 Device/CMake 实验分支。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

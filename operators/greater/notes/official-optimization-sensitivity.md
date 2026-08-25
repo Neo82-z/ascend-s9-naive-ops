@@ -276,7 +276,15 @@ mainloop with the same compiled depth-2 resources. Queue dependencies remain
 owned by `TQue`; this experiment adds no manual flag or barrier. Correctness,
 compiler UB allocation and an instruction timeline are hard gates.
 
-This is a one-shot local experiment. Both large probes must improve by at
-least 8%, key1 may regress by at most 5%, and large-probe core spread must stay
-below 20%. Failure restores the default-OFF policy and freezes high-level
-Case5 work; success permits an OJ package and overlap trace.
+The same-session 4096-element A/B rejected this schedule. The 160-tile proxy
+improved 6.41%, but the two large probes improved only 1.58% and 0.76%; the
+80-tile proxy improved 2.16% and the one-tile tail regressed 1.73%. The key1
+control moved -3.24%, so the large-shape result is not hidden by a control
+regression. Depth-2 queues therefore do not create enough additional overlap
+in this mainloop to justify their 88.5 KiB UB footprint.
+
+No OJ package or 8192-element double-buffer follow-up is authorized. The
+production kernel restores the 4096-element single-buffer mainloop. The
+source-level UB estimator remains as reusable planning evidence, while the
+rejected device policy and build option are removed to avoid dead production
+configuration. High-level FP32 dense Case5 work is frozen at this point.

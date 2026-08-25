@@ -21,7 +21,6 @@ int32_max_eq_compare="${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:-OFF}"
 int32_ub_broadcast_flat="${ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT:-OFF}"
 int32_max_tile_elements="${ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS:-0}"
 fp32_dense_tile_elements="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
-fp32_dense_double_buffer="${ASCEND_S9_GREATER_FP32_DENSE_DOUBLE_BUFFER:-OFF}"
 save_kernel_temps="${ASCEND_S9_SAVE_KERNEL_TEMPS:-ON}"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
@@ -78,11 +77,6 @@ fi
 if [[ "${fp32_dense_tile_elements}" != "4096" && \
       "${fp32_dense_tile_elements}" != "8192" ]]; then
   echo "ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS must be 4096 or 8192" >&2
-  exit 2
-fi
-if [[ "${fp32_dense_double_buffer}" != "ON" && \
-      "${fp32_dense_double_buffer}" != "OFF" ]]; then
-  echo "ASCEND_S9_GREATER_FP32_DENSE_DOUBLE_BUFFER must be ON or OFF" >&2
   exit 2
 fi
 if [[ "${int32_max_tile_elements}" -gt 4096 || \
@@ -189,9 +183,6 @@ fi
 if [[ "${fp32_dense_tile_elements}" != "4096" ]]; then
   config_label+="-f32tile${fp32_dense_tile_elements}"
 fi
-if [[ "${fp32_dense_double_buffer}" == "ON" ]]; then
-  config_label+="-f32db1"
-fi
 experiment_base="${ASCEND_S9_EXPERIMENT_LABEL:-${config_label}}"
 if [[ ! "${experiment_base}" =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "ASCEND_S9_EXPERIMENT_LABEL contains unsafe path characters" >&2
@@ -250,7 +241,6 @@ fi
   echo "  -DASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT=${int32_ub_broadcast_flat}"
   echo "  -DASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS=${int32_max_tile_elements}"
   echo "  -DASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS=${fp32_dense_tile_elements}"
-  echo "  -DASCEND_S9_GREATER_FP32_DENSE_DOUBLE_BUFFER=${fp32_dense_double_buffer}"
   echo "  -DASCEND_S9_GREATER_MATERIALIZED_PERIOD=${materialized_period}"
   echo "  -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD=${cross_scalar_period}"
   echo "  -DASCEND_S9_SAVE_KERNEL_TEMPS=${save_kernel_temps}"
@@ -269,7 +259,6 @@ fi
     -DASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT="${int32_ub_broadcast_flat}" \
     -DASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS="${int32_max_tile_elements}" \
     -DASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS="${fp32_dense_tile_elements}" \
-    -DASCEND_S9_GREATER_FP32_DENSE_DOUBLE_BUFFER="${fp32_dense_double_buffer}" \
     -DASCEND_S9_GREATER_MATERIALIZED_PERIOD="${materialized_period}" \
     -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD="${cross_scalar_period}" \
     -DASCEND_S9_SAVE_KERNEL_TEMPS="${save_kernel_temps}"
@@ -383,7 +372,6 @@ fi
   echo "int32_ub_broadcast_flat=${int32_ub_broadcast_flat}"
   echo "int32_max_tile_elements=${int32_max_tile_elements}"
   echo "fp32_dense_tile_elements=${fp32_dense_tile_elements}"
-  echo "fp32_dense_double_buffer=${fp32_dense_double_buffer}"
   echo "materialized_period=${materialized_period}"
   echo "cross_scalar_period=${cross_scalar_period}"
   echo "save_kernel_temps=${save_kernel_temps}"

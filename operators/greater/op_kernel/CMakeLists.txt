@@ -5,7 +5,6 @@ set(
   greater_kernel_compile_options
   "-DCONFIG_INT32_MAX_EQ=${CONFIG_INT32_MAX_EQ_VALUE}"
   "-DCONFIG_INT32_UB_BROADCAST=${CONFIG_INT32_UB_BROADCAST_VALUE}"
-  "-DCONFIG_FP32_DENSE_DB=${CONFIG_FP32_DENSE_DB_VALUE}"
 )
 if(CONFIG_SAVE_KERNEL_TEMPS)
   list(APPEND greater_kernel_compile_options --save-temp-files)
