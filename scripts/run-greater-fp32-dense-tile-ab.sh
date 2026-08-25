@@ -5,15 +5,18 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 artifact_root="${ASCEND_S9_GREATER_ARTIFACT_ROOT:-${repo_root}}"
 case_dir=""
 order="baseline,candidate"
+resume_controller=""
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--order baseline,candidate|candidate,baseline]" >&2
+  echo "usage: $0 --case-dir PATH [--order baseline,candidate|candidate,baseline]" \
+    "[--resume-controller PATH]" >&2
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --case-dir) case_dir="${2:-}"; shift 2 ;;
     --order) order="${2:-}"; shift 2 ;;
+    --resume-controller) resume_controller="${2:-}"; shift 2 ;;
     *) usage; exit 2 ;;
   esac
 done
@@ -43,14 +46,6 @@ python3 -m unittest \
   operators/greater/tests/test_profile_protocol.py
 
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
-controller="${artifact_root}/profiles/greater/controllers/fp32-dense-tile-${timestamp}-p$$"
-mkdir -p "${controller}"
-printf '%s\n' "${order}" > "${controller}/order.txt"
-printf '%s\n' "$(git rev-parse HEAD)" > "${controller}/commit.txt"
-python3 scripts/report-greater-fp32-dense-tiles.py \
-  --output-dir "${controller}/coverage" \
-  --cores 40 | tee "${controller}/coverage.log"
-
 declare -A experiment_envs
 declare -A median_summaries
 
@@ -78,8 +73,37 @@ build_variant() {
   printf '%s\n' "${experiment_env}" > "${controller}/experiment-env-${role}.txt"
 }
 
-build_variant baseline 4096
-build_variant candidate 8192
+if [[ -n "${resume_controller}" ]]; then
+  controller="$(realpath "${resume_controller}")"
+  if [[ ! -f "${controller}/order.txt" ]]; then
+    echo "invalid resume controller: ${controller}" >&2
+    exit 1
+  fi
+  order="$(cat "${controller}/order.txt")"
+  for role in baseline candidate; do
+    env_file="${controller}/experiment-env-${role}.txt"
+    if [[ ! -f "${env_file}" ]]; then
+      echo "missing ${role} experiment identity: ${env_file}" >&2
+      exit 1
+    fi
+    experiment_envs["${role}"]="$(cat "${env_file}")"
+    if [[ ! -f "${experiment_envs[$role]}" ]]; then
+      echo "missing ${role} experiment.env: ${experiment_envs[$role]}" >&2
+      exit 1
+    fi
+  done
+  echo "resuming_controller=${controller}"
+else
+  controller="${artifact_root}/profiles/greater/controllers/fp32-dense-tile-${timestamp}-p$$"
+  mkdir -p "${controller}"
+  printf '%s\n' "${order}" > "${controller}/order.txt"
+  printf '%s\n' "$(git rev-parse HEAD)" > "${controller}/commit.txt"
+  python3 scripts/report-greater-fp32-dense-tiles.py \
+    --output-dir "${controller}/coverage" \
+    --cores 40 | tee "${controller}/coverage.log"
+  build_variant baseline 4096
+  build_variant candidate 8192
+fi
 
 echo "===== BASELINE TARGETED CORRECTNESS ====="
 (
