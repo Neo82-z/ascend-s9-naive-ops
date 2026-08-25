@@ -56,6 +56,7 @@ constexpr bool USE_DOUBLE_BUFFER = CONFIG_DOUBLE_BUFFER != 0;
 constexpr bool USE_INT32_ROW_BATCH = CONFIG_INT32_ROW_BATCH != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
 constexpr uint32_t INT32_TILE_CAP = CONFIG_INT32_TILE_CAP;
+constexpr uint32_t INT32_PRODUCTION_TILE_CAP = 2048;
 constexpr uint32_t FP32_DENSE_TILE = CONFIG_FP32_DENSE_TILE;
 constexpr bool USE_MATERIALIZED_PERIOD = CONFIG_MATERIALIZED_PERIOD != 0;
 constexpr bool USE_CROSS_SCALAR_PERIOD = CONFIG_CROSS_SCALAR_PERIOD != 0;
@@ -1181,6 +1182,45 @@ void ConfigureInt32ReusedRowBatch(const TargetInfo &target, BroadcastTiling &til
         tiling, blockDim, target.ubBytes);
 }
 
+uint32_t ChooseInt32ReusedTileElements(const LayoutIR &layout,
+    const TargetInfo &target, const BroadcastTiling &tiling,
+    uint32_t currentTileElements, uint32_t vectorElements)
+{
+    if (!USE_INT32_ROW_BATCH || !USE_INT32_UB_BROADCAST ||
+        !IsInt32OneSideReusedInnerRun(tiling, layout.dataType)) {
+        return currentTileElements;
+    }
+    if (INT32_TILE_CAP != 0) {
+        return std::min(currentTileElements, INT32_TILE_CAP);
+    }
+
+    const uint32_t candidateTileElements = static_cast<uint32_t>(AlignUp(
+        std::min<uint64_t>(currentTileElements, INT32_PRODUCTION_TILE_CAP),
+        vectorElements));
+    if (candidateTileElements >= currentTileElements) {
+        return currentTileElements;
+    }
+
+    BroadcastTiling current = tiling;
+    current.tileElements = currentTileElements;
+    const uint32_t currentBlockDim = ConfigureInnerRunMultiCoreTiling(target, current);
+    const uint32_t currentBatchRows = ChooseInt32ReusedRowBatchRows(
+        current, currentBlockDim, target.ubBytes);
+
+    BroadcastTiling candidate = tiling;
+    candidate.tileElements = candidateTileElements;
+    const uint32_t candidateBlockDim = ConfigureInnerRunMultiCoreTiling(target, candidate);
+    const uint32_t candidateBatchRows = ChooseInt32ReusedRowBatchRows(
+        candidate, candidateBlockDim, target.ubBytes);
+
+    // Shortening a segment is only worthwhile when the released UB creates
+    // a materially wider batch. This keeps short/core-limited layouts on the
+    // former plan instead of paying segment inflation for no batching gain.
+    return candidateBatchRows >= 4 && candidateBatchRows > currentBatchRows
+        ? candidateTileElements
+        : currentTileElements;
+}
+
 void ConfigureScalarInnerRunOutputBatching(BroadcastTiling &tiling, ge::DataType dataType)
 {
     const bool compareScalarType =
@@ -1338,12 +1378,10 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
         logicalTileLength = std::min<uint64_t>(logicalTileLength, tiling.otherElements);
     } else if (layout.pattern == BroadcastPattern::INNER_RUN) {
         logicalTileLength = std::min<uint64_t>(logicalTileLength, tiling.runElements);
-        if (INT32_TILE_CAP != 0 &&
-            USE_INT32_ROW_BATCH &&
-            USE_INT32_UB_BROADCAST &&
-            IsInt32OneSideReusedInnerRun(tiling, layout.dataType)) {
-            logicalTileLength = std::min<uint64_t>(logicalTileLength, INT32_TILE_CAP);
-        }
+        const uint32_t currentTileElements = static_cast<uint32_t>(
+            AlignUp(logicalTileLength, vectorElements));
+        logicalTileLength = ChooseInt32ReusedTileElements(
+            layout, target, tiling, currentTileElements, vectorElements);
     }
 
     tiling.tileElements = static_cast<uint32_t>(AlignUp(logicalTileLength, vectorElements));

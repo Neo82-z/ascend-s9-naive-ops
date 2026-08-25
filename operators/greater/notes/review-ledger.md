@@ -1017,6 +1017,16 @@ warm profile/OJ，不进入生产 Greater。probe 中无歧义的 `AlignUp` 调�
 整数对齐表达式，以兼容 910B1 的 BiSheng overload lookup；该变化不影响生产
 Host/Kernel。
 
+INT32 tile×batch 在新增长 period 校准后重新进入生产候选。Ascend910B1 的
+`40×30×4097` 两方向三次中位数中，旧 `4096×2` 为 `39.860/39.920 us`，
+`2048×4` 为 `35.980/36.160 us`（`-9.73%/-9.42%`）；`1024×8` 回退到
+`41.300/41.700 us`，`512×15` 回退到 `44.740/44.920 us`。同一 2048 点在
+`80×8×9001` 交叉筛查中仍为正收益，并与此前 Ascend910B4 的
+`-7.25%/-5.24%` 同向。生产 planner 不按 shape 硬编码：它比较当前与 2048
+候选的 blockDim、实际 UB batch，只有候选 batch 至少为 4 且严格增大时缩短
+tile；batch-1/core-limited 布局继续保留旧 tile。未增加 key、Device 代码、ABI
+或同步，完整 CANN build/correctness 与生产配置 profile 仍是最终门禁。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

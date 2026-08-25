@@ -51,7 +51,7 @@ set(
   ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS
   "0"
   CACHE STRING
-  "Experimental maximum INT32 one-side-reused INNER_RUN tile (0 keeps production selection)"
+  "INT32 one-side-reused INNER_RUN tile override (0 selects the calibrated production policy)"
 )
 set(
   ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS

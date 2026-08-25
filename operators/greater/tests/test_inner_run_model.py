@@ -540,23 +540,29 @@ class InnerRunModelTest(unittest.TestCase):
             "inner-run",
             metadata.run_length,
         )
-        candidate_tile = choose_int32_reused_tile_length(
+        production_tile = choose_int32_reused_tile_length(
             total_length,
             metadata,
-            2048,
+            0,
+        )
+        legacy_tile = choose_int32_reused_tile_length(
+            total_length,
+            metadata,
+            4096,
         )
         self.assertEqual(baseline_tile, 4096)
-        self.assertEqual(candidate_tile, 2048)
+        self.assertEqual(production_tile, 2048)
+        self.assertEqual(legacy_tile, 4096)
 
         baseline_blocks = choose_inner_run_block_count(
             metadata, baseline_tile, 40
         )
         candidate_blocks = choose_inner_run_block_count(
-            metadata, candidate_tile, 40
+            metadata, production_tile, 40
         )
         self.assertEqual((baseline_blocks, candidate_blocks), (40, 40))
 
-        baseline = build_pattern_report(
+        production = build_pattern_report(
             (80, 8, 9001),
             (80, 1, 9001),
             "int32",
@@ -564,19 +570,19 @@ class InnerRunModelTest(unittest.TestCase):
             int32_ub_broadcast_flat_enabled=True,
             platform_ub_bytes=192 * 1024,
         )["int32_batch_analysis"]
-        assert baseline is not None
-        candidate = analyze_int32_reused_row_batch(
+        assert production is not None
+        legacy = analyze_int32_reused_row_batch(
             metadata,
-            candidate_tile,
-            candidate_blocks,
+            legacy_tile,
+            baseline_blocks,
             "int32",
             enabled=True,
             ub_bytes=192 * 1024,
             ub_broadcast_flat=True,
         )
-        self.assertEqual(baseline["selected_batch_rows"], 2)
-        self.assertEqual(candidate["selected_batch_rows"], 4)
-        self.assertEqual(candidate["fallback_rows"], 0)
+        self.assertEqual(production["selected_batch_rows"], 4)
+        self.assertEqual(legacy["selected_batch_rows"], 2)
+        self.assertEqual(production["fallback_rows"], 0)
 
         scalar_metadata = derive_inner_run((80, 1), (1, 9001))
         assert scalar_metadata is not None
@@ -584,7 +590,7 @@ class InnerRunModelTest(unittest.TestCase):
             choose_int32_reused_tile_length(
                 math.prod(scalar_metadata.output_shape),
                 scalar_metadata,
-                2048,
+                0,
             ),
             4096,
         )
@@ -1019,10 +1025,8 @@ class InnerRunModelTest(unittest.TestCase):
                 other_shape = (outer, 1, run_length)
                 metadata = derive_inner_run(self_shape, other_shape)
                 assert metadata is not None
-                tile_length = choose_inner_run_tile_length(
-                    math.prod(metadata.output_shape),
-                    metadata.run_length,
-                    4,
+                tile_length = choose_int32_reused_tile_length(
+                    math.prod(metadata.output_shape), metadata, 0
                 )
                 block_count = choose_inner_run_block_count(
                     metadata, tile_length, 40

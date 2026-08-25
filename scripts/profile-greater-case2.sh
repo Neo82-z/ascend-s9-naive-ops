@@ -19,7 +19,7 @@ profile_protocol="greater-msprof-single-launch-v2"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--suite smoke|case2|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|int32-tile-batch|materialized-period|cross-scalar-period]" \
+  echo "usage: $0 --case-dir PATH [--suite smoke|case2|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|materialized-period|cross-scalar-period]" \
     >&2
 }
 
@@ -68,7 +68,7 @@ if [[ -z "${expected_physical_soc}" ]]; then
   exit 2
 fi
 case "${profile_suite}" in
-  smoke|case2|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|int32-tile-batch|materialized-period|cross-scalar-period) ;;
+  smoke|case2|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|materialized-period|cross-scalar-period) ;;
   *)
     usage
     exit 2
@@ -564,6 +564,14 @@ elif [[ "${profile_suite}" == "int32-tile-batch" ]]; then
     "int32-tile-batch-reuse-self|int32-tile-batch-reuse-self-80x8x9001|int32"
     "int32-tile-batch-proxy-other-control|middle-axis-2024x30x100|int32"
     "int32-tile-batch-proxy-self-control|reverse-middle-axis-2024x30x100|int32"
+  )
+elif [[ "${profile_suite}" == "int32-joint-tile-batch" ]]; then
+  # A longer run and period expose the joint tileLength x batchRows tradeoff.
+  # A 512-element cap changes the production 4096x2 plan to 512x15 while
+  # preserving key9, core geometry, GM bytes and operand semantics.
+  specs=(
+    "int32-joint-reuse-other|int32-joint-reuse-other-40x30x4097|int32"
+    "int32-joint-reuse-self|int32-joint-reuse-self-40x30x4097|int32"
   )
 elif [[ "${profile_suite}" == "materialized-period" ]]; then
   # The first pair has a 32B-aligned compact repeat and must switch from

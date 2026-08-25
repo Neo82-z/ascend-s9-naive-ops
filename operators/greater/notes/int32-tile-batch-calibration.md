@@ -14,12 +14,12 @@ shadow policy 写入生产动态 planner。
 
 ## 实现边界
 
-`ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS` 是默认值为 0 的 Host-only 实验
+`ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS` 是默认值为 0 的 Host-only 覆盖
 参数：
 
-- `0`：保持生产 tile 选择，目标布局得到 `4096×2`；
-- `2048`：仅限制 INT32、contiguous/contiguous、恰好一侧跨行复用的 INNER_RUN；
-  现有 UB planner 自动得到 batch 4；
+- `0`：使用设备校准后的生产联合选择器；
+- 非零值：显式覆盖 INT32、contiguous/contiguous、恰好一侧跨行复用的
+  INNER_RUN tile，用 `4096` 可复现旧 `4096×2` 基线；
 - 不新增 tiling key、tiling data、Device executor 或同步；
 - 不影响其他 dtype、scalar INNER_RUN、两侧都变化/都复用或 GENERAL。
 
@@ -91,10 +91,34 @@ candidate: int32-tile-batch-candidate-20260822T082413Z-p60873
 总 GM 输入输出字节没有减少，MTE2 active 反而上升约 2%，MTE3 active 仅下降
 `0.10%--3.26%`。Vector issue 的静态减少因此只部分转化为端到端收益。
 
-结论冻结如下：
+该轮当时的结论冻结如下：
 
 - 保留 `4096×2` 生产选择和默认关闭的校准开关；
 - 不继续试 `1024×8`，不为该结构新增 tiling key、动态 Policy 或 executor；
 - shadow planner 继续作为 coverage/legality/成本解释工具，不作为自动性能选择器；
 - 后续编译器基础设施必须显式呈现 segment inflation、总传输字节和设备校准证据，
   不能仅凭调用数 Pareto 支配关系生成生产策略。
+
+## 第二轮跨布局校准与生产决定
+
+后续在物理 Ascend910B1 上补充了 `40×30×4097` 两个方向，并同时扫描
+`4096/2048/1024/512`。三次中位数结果为：
+
+| Tile / derived batch | reuse-other Task | reuse-self Task | 相对 4096 |
+|---|---:|---:|---:|
+| `4096×2` | 39.860 | 39.920 | baseline |
+| `2048×4` | 35.980 | 36.160 | `-9.73%/-9.42%` |
+| `1024×8` | 41.300 | 41.700 | regression |
+| `512×15` | 44.740 | 44.920 | regression |
+
+`2048×4` 还在不同 period/run 的 `80×8×9001` 单次交叉筛查中得到
+`-9.30%/-6.42%`；`2024×30×100` control 的 tile 本来只有 128，因此计划不变。
+结合此前 Ascend910B4 上两个方向 `-7.25%/-5.24%` 的正收益，2048 不是单卡或
+单 shape 的偶然点，而是 segment inflation 与 batch issue reduction 之间的稳定
+甜点；1024/512 的反向结果同时给出了明确的下界。
+
+生产选择器因此不采用“长 run 一律 2048”的 shape 规则，而是同时估算当前与
+2048 候选的 blockDim、UB 上限和合法 batch。只有候选把 batch 提升到至少 4，
+且严格大于当前 batch 时才选择 2048；core/period 限制导致 batch 仍为 1/2 时保留
+原 tile。该规则不增加 key、Device executor、tiling ABI 或同步，并保留显式 4096
+覆盖用于旧基线复现。正式保留仍以完整设备 correctness 与生产配置复测为门禁。

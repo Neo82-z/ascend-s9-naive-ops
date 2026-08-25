@@ -102,37 +102,38 @@ class ShadowPlannerTests(unittest.TestCase):
             coverage["row_count"],
         )
 
-    def test_long_run_exposes_dominating_tile_batch_tradeoff(self) -> None:
+    def test_long_run_selects_calibrated_tile_batch_tradeoff(self) -> None:
         report = analyze_int32_shadow_layout(
             (80, 8, 9001),
             (80, 1, 9001),
         )
 
-        self.assertFalse(report["current_policy_pareto"])
+        self.assertTrue(report["current_policy_pareto"])
         self.assertEqual(
-            report["current_policy_dominated_by"],
-            [f"{UB_FLAT_EXECUTOR}:tile=2048:batch=4:cores=40"],
+            report["current_policy_id"],
+            f"{UB_FLAT_EXECUTOR}:tile=2048:batch=4:cores=40",
         )
+        self.assertEqual(report["current_policy_dominated_by"], [])
         current = report["current"]
-        dominator = next(
+        legacy = next(
             candidate
             for candidate in report["candidates"]
             if candidate["policy_id"]
-            == report["current_policy_dominated_by"][0]
+            == f"{UB_FLAT_EXECUTOR}:tile=4096:batch=2:cores=40"
         )
-        self.assertEqual(current["coverage"]["segment_count"], 3)
-        self.assertEqual(dominator["coverage"]["segment_count"], 5)
+        self.assertEqual(current["coverage"]["segment_count"], 5)
+        self.assertEqual(legacy["coverage"]["segment_count"], 3)
         self.assertEqual(
-            dominator["cost"]["mte2_calls"],
             current["cost"]["mte2_calls"],
+            legacy["cost"]["mte2_calls"],
         )
         self.assertLess(
-            dominator["cost"]["mte3_calls"],
             current["cost"]["mte3_calls"],
+            legacy["cost"]["mte3_calls"],
         )
         self.assertLess(
-            dominator["cost"]["six_stage_chains"],
             current["cost"]["six_stage_chains"],
+            legacy["cost"]["six_stage_chains"],
         )
 
     def test_non_key9_layout_is_outside_first_shadow_scope(self) -> None:

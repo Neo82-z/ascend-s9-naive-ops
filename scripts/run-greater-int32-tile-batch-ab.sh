@@ -93,8 +93,8 @@ build_variant() {
   printf '%s\n' "${ASCEND_S9_BUILD_IDENTITY}" > "${controller}/build-identity-${role}.txt"
 }
 
-build_variant baseline 0
-build_variant candidate 2048
+build_variant baseline 4096
+build_variant candidate 0
 
 echo "===== BASELINE TARGETED CORRECTNESS ====="
 (

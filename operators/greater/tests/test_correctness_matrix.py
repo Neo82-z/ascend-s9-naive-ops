@@ -272,9 +272,9 @@ LARGE_CASES = (
         (41, 31, 100),
         (torch.int32,),
     ),
-    # P2 tile×batch calibration point.  Production selects tile4096/batch2;
-    # the isolated Host cap selects tile2048/batch4 without changing key,
-    # executor, blockDim or operand semantics.
+    # P2 tile×batch calibration point.  Production selects tile2048/batch4;
+    # an explicit 4096 override reproduces the former tile4096/batch2 plan
+    # without changing key, executor, blockDim or operand semantics.
     MatrixCase(
         "int32-tile-batch-reuse-other-80x8x9001",
         (80, 8, 9001),

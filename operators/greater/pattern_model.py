@@ -28,6 +28,7 @@ CROSS_PERIOD_OTHER_SCALAR_KEY = 19
 MIN_BATCH_ROWS = 4
 UB_LIMIT_BYTES = 128 * 1024
 MATERIALIZED_KNOWN_UB_LIMIT_BYTES = 64 * 1024
+INT32_PRODUCTION_TILE_ELEMENTS = 2048
 
 DTYPE_BYTES = {
     "float16": 2,
@@ -285,8 +286,11 @@ def choose_int32_reused_tile_length(
     total_length: int,
     metadata: RunMetadata,
     maximum_tile_elements: int,
+    *,
+    available_cores: int = 40,
+    ub_bytes: int = 192 * 1024,
 ) -> int:
-    """Mirror the isolated Host tile cap for its exact layout class."""
+    """Mirror the calibrated Host tile policy for its exact layout class."""
     tile_length = choose_tile_length(
         total_length,
         DTYPE_BYTES["int32"],
@@ -306,8 +310,36 @@ def choose_int32_reused_tile_length(
         and reuse_self != reuse_other
         and changing_step >= metadata.run_length
     )
-    if eligible and maximum_tile_elements > 0:
-        tile_length = min(tile_length, maximum_tile_elements)
+    if not eligible:
+        return tile_length
+    if maximum_tile_elements > 0:
+        return min(tile_length, maximum_tile_elements)
+
+    candidate_tile = min(tile_length, INT32_PRODUCTION_TILE_ELEMENTS)
+    if candidate_tile >= tile_length:
+        return tile_length
+    current_blocks = choose_block_count(
+        total_length, tile_length, available_cores, metadata
+    )
+    candidate_blocks = choose_block_count(
+        total_length, candidate_tile, available_cores, metadata
+    )
+    current_batch = _selected_int32_reused_batch_rows(
+        metadata,
+        tile_length,
+        current_blocks,
+        ub_bytes,
+        ub_broadcast_flat=True,
+    )
+    candidate_batch = _selected_int32_reused_batch_rows(
+        metadata,
+        candidate_tile,
+        candidate_blocks,
+        ub_bytes,
+        ub_broadcast_flat=True,
+    )
+    if candidate_batch >= 4 and candidate_batch > current_batch:
+        return candidate_tile
     return tile_length
 
 
@@ -519,6 +551,30 @@ def _int32_ub_limited_batch_rows(
         else:
             high = middle - 1
     return selected
+
+
+def _selected_int32_reused_batch_rows(
+    metadata: RunMetadata,
+    tile_length: int,
+    block_count: int,
+    ub_bytes: int,
+    *,
+    ub_broadcast_flat: bool,
+) -> int:
+    if block_count <= 0 or ub_bytes <= 0:
+        return 1
+    semantic_limit = min(
+        metadata.period_rows,
+        metadata.run_count // block_count,
+        (1 << 16) - 1,
+    )
+    ub_limit = _int32_ub_limited_batch_rows(
+        tile_length,
+        ub_bytes,
+        ub_broadcast_flat=ub_broadcast_flat,
+    )
+    selected = min(semantic_limit, ub_limit)
+    return selected if selected >= 2 else 1
 
 
 def analyze_int32_reused_row_batch(
@@ -1852,6 +1908,7 @@ def build_pattern_report(
     cross_scalar_period_enabled: bool = False,
     int32_reused_row_batch_enabled: bool = False,
     int32_ub_broadcast_flat_enabled: bool = False,
+    int32_max_tile_elements: int = 0,
     int32_coverage_details_enabled: bool = False,
     platform_ub_bytes: int = 192 * 1024,
 ) -> dict[str, Any]:
@@ -1916,6 +1973,20 @@ def build_pattern_report(
     tile_length = choose_tile_length(
         total, type_size, pattern, run_length, repeat_length
     )
+    if (
+        dtype == "int32"
+        and pattern == "inner-run"
+        and metadata is not None
+        and int32_reused_row_batch_enabled
+        and int32_ub_broadcast_flat_enabled
+    ):
+        tile_length = choose_int32_reused_tile_length(
+            total,
+            metadata,
+            int32_max_tile_elements,
+            available_cores=available_cores,
+            ub_bytes=platform_ub_bytes,
+        )
     block_count = choose_block_count(
         total, tile_length, available_cores, metadata
     ) if tile_length else 1

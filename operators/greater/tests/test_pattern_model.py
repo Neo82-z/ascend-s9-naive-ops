@@ -159,10 +159,10 @@ class PatternModelTests(unittest.TestCase):
 
         analysis = report["int32_batch_analysis"]
         assert analysis is not None
-        self.assertEqual(report["tile_length"], 4096)
-        self.assertEqual(analysis["segment_count"], 3)
-        self.assertEqual(analysis["ub_limit_rows"], 2)
-        self.assertEqual(analysis["selected_batch_rows"], 2)
+        self.assertEqual(report["tile_length"], 2048)
+        self.assertEqual(analysis["segment_count"], 5)
+        self.assertEqual(analysis["ub_limit_rows"], 4)
+        self.assertEqual(analysis["selected_batch_rows"], 4)
         self.assertEqual(analysis["limiting_factors"], ["UB"])
         self.assertGreater(analysis["fast_path_row_ratio"], 0.99)
         self.assertIsNone(report["int32_compact_batch_analysis"])
@@ -284,11 +284,11 @@ class PatternModelTests(unittest.TestCase):
         segments = analysis["segment_coverage"]
         self.assertEqual(
             [segment["valid_length"] for segment in segments],
-            [4096, 4096, 809],
+            [2048, 2048, 2048, 2048, 809],
         )
         self.assertEqual(
             [segment["segment_offset"] for segment in segments],
-            [0, 4096, 8192],
+            [0, 2048, 4096, 6144, 8192],
         )
         self.assertEqual(
             sum(segment["covered_output_elements"] for segment in segments),
