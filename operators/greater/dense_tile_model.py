@@ -12,6 +12,18 @@ def _align_up(value: int, alignment: int) -> int:
     return math.ceil(value / alignment) * alignment
 
 
+def estimate_dense_ub_bytes(tile_elements: int, queue_depth: int) -> int:
+    """Mirror two FP32 queues, bool output queue, and Compare scratch."""
+
+    if tile_elements <= 0 or queue_depth not in (1, 2):
+        raise ValueError("tile_elements must be positive and queue_depth must be 1 or 2")
+    input_bytes = 2 * queue_depth * tile_elements * 4
+    output_bytes = queue_depth * _align_up(tile_elements, 32)
+    mask_bytes = _align_up(math.ceil(tile_elements / 8), 32)
+    select_bytes = 2 * tile_elements * 2
+    return input_bytes + output_bytes + mask_bytes + select_bytes
+
+
 def analyze_dense_tiles(
     total_elements: int,
     tile_cap: int,
@@ -46,6 +58,9 @@ def analyze_dense_tiles(
     ]
     total_tiles = sum(tiles_per_core)
     partial_tiles = sum(length % tile_elements != 0 for length in core_lengths)
+    pipelined_lengths = [
+        length for length in core_lengths if length // tile_elements >= 3
+    ]
     issued_elements = total_tiles * tile_elements
     tail_fraction = (issued_elements - total_elements) / issued_elements
 
@@ -60,8 +75,8 @@ def analyze_dense_tiles(
         "maxTilesPerCore": max(tiles_per_core),
         "partialTailTiles": partial_tiles,
         "tailFraction": tail_fraction,
-        "estimatedUbBytes": 2 * tile_elements * 4
-        + _align_up(tile_elements, 32)
-        + _align_up(math.ceil(tile_elements / 8), 32)
-        + 2 * tile_elements * 2,
+        "densePipelineCores": len(pipelined_lengths),
+        "densePipelineElementFraction": sum(pipelined_lengths) / total_elements,
+        "estimatedUbBytes": estimate_dense_ub_bytes(tile_elements, 1),
+        "estimatedDoubleBufferUbBytes": estimate_dense_ub_bytes(tile_elements, 2),
     }

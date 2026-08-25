@@ -7,12 +7,15 @@
 #ifndef CONFIG_INT32_UB_BROADCAST
 #define CONFIG_INT32_UB_BROADCAST 0
 #endif
+#ifndef CONFIG_FP32_DENSE_DB
+#define CONFIG_FP32_DENSE_DB 0
+#endif
 
 namespace device {
 
-// 普通路径保持单 buffer。Host 只把满足复用、行数和 UB 门槛的流水
-// INNER_RUN 送到 key 10/11；对应 specialization 才为变化输入和输出
-// 分配两个 queue slot。key 14--19 是独立的 single-buffer period mainloop。
+// 默认普通路径保持单 buffer。Host 只把满足复用、行数和 UB 门槛的流水
+// INNER_RUN 送到 key 10/11；可选 FP32 dense 实验则只改 key0 的三条
+// queue。key 14--19 仍是独立的 single-buffer period mainloop。
 constexpr uint32_t SINGLE_BUFFER = 1;
 constexpr uint32_t DOUBLE_BUFFER = 2;
 constexpr uint32_t UB_ALIGN_BYTES = 32;
@@ -21,6 +24,7 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
+constexpr bool USE_FP32_DENSE_DB = CONFIG_FP32_DENSE_DB != 0;
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -63,6 +67,7 @@ enum class LoaderKind : uint8_t {
 
 enum class PipelineKind : uint8_t {
     NONE,
+    DENSE,
     REUSED_SELF,
     REUSED_OTHER,
 };
@@ -522,11 +527,13 @@ private:
 template <PipelineKind Pipeline>
 struct QueueConfiguration {
     static constexpr uint32_t SELF_DEPTH =
-        Pipeline == PipelineKind::REUSED_OTHER
+        Pipeline == PipelineKind::DENSE ||
+            Pipeline == PipelineKind::REUSED_OTHER
         ? DOUBLE_BUFFER
         : SINGLE_BUFFER;
     static constexpr uint32_t OTHER_DEPTH =
-        Pipeline == PipelineKind::REUSED_SELF
+        Pipeline == PipelineKind::DENSE ||
+            Pipeline == PipelineKind::REUSED_SELF
         ? DOUBLE_BUFFER
         : SINGLE_BUFFER;
     static constexpr uint32_t OUTPUT_DEPTH =
@@ -536,13 +543,19 @@ struct QueueConfiguration {
 };
 
 static_assert(
+    QueueConfiguration<PipelineKind::DENSE>::SELF_DEPTH == DOUBLE_BUFFER &&
+    QueueConfiguration<PipelineKind::DENSE>::OTHER_DEPTH == DOUBLE_BUFFER &&
+    QueueConfiguration<PipelineKind::DENSE>::OUTPUT_DEPTH == DOUBLE_BUFFER,
+    "dense pipeline must double-buffer both inputs and output");
+
+static_assert(
     QueueConfiguration<KernelPolicy<BroadcastKey::INNER_RUN>::PIPELINE>
         ::SELF_DEPTH == SINGLE_BUFFER &&
     QueueConfiguration<KernelPolicy<BroadcastKey::INNER_RUN>::PIPELINE>
         ::OTHER_DEPTH == SINGLE_BUFFER &&
     QueueConfiguration<KernelPolicy<BroadcastKey::INNER_RUN>::PIPELINE>
         ::OUTPUT_DEPTH == SINGLE_BUFFER,
-    "key 0-9 must use single-buffer queues");
+    "key9 policy must remain single-buffered");
 static_assert(
     QueueConfiguration<KernelPolicy<
         BroadcastKey::MATERIALIZED_PERIOD_SELF>::PIPELINE>
@@ -1547,7 +1560,15 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
 template <typename T,
           typename Policy = KernelPolicy<BroadcastKey::CONTIGUOUS>>
 class Kernel {
-    using Queues = QueueConfiguration<Policy::PIPELINE>;
+    static constexpr bool USE_DENSE_PIPELINE =
+        USE_FP32_DENSE_DB && ComparePolicy<T>::IS_FP32 &&
+        Policy::METADATA == MetadataKind::BASIC &&
+        Policy::MAINLOOP == MainloopKind::DENSE_TILES &&
+        Policy::LOADER == LoaderKind::CONTIGUOUS;
+    static constexpr PipelineKind EFFECTIVE_PIPELINE = USE_DENSE_PIPELINE
+        ? PipelineKind::DENSE
+        : Policy::PIPELINE;
+    using Queues = QueueConfiguration<EFFECTIVE_PIPELINE>;
     static constexpr bool USE_INPUT_MATERIALIZER =
         ComparePolicy<T>::USE_EXACT_INT32_VECTOR && USE_INT32_UB_BROADCAST;
 
@@ -1607,8 +1628,12 @@ public:
         // kernel mainloop 选择：所有分支均在编译期消除，device 稳态循环
         // 不再识别 tiling key。
         if constexpr (Policy::MAINLOOP == MainloopKind::DENSE_TILES) {
-            this->template ProcessDenseTiles<
-                Policy::LOADER, Policy::SIDE>();
+            if constexpr (USE_DENSE_PIPELINE) {
+                ProcessDenseTilesPipelined();
+            } else {
+                this->template ProcessDenseTiles<
+                    Policy::LOADER, Policy::SIDE>();
+            }
         } else if constexpr (Policy::MAINLOOP == MainloopKind::ALIGNED_ONE_TILE) {
             ProcessAlignedOneTile();
         } else if constexpr (Policy::MAINLOOP == MainloopKind::SCALAR_BROADCAST) {
@@ -1765,6 +1790,39 @@ public:
             outputTransport.Copy(offset, validLength);
             offset += validLength;
         }
+    }
+
+    __aicore__ inline void ProcessDenseTilesPipelined()
+    {
+        // Depth-2 queues only pay off after a real prologue and steady state.
+        // Short key0 ranges retain the established serial order while sharing
+        // the same compiled resource layout.
+        if (coreLength / tileElements < 3) {
+            this->template ProcessDenseTiles<LoaderKind::CONTIGUOUS>();
+            return;
+        }
+
+        const uint64_t blockEnd = blockOffset + coreLength;
+        uint64_t currentOffset = blockOffset;
+        uint32_t currentLength = tileElements;
+        inputTransport.LoadPair(currentOffset, currentLength);
+        uint64_t nextOffset = currentOffset + currentLength;
+
+        while (nextOffset < blockEnd) {
+            const uint64_t remaining = blockEnd - nextOffset;
+            const uint32_t nextLength = remaining < tileElements
+                ? static_cast<uint32_t>(remaining)
+                : tileElements;
+            inputTransport.LoadPair(nextOffset, nextLength);
+            Compute();
+            outputTransport.Copy(currentOffset, currentLength);
+            currentOffset = nextOffset;
+            currentLength = nextLength;
+            nextOffset += nextLength;
+        }
+
+        Compute();
+        outputTransport.Copy(currentOffset, currentLength);
     }
 
     __aicore__ inline void ProcessAlignedOneTile()

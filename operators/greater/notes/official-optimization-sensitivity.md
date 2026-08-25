@@ -252,5 +252,31 @@ profiling suite may additionally collect the official CANN 8.5 metric set
 their exact columns are product-dependent. A local Task improvement of at
 least 8% with stable controls is required before an OJ package. OJ Case5 must
 also improve by at least 8%; otherwise production restores 4096 and freezes
-high-level Case5 work. Only a retained 8192 result permits the later 4096
-double-buffer comparison.
+the large-tile branch. A single local 4096 double-buffer comparison remains
+authorized because it tests overlap rather than command granularity.
+
+The completed same-session A/B rejected 8192: the two large probes improved
+only 2.54% and 3.47%, while the unchanged key1 control moved 2.83%. Halving
+the tile count therefore reduces issue overhead but does not materially move
+the MTE2-dominated critical path. Production remains at 4096 elements and no
+8192 OJ package is authorized.
+
+## FP32 4096-element double-buffer gate
+
+Double buffering is orthogonal to the rejected 8192 tile: it retains the
+4096-element transfer granularity and gives both input queues plus the output
+queue two slots. The Host partition, key0 identity, GM bytes and compute
+lowering remain unchanged. The modeled UB footprint is 90,624 bytes (88.5
+KiB), versus 53,760 bytes (52.5 KiB) for single buffering.
+
+The candidate preloads one tile, then issues the next MTE2 before computing
+and writing the current tile. A core enters this schedule only when it owns at
+least three complete tiles; shorter key0 ranges execute the established serial
+mainloop with the same compiled depth-2 resources. Queue dependencies remain
+owned by `TQue`; this experiment adds no manual flag or barrier. Correctness,
+compiler UB allocation and an instruction timeline are hard gates.
+
+This is a one-shot local experiment. Both large probes must improve by at
+least 8%, key1 may regress by at most 5%, and large-probe core spread must stay
+below 20%. Failure restores the default-OFF policy and freezes high-level
+Case5 work; success permits an OJ package and overlap trace.

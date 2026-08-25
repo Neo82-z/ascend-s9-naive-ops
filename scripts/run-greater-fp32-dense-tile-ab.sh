@@ -6,23 +6,27 @@ artifact_root="${ASCEND_S9_GREATER_ARTIFACT_ROOT:-${repo_root}}"
 case_dir=""
 order="baseline,candidate"
 resume_controller=""
+experiment="tile"
 
 usage() {
   echo "usage: $0 --case-dir PATH [--order baseline,candidate|candidate,baseline]" \
-    "[--resume-controller PATH]" >&2
+    "[--experiment tile|double-buffer] [--resume-controller PATH]" >&2
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --case-dir) case_dir="${2:-}"; shift 2 ;;
     --order) order="${2:-}"; shift 2 ;;
+    --experiment) experiment="${2:-}"; shift 2 ;;
     --resume-controller) resume_controller="${2:-}"; shift 2 ;;
     *) usage; exit 2 ;;
   esac
 done
 if [[ -z "${case_dir}" || ! -f "${case_dir}/setup.py" ||
       ( "${order}" != "baseline,candidate" &&
-        "${order}" != "candidate,baseline" ) ]]; then
+        "${order}" != "candidate,baseline" ) ||
+      ( "${experiment}" != "tile" &&
+        "${experiment}" != "double-buffer" ) ]]; then
   usage
   exit 2
 fi
@@ -52,10 +56,12 @@ declare -A median_summaries
 build_variant() {
   local role="$1"
   local tile_elements="$2"
+  local dense_double_buffer="$3"
   local build_log="${controller}/build-${role}.log"
-  echo "===== BUILD ${role} fp32_tile=${tile_elements} ====="
-  ASCEND_S9_EXPERIMENT_LABEL="fp32-dense-tile-${role}" \
+  echo "===== BUILD ${role} fp32_tile=${tile_elements} dense_db=${dense_double_buffer} ====="
+  ASCEND_S9_EXPERIMENT_LABEL="fp32-dense-${experiment}-${role}" \
   ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS="${tile_elements}" \
+  ASCEND_S9_GREATER_FP32_DENSE_DOUBLE_BUFFER="${dense_double_buffer}" \
   ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH=ON \
   ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE=ON \
   ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT=ON \
@@ -80,6 +86,9 @@ if [[ -n "${resume_controller}" ]]; then
     exit 1
   fi
   order="$(cat "${controller}/order.txt")"
+  if [[ -f "${controller}/experiment.txt" ]]; then
+    experiment="$(cat "${controller}/experiment.txt")"
+  fi
   for role in baseline candidate; do
     env_file="${controller}/experiment-env-${role}.txt"
     if [[ ! -f "${env_file}" ]]; then
@@ -94,15 +103,21 @@ if [[ -n "${resume_controller}" ]]; then
   done
   echo "resuming_controller=${controller}"
 else
-  controller="${artifact_root}/profiles/greater/controllers/fp32-dense-tile-${timestamp}-p$$"
+  controller="${artifact_root}/profiles/greater/controllers/fp32-dense-${experiment}-${timestamp}-p$$"
   mkdir -p "${controller}"
   printf '%s\n' "${order}" > "${controller}/order.txt"
+  printf '%s\n' "${experiment}" > "${controller}/experiment.txt"
   printf '%s\n' "$(git rev-parse HEAD)" > "${controller}/commit.txt"
   python3 scripts/report-greater-fp32-dense-tiles.py \
     --output-dir "${controller}/coverage" \
     --cores 40 | tee "${controller}/coverage.log"
-  build_variant baseline 4096
-  build_variant candidate 8192
+  if [[ "${experiment}" == "tile" ]]; then
+    build_variant baseline 4096 OFF
+    build_variant candidate 8192 OFF
+  else
+    build_variant baseline 4096 OFF
+    build_variant candidate 4096 ON
+  fi
 fi
 
 echo "===== BASELINE TARGETED CORRECTNESS ====="
@@ -161,13 +176,14 @@ done
 
 python3 - \
   "${median_summaries[baseline]}" "${median_summaries[candidate]}" \
-  "${controller}/evaluation.json" <<'PY' | tee "${controller}/evaluation.txt"
+  "${controller}/evaluation.json" "${experiment}" <<'PY' | tee "${controller}/evaluation.txt"
 import csv
 import json
 import sys
 from pathlib import Path
 
-baseline_path, candidate_path, output_path = map(Path, sys.argv[1:])
+baseline_path, candidate_path, output_path = map(Path, sys.argv[1:4])
+experiment = sys.argv[4]
 
 def load(path):
     with path.open(newline="", encoding="utf-8") as source:
@@ -198,8 +214,10 @@ control_gate = all(changes[label]["task_change"] <= 0.05 for label in controls)
 spread_gate = all(changes[label]["candidate_core_spread"] <= 0.2 for label in targets)
 report = {
     "schema_version": 1,
+    "experiment": experiment,
     "baseline_tile_elements": 4096,
-    "candidate_tile_elements": 8192,
+    "candidate_tile_elements": 8192 if experiment == "tile" else 4096,
+    "candidate_dense_double_buffer": experiment == "double-buffer",
     "changes": changes,
     "minimum_target_improvement": 0.08,
     "maximum_control_regression": 0.05,
@@ -220,5 +238,7 @@ print(f"local_candidate_promising={str(report['local_candidate_promising']).lowe
 PY
 
 echo "FP32_DENSE_TILE_CONTROLLER=${controller}"
+echo "FP32_DENSE_CONTROLLER=${controller}"
+echo "FP32_DENSE_EXPERIMENT=${experiment}"
 echo "BASELINE_EXPERIMENT_ENV=${experiment_envs[baseline]}"
 echo "CANDIDATE_EXPERIMENT_ENV=${experiment_envs[candidate]}"

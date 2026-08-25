@@ -58,7 +58,7 @@ def main() -> int:
 
     print(
         "probe tile totalTiles activeCores min/maxTilesPerCore "
-        "tailFraction estimatedUbKiB"
+        "tailFraction pipelineCores/coverage single/dbUbKiB"
     )
     for row in rows:
         print(
@@ -66,7 +66,9 @@ def main() -> int:
             f"{row['totalTiles']:10d} {row['activeCores']:11d} "
             f"{row['minTilesPerCore']:2d}/{row['maxTilesPerCore']:<2d} "
             f"{row['tailFraction']:.6f} "
-            f"{row['estimatedUbBytes'] / 1024:.1f}"
+            f"{row['densePipelineCores']:2d}/{row['densePipelineElementFraction']:.3f} "
+            f"{row['estimatedUbBytes'] / 1024:.1f}/"
+            f"{row['estimatedDoubleBufferUbBytes'] / 1024:.1f}"
         )
     print(f"FP32_DENSE_TILE_CSV={csv_path.resolve()}")
     print(f"FP32_DENSE_TILE_JSON={json_path.resolve()}")

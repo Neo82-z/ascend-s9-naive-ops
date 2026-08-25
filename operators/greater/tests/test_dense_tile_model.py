@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import unittest
 
-from operators.greater.dense_tile_model import analyze_dense_tiles
+from operators.greater.dense_tile_model import (
+    analyze_dense_tiles,
+    estimate_dense_ub_bytes,
+)
 
 
 class DenseTileModelTest(unittest.TestCase):
@@ -28,6 +31,15 @@ class DenseTileModelTest(unittest.TestCase):
         self.assertEqual(candidate["minTilesPerCore"], 19)
         self.assertEqual(candidate["maxTilesPerCore"], 19)
         self.assertLess(candidate["estimatedUbBytes"], 192 * 1024)
+
+    def test_4096_double_buffer_budget_and_pipeline_coverage(self) -> None:
+        report = analyze_dense_tiles(6_072_000, 4096)
+
+        self.assertEqual(estimate_dense_ub_bytes(4096, 1), 53_760)
+        self.assertEqual(estimate_dense_ub_bytes(4096, 2), 90_624)
+        self.assertEqual(report["densePipelineCores"], 40)
+        self.assertEqual(report["densePipelineElementFraction"], 1)
+        self.assertLess(report["estimatedDoubleBufferUbBytes"], 192 * 1024)
 
     def test_small_shape_uses_its_aligned_logical_length(self) -> None:
         report = analyze_dense_tiles(4097, 8192)
