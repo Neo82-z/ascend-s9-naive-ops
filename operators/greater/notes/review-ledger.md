@@ -1005,6 +1005,18 @@ compiler alias。公开 Case2 代理本来每个 chunk 只有一个 batch，静�
 0；不为零预期收益引入 `PipeBarrier` 或手动 flag。未运行 profile/OJ，实验开关、
 Device 分支及临时 reporter 字段全部移除，恢复每 batch 物化的黄金实现。
 
+INT32 compact-period micro-probe 随后在独立 CANN 8.5 / Ascend 910B1
+环境触发 correctness 止损。逐行 `128` 元素对齐基线对全部 `3000` 个逻辑
+输出为 `mismatches=0`；把 `30 x 100` period 只在整批末尾补到 `3008`
+元素后，高阶 Broadcast 版本出现 `900` 个错误，首错为线性元素 `96`。该边界
+与非 32B 对齐的 `400B` inner row 一致，但只能据此确认该 Broadcast 布局不受
+当前 API/codegen 组合支持，不能断言具体内部舍入规则。作为可行性复核，逐行
+`Adds` 显式物化版本在 stream 同步返回 ACL `507035`；奇数行起点为 `400B`
+偏移、仅 16B 对齐，与设备异常相符。两种候选都未通过 correctness，未运行
+warm profile/OJ，不进入生产 Greater。probe 中无歧义的 `AlignUp` 调用改为显式
+整数对齐表达式，以兼容 910B1 的 BiSheng overload lookup；该变化不影响生产
+Host/Kernel。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

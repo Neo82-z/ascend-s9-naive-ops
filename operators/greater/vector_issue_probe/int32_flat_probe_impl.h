@@ -19,11 +19,6 @@ constexpr uint32_t COMPACT_COMPUTE_LENGTH =
     VECTOR_ALIGNMENT_ELEMENTS * VECTOR_ALIGNMENT_ELEMENTS;
 constexpr uint32_t ALIGN_BYTES = 32;
 
-constexpr uint32_t AlignUp(uint32_t value, uint32_t alignment)
-{
-    return (value + alignment - 1) / alignment * alignment;
-}
-
 enum class IssueMode : uint8_t {
     ROW_LOOP,
     FLAT_MATERIALIZED,
@@ -56,8 +51,9 @@ public:
             : Mode == IssueMode::UB_BROADCAST_FLAT || logicalBatch
             ? ROW_LENGTH
             : TOTAL_LENGTH;
-        constexpr uint32_t maskBytes = AlignUp(
-            (computeElements + 7) / 8, ALIGN_BYTES);
+        constexpr uint32_t maskBytes =
+            ((computeElements + 7) / 8 + ALIGN_BYTES - 1) /
+            ALIGN_BYTES * ALIGN_BYTES;
         pipe.InitBuffer(
             reusedQueue,
             1,
@@ -131,7 +127,8 @@ private:
                 constexpr uint32_t validRowBytes =
                     COMPACT_ROW_LENGTH * sizeof(int32_t);
                 constexpr uint32_t paddedRowBytes =
-                    AlignUp(validRowBytes, ALIGN_BYTES);
+                    (validRowBytes + ALIGN_BYTES - 1) /
+                    ALIGN_BYTES * ALIGN_BYTES;
                 constexpr uint32_t rowPitchBytes =
                     ROW_LENGTH * sizeof(int32_t);
                 const AscendC::DataCopyExtParams changingCopy{
