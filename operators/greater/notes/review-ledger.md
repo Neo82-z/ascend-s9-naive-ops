@@ -1027,6 +1027,13 @@ INT32 tile×batch 在新增长 period 校准后重新进入生产候选。Ascend
 tile；batch-1/core-limited 布局继续保留旧 tile。未增加 key、Device 代码、ABI
 或同步，完整 CANN build/correctness 与生产配置 profile 仍是最终门禁。
 
+上述生产门禁现已完成。默认覆盖值 0 的正式 CANN 8.5 构建成功并通过
+`422/422` 完整设备矩阵；`40×30×4097` 两方向三次中位数为
+`34.660/35.700 us`，相对同机旧 `4096×2` 约下降 `13.05%/10.57%`；
+`80×8×9001` 为 `36.960/37.920 us`，短 run `2024×30×100` control 为
+`89.660/89.420 us`，与旧计划参考 `89.220/90.160 us` 一致。正式保留该
+cost-aware Host planner；显式 4096 继续作为可复现回退，Device 与 ABI 不变。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

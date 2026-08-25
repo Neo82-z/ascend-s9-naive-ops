@@ -121,4 +121,20 @@ candidate: int32-tile-batch-candidate-20260822T082413Z-p60873
 2048 候选的 blockDim、UB 上限和合法 batch。只有候选把 batch 提升到至少 4，
 且严格大于当前 batch 时才选择 2048；core/period 限制导致 batch 仍为 1/2 时保留
 原 tile。该规则不增加 key、Device executor、tiling ABI 或同步，并保留显式 4096
-覆盖用于旧基线复现。正式保留仍以完整设备 correctness 与生产配置复测为门禁。
+覆盖用于旧基线复现。
+
+生产配置随后以默认覆盖值 0 完成 CANN 8.5 正式构建、五 dtype kernel 生成、
+RUN 安装和 `422/422` 完整设备 correctness。相同构建的三次中位数为：
+
+- `40×30×4097`：`34.660/35.700 us`；相对同机旧计划约
+  `-13.05%/-10.57%`；
+- `80×8×9001`：`36.960/37.920 us`；旧计划参考为
+  `41.060/39.860 us`；
+- tile 本来只有 128 的 `2024×30×100` control：`89.660/89.420 us`，
+  旧计划参考 `89.220/90.160 us`，处于正常漂移范围。
+
+生产 evidence 为
+`int32-joint-production-v2-20260825T060700Z-p34839`，profile 目录分别为
+`int32-joint-tile-batch-20260825T061015Z` 与
+`int32-tile-batch-20260825T061335Z`。全部门禁通过，保留 cost-aware 2048×4
+联合选择器。
