@@ -17,6 +17,7 @@ submission_save_kernel_temps="${ASCEND_S9_SUBMISSION_SAVE_KERNEL_TEMPS:-OFF}"
 submission_int32_reused_row_batch="${ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH:-OFF}"
 submission_int32_max_eq_compare="${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:-OFF}"
 submission_int32_ub_broadcast_flat="${ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT:-OFF}"
+submission_int32_max_tile_elements=0
 submission_fp32_dense_tile="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
 
 # The official runner starts msprof during the package acceptance check.  On
@@ -218,6 +219,7 @@ echo "submission_save_kernel_temps=${submission_save_kernel_temps}"
 echo "submission_int32_reused_row_batch=${submission_int32_reused_row_batch}"
 echo "submission_int32_max_eq_compare=${submission_int32_max_eq_compare}"
 echo "submission_int32_ub_broadcast_flat=${submission_int32_ub_broadcast_flat}"
+echo "submission_int32_max_tile_elements=${submission_int32_max_tile_elements}"
 echo "submission_fp32_dense_tile=${submission_fp32_dense_tile}"
 echo "isolated_worktree=${clean_repo}"
 
@@ -259,6 +261,7 @@ fi
   ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH="${submission_int32_reused_row_batch}" \
   ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE="${submission_int32_max_eq_compare}" \
   ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT="${submission_int32_ub_broadcast_flat}" \
+  ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS="${submission_int32_max_tile_elements}" \
   ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS="${submission_fp32_dense_tile}" \
     ./scripts/build-greater-experiment.sh 0 8 ON ON ON
 ) 2>&1 | tee "${build_log}"
@@ -304,6 +307,9 @@ grep -Eq \
   "^ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT:[^=]+=${submission_int32_ub_broadcast_flat}$" \
   "${cache}"
 grep -Eq \
+  "^ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS:[^=]+=${submission_int32_max_tile_elements}$" \
+  "${cache}"
+grep -Eq \
   "^ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:[^=]+=${submission_fp32_dense_tile}$" \
   "${cache}"
 grep -Fx "commit=${resolved_commit}" "${build_evidence}/build-identity.txt"
@@ -320,6 +326,8 @@ grep -Fx "int32_reused_row_batch=${submission_int32_reused_row_batch}" \
 grep -Fx "int32_max_eq_compare=${submission_int32_max_eq_compare}" \
   "${build_evidence}/build-identity.txt"
 grep -Fx "int32_ub_broadcast_flat=${submission_int32_ub_broadcast_flat}" \
+  "${build_evidence}/build-identity.txt"
+grep -Fx "int32_max_tile_elements=${submission_int32_max_tile_elements}" \
   "${build_evidence}/build-identity.txt"
 grep -Fx "fp32_dense_tile_elements=${submission_fp32_dense_tile}" \
   "${build_evidence}/build-identity.txt"
