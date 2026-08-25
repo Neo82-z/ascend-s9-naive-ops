@@ -19,6 +19,7 @@ cross_scalar_period="${5:-OFF}"
 int32_reused_row_batch="${ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH:-OFF}"
 int32_max_eq_compare="${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:-OFF}"
 int32_ub_broadcast_flat="${ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT:-OFF}"
+int32_reuse_materialization="${INT32_REUSE_MATERIALIZATION:-OFF}"
 int32_max_tile_elements="${ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS:-0}"
 fp32_dense_tile_elements="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
 save_kernel_temps="${ASCEND_S9_SAVE_KERNEL_TEMPS:-ON}"
@@ -68,6 +69,16 @@ if [[ "${int32_ub_broadcast_flat}" == "ON" && \
       ( "${int32_reused_row_batch}" != "ON" || \
         "${int32_max_eq_compare}" != "ON" ) ]]; then
   echo "INT32 UB-broadcast flat mode requires row batching and Max/EQ" >&2
+  exit 2
+fi
+if [[ "${int32_reuse_materialization}" != "ON" && \
+      "${int32_reuse_materialization}" != "OFF" ]]; then
+  echo "INT32 reused materialization must be ON or OFF" >&2
+  exit 2
+fi
+if [[ "${int32_reuse_materialization}" == "ON" && \
+      "${int32_ub_broadcast_flat}" != "ON" ]]; then
+  echo "INT32 reused materialization requires UB-broadcast flat mode" >&2
   exit 2
 fi
 if [[ ! "${int32_max_tile_elements}" =~ ^[0-9]+$ ]]; then
@@ -177,6 +188,9 @@ fi
 if [[ "${int32_ub_broadcast_flat}" == "ON" ]]; then
   config_label+="-i32ubflat1"
 fi
+if [[ "${int32_reuse_materialization}" == "ON" ]]; then
+  config_label+="-i32reusemat1"
+fi
 if [[ "${int32_max_tile_elements}" != "0" ]]; then
   config_label+="-i32tile${int32_max_tile_elements}"
 fi
@@ -239,6 +253,7 @@ fi
   echo "  -DASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH=${int32_reused_row_batch}"
   echo "  -DASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE=${int32_max_eq_compare}"
   echo "  -DASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT=${int32_ub_broadcast_flat}"
+  echo "  -DINT32_REUSE_MATERIALIZATION=${int32_reuse_materialization}"
   echo "  -DASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS=${int32_max_tile_elements}"
   echo "  -DASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS=${fp32_dense_tile_elements}"
   echo "  -DASCEND_S9_GREATER_MATERIALIZED_PERIOD=${materialized_period}"
@@ -257,6 +272,7 @@ fi
     -DASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH="${int32_reused_row_batch}" \
     -DASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE="${int32_max_eq_compare}" \
     -DASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT="${int32_ub_broadcast_flat}" \
+    -DINT32_REUSE_MATERIALIZATION="${int32_reuse_materialization}" \
     -DASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS="${int32_max_tile_elements}" \
     -DASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS="${fp32_dense_tile_elements}" \
     -DASCEND_S9_GREATER_MATERIALIZED_PERIOD="${materialized_period}" \
@@ -370,6 +386,7 @@ fi
   echo "int32_reused_row_batch=${int32_reused_row_batch}"
   echo "int32_max_eq_compare=${int32_max_eq_compare}"
   echo "int32_ub_broadcast_flat=${int32_ub_broadcast_flat}"
+  echo "int32_reuse_materialization=${int32_reuse_materialization}"
   echo "int32_max_tile_elements=${int32_max_tile_elements}"
   echo "fp32_dense_tile_elements=${fp32_dense_tile_elements}"
   echo "materialized_period=${materialized_period}"
