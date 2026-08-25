@@ -19,6 +19,9 @@ constexpr uint32_t kInt32RowCount = 30;
 constexpr uint32_t kInt32RowLength = 128;
 constexpr uint32_t kInt32TotalLength =
     kInt32RowCount * kInt32RowLength;
+constexpr uint32_t kCompactInt32RowLength = 100;
+constexpr uint32_t kCompactInt32TotalLength =
+    kInt32RowCount * kCompactInt32RowLength;
 
 // Exact IEEE-754 half encodings for the integers -4 through 4.  Restricting
 // the probe to exactly representable finite values keeps the host oracle
@@ -100,6 +103,30 @@ ProbeData BuildInt32Data()
     return {ToBytes(reused), ToBytes(changing), std::move(expected)};
 }
 
+ProbeData BuildCompactInt32Data()
+{
+    constexpr uint32_t valueCount =
+        sizeof(kInt32Values) / sizeof(kInt32Values[0]);
+    std::vector<int32_t> reused(kCompactInt32RowLength);
+    std::vector<int32_t> changing(kCompactInt32TotalLength);
+    std::vector<uint8_t> expected(kCompactInt32TotalLength);
+
+    for (uint32_t column = 0; column < kCompactInt32RowLength; ++column) {
+        const int32_t reusedValue =
+            kInt32Values[(column * 5 + 3) % valueCount];
+        reused[column] = reusedValue;
+        for (uint32_t row = 0; row < kInt32RowCount; ++row) {
+            const uint32_t offset =
+                row * kCompactInt32RowLength + column;
+            const int32_t changingValue =
+                kInt32Values[(row * 7 + column * 2 + 1) % valueCount];
+            changing[offset] = changingValue;
+            expected[offset] = reusedValue > changingValue ? 1 : 0;
+        }
+    }
+    return {ToBytes(reused), ToBytes(changing), std::move(expected)};
+}
+
 void CheckAcl(aclError status, const char *expression)
 {
     if (status != ACL_SUCCESS) {
@@ -133,7 +160,9 @@ std::string KernelName(const std::string &variant)
     if (variant != "row_loop" && variant != "repeat_stride" &&
         variant != "flat_count" && variant != "int32_row_loop" &&
         variant != "int32_flat_materialized" &&
-        variant != "int32_ub_broadcast_flat") {
+        variant != "int32_ub_broadcast_flat" &&
+        variant != "int32_row_padded_batch" &&
+        variant != "int32_compact_batch") {
         throw std::invalid_argument("unknown variant: " + variant);
     }
     return "greater_vector_issue_" + variant;
@@ -141,6 +170,10 @@ std::string KernelName(const std::string &variant)
 
 ProbeData BuildProbeData(const std::string &variant)
 {
+    if (variant == "int32_row_padded_batch" ||
+        variant == "int32_compact_batch") {
+        return BuildCompactInt32Data();
+    }
     return variant.rfind("int32_", 0) == 0
         ? BuildInt32Data()
         : BuildFp16Data();

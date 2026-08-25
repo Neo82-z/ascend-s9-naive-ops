@@ -129,6 +129,23 @@ class PatternModelTests(unittest.TestCase):
         self.assertEqual(analysis["fallback_rows"], 0)
         self.assertEqual(row_wise["estimated_six_stage_chains"], 60720)
         self.assertEqual(analysis["estimated_six_stage_chains"], 2056)
+        compact = report["int32_compact_batch_analysis"]
+        assert compact is not None
+        self.assertTrue(compact["eligible_for_micro_probe"])
+        self.assertFalse(compact["production_eligible"])
+        self.assertEqual(compact["padded_period_elements"], 3840)
+        self.assertEqual(compact["logical_period_elements"], 3000)
+        self.assertEqual(compact["compact_compute_elements"], 3008)
+        self.assertEqual(compact["current_ub_bytes"], 82112)
+        self.assertEqual(compact["compact_ub_bytes"], 64352)
+        self.assertAlmostEqual(
+            compact["compute_element_reduction_ratio"],
+            0.21324110671936758,
+        )
+        self.assertEqual(
+            compact["device_contract_risks"],
+            ["broadcast-inner-bytes-not-32b-aligned"],
+        )
 
     def test_int32_ub_broadcast_report_identifies_ub_limited_batch(self) -> None:
         report = build_pattern_report(
@@ -148,6 +165,7 @@ class PatternModelTests(unittest.TestCase):
         self.assertEqual(analysis["selected_batch_rows"], 2)
         self.assertEqual(analysis["limiting_factors"], ["UB"])
         self.assertGreater(analysis["fast_path_row_ratio"], 0.99)
+        self.assertIsNone(report["int32_compact_batch_analysis"])
 
     def test_int32_report_exposes_core_limited_and_singleton_chunks(self) -> None:
         core_limited = build_pattern_report(

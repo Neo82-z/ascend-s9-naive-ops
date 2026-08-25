@@ -7,14 +7,29 @@ namespace greater_int32_flat_probe {
 constexpr uint32_t ROW_COUNT = 30;
 constexpr uint32_t ROW_LENGTH = 128;
 constexpr uint32_t TOTAL_LENGTH = ROW_COUNT * ROW_LENGTH;
+constexpr uint32_t COMPACT_ROW_LENGTH = 100;
+constexpr uint32_t COMPACT_LOGICAL_LENGTH =
+    ROW_COUNT * COMPACT_ROW_LENGTH;
+constexpr uint32_t COMPACT_REUSED_ROW_LENGTH =
+    (COMPACT_ROW_LENGTH * sizeof(int32_t) + 31) / 32 * 32 /
+    sizeof(int32_t);
+constexpr uint32_t VECTOR_ALIGNMENT_ELEMENTS = 64;
+constexpr uint32_t COMPACT_COMPUTE_LENGTH =
+    (COMPACT_LOGICAL_LENGTH + VECTOR_ALIGNMENT_ELEMENTS - 1) /
+    VECTOR_ALIGNMENT_ELEMENTS * VECTOR_ALIGNMENT_ELEMENTS;
 constexpr uint32_t ALIGN_BYTES = 32;
-constexpr uint32_t MASK_BYTES =
-    ((TOTAL_LENGTH + 7) / 8 + ALIGN_BYTES - 1) / ALIGN_BYTES * ALIGN_BYTES;
+
+constexpr uint32_t AlignUp(uint32_t value, uint32_t alignment)
+{
+    return (value + alignment - 1) / alignment * alignment;
+}
 
 enum class IssueMode : uint8_t {
     ROW_LOOP,
     FLAT_MATERIALIZED,
     UB_BROADCAST_FLAT,
+    ROW_PADDED_BATCH,
+    COMPACT_BATCH,
 };
 
 template <IssueMode Mode>
@@ -30,45 +45,55 @@ public:
             reinterpret_cast<__gm__ int32_t *>(changing));
         outputGm.SetGlobalBuffer(reinterpret_cast<__gm__ uint8_t *>(output));
 
+        constexpr bool compactBatch = Mode == IssueMode::COMPACT_BATCH;
+        constexpr bool logicalBatch =
+            Mode == IssueMode::ROW_PADDED_BATCH || compactBatch;
+        constexpr uint32_t computeElements =
+            compactBatch ? COMPACT_COMPUTE_LENGTH : TOTAL_LENGTH;
         constexpr uint32_t reusedQueueElements =
-            Mode == IssueMode::UB_BROADCAST_FLAT
+            compactBatch
+            ? COMPACT_REUSED_ROW_LENGTH
+            : Mode == IssueMode::UB_BROADCAST_FLAT || logicalBatch
             ? ROW_LENGTH
             : TOTAL_LENGTH;
+        constexpr uint32_t maskBytes = AlignUp(
+            (computeElements + 7) / 8, ALIGN_BYTES);
         pipe.InitBuffer(
             reusedQueue,
             1,
             reusedQueueElements * static_cast<uint32_t>(sizeof(int32_t)));
         pipe.InitBuffer(
             changingQueue, 1,
-            TOTAL_LENGTH * static_cast<uint32_t>(sizeof(int32_t)));
-        pipe.InitBuffer(outputQueue, 1, TOTAL_LENGTH * sizeof(uint8_t));
-        pipe.InitBuffer(maskBuffer, MASK_BYTES);
-        pipe.InitBuffer(equalMaskBuffer, MASK_BYTES);
+            computeElements * static_cast<uint32_t>(sizeof(int32_t)));
+        pipe.InitBuffer(outputQueue, 1, computeElements * sizeof(uint8_t));
+        pipe.InitBuffer(maskBuffer, maskBytes);
+        pipe.InitBuffer(equalMaskBuffer, maskBytes);
         pipe.InitBuffer(
             maximumBuffer,
-            TOTAL_LENGTH * static_cast<uint32_t>(sizeof(int32_t)));
+            computeElements * static_cast<uint32_t>(sizeof(int32_t)));
         pipe.InitBuffer(
-            onesBuffer, TOTAL_LENGTH * static_cast<uint32_t>(sizeof(half)));
+            onesBuffer, computeElements * static_cast<uint32_t>(sizeof(half)));
         pipe.InitBuffer(
-            zeroBuffer, TOTAL_LENGTH * static_cast<uint32_t>(sizeof(half)));
+            zeroBuffer, computeElements * static_cast<uint32_t>(sizeof(half)));
         pipe.InitBuffer(
             temporaryBuffer,
-            TOTAL_LENGTH * static_cast<uint32_t>(sizeof(half)));
+            computeElements * static_cast<uint32_t>(sizeof(half)));
         pipe.InitBuffer(
-            resultBuffer, TOTAL_LENGTH * static_cast<uint32_t>(sizeof(half)));
-        if constexpr (Mode == IssueMode::UB_BROADCAST_FLAT) {
+            resultBuffer, computeElements * static_cast<uint32_t>(sizeof(half)));
+        if constexpr (
+            Mode == IssueMode::UB_BROADCAST_FLAT || logicalBatch) {
             // Broadcast requires disjoint source and destination tensors.
             // The queue retains the single GM row while this TBuf owns the
             // complete row-major rectangle consumed by the flat Max/EQ chain.
             pipe.InitBuffer(
                 reusedMaterializedBuffer,
-                TOTAL_LENGTH * static_cast<uint32_t>(sizeof(int32_t)));
+                computeElements * static_cast<uint32_t>(sizeof(int32_t)));
         }
 
         AscendC::Duplicate(
-            onesBuffer.Get<half>(), static_cast<half>(1), TOTAL_LENGTH);
+            onesBuffer.Get<half>(), static_cast<half>(1), computeElements);
         AscendC::Duplicate(
-            zeroBuffer.Get<half>(), static_cast<half>(0), TOTAL_LENGTH);
+            zeroBuffer.Get<half>(), static_cast<half>(0), computeElements);
     }
 
     __aicore__ inline void Process()
@@ -86,7 +111,51 @@ private:
         AscendC::LocalTensor<int32_t> changingLocal =
             changingQueue.AllocTensor<int32_t>();
 
-        if constexpr (Mode == IssueMode::FLAT_MATERIALIZED) {
+        if constexpr (
+            Mode == IssueMode::ROW_PADDED_BATCH ||
+            Mode == IssueMode::COMPACT_BATCH) {
+            AscendC::DataCopyPadExtParams<int32_t> padParams{
+                false, 0, 0, 0};
+            const AscendC::DataCopyExtParams reusedCopy{
+                1,
+                COMPACT_ROW_LENGTH *
+                    static_cast<uint32_t>(sizeof(int32_t)),
+                0,
+                0,
+                0,
+            };
+            AscendC::DataCopyPad(
+                reusedLocal, reusedGm, reusedCopy, padParams);
+
+            if constexpr (Mode == IssueMode::ROW_PADDED_BATCH) {
+                constexpr uint32_t validRowBytes =
+                    COMPACT_ROW_LENGTH * sizeof(int32_t);
+                constexpr uint32_t paddedRowBytes =
+                    AlignUp(validRowBytes, ALIGN_BYTES);
+                constexpr uint32_t rowPitchBytes =
+                    ROW_LENGTH * sizeof(int32_t);
+                const AscendC::DataCopyExtParams changingCopy{
+                    ROW_COUNT,
+                    validRowBytes,
+                    0,
+                    (rowPitchBytes - paddedRowBytes) / ALIGN_BYTES,
+                    0,
+                };
+                AscendC::DataCopyPad(
+                    changingLocal, changingGm, changingCopy, padParams);
+            } else {
+                const AscendC::DataCopyExtParams changingCopy{
+                    1,
+                    COMPACT_LOGICAL_LENGTH *
+                        static_cast<uint32_t>(sizeof(int32_t)),
+                    0,
+                    0,
+                    0,
+                };
+                AscendC::DataCopyPad(
+                    changingLocal, changingGm, changingCopy, padParams);
+            }
+        } else if constexpr (Mode == IssueMode::FLAT_MATERIALIZED) {
             for (uint32_t row = 0; row < ROW_COUNT; ++row) {
                 AscendC::DataCopy(
                     reusedLocal[row * ROW_LENGTH], reusedGm, ROW_LENGTH);
@@ -94,7 +163,11 @@ private:
         } else {
             AscendC::DataCopy(reusedLocal, reusedGm, ROW_LENGTH);
         }
-        AscendC::DataCopy(changingLocal, changingGm, TOTAL_LENGTH);
+        if constexpr (
+            Mode != IssueMode::ROW_PADDED_BATCH &&
+            Mode != IssueMode::COMPACT_BATCH) {
+            AscendC::DataCopy(changingLocal, changingGm, TOTAL_LENGTH);
+        }
 
         reusedQueue.EnQue(reusedLocal);
         changingQueue.EnQue(changingLocal);
@@ -164,16 +237,25 @@ private:
         if constexpr (Mode == IssueMode::FLAT_MATERIALIZED) {
             ComputeExactGreater(
                 reusedLocal, changingLocal, outputLocal, TOTAL_LENGTH);
-        } else if constexpr (Mode == IssueMode::UB_BROADCAST_FLAT) {
+        } else if constexpr (
+            Mode == IssueMode::UB_BROADCAST_FLAT ||
+            Mode == IssueMode::ROW_PADDED_BATCH ||
+            Mode == IssueMode::COMPACT_BATCH) {
             AscendC::LocalTensor<int32_t> materialized =
                 reusedMaterializedBuffer.Get<int32_t>();
+            constexpr bool compactBatch =
+                Mode == IssueMode::COMPACT_BATCH;
+            constexpr uint32_t broadcastRowLength =
+                compactBatch ? COMPACT_ROW_LENGTH : ROW_LENGTH;
+            constexpr uint32_t computeLength =
+                compactBatch ? COMPACT_COMPUTE_LENGTH : TOTAL_LENGTH;
             const uint32_t destinationShape[2] = {
                 ROW_COUNT,
-                ROW_LENGTH,
+                broadcastRowLength,
             };
             const uint32_t sourceShape[2] = {
                 1,
-                ROW_LENGTH,
+                broadcastRowLength,
             };
             AscendC::Broadcast<int32_t, 2, 0>(
                 materialized,
@@ -181,7 +263,7 @@ private:
                 destinationShape,
                 sourceShape);
             ComputeExactGreater(
-                materialized, changingLocal, outputLocal, TOTAL_LENGTH);
+                materialized, changingLocal, outputLocal, computeLength);
         } else {
             for (uint32_t row = 0; row < ROW_COUNT; ++row) {
                 const uint32_t offset = row * ROW_LENGTH;
@@ -202,7 +284,28 @@ private:
     {
         AscendC::LocalTensor<uint8_t> outputLocal =
             outputQueue.DeQue<uint8_t>();
-        AscendC::DataCopy(outputGm, outputLocal, TOTAL_LENGTH);
+        if constexpr (Mode == IssueMode::ROW_PADDED_BATCH) {
+            const AscendC::DataCopyExtParams copyParams{
+                ROW_COUNT,
+                COMPACT_ROW_LENGTH * static_cast<uint32_t>(sizeof(uint8_t)),
+                0,
+                0,
+                0,
+            };
+            AscendC::DataCopyPad(outputGm, outputLocal, copyParams);
+        } else if constexpr (Mode == IssueMode::COMPACT_BATCH) {
+            const AscendC::DataCopyExtParams copyParams{
+                1,
+                COMPACT_LOGICAL_LENGTH *
+                    static_cast<uint32_t>(sizeof(uint8_t)),
+                0,
+                0,
+                0,
+            };
+            AscendC::DataCopyPad(outputGm, outputLocal, copyParams);
+        } else {
+            AscendC::DataCopy(outputGm, outputLocal, TOTAL_LENGTH);
+        }
         outputQueue.FreeTensor(outputLocal);
     }
 

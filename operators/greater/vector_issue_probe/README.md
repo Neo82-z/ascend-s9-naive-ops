@@ -31,6 +31,21 @@ repay materialization, and whether replacing 30 small GM reads with one GM
 read plus UB Broadcast removes the MTE2 bottleneck without relying on
 high-dimensional packed-mask ABI.
 
+Two isolated compact-batch kernels use the Case2 proxy's logical period of
+`30 x 100` INT32 values. They read the same compact GM inputs and write the
+same 3000 output bytes:
+
+- `int32_row_padded_batch` reproduces production geometry by padding every UB
+  row to 128 elements and executing the six-stage chain over 3840 elements;
+- `int32_compact_batch` keeps the period contiguous, broadcasts a `30 x 100`
+  rectangle and aligns only the complete period to 3008 Vector elements.
+
+The second variant intentionally probes an unresolved CANN contract: its
+Broadcast inner extent is 400 bytes, not 32-byte aligned. A successful build
+is not enough; all 3000 logical outputs must match before comparing Task time.
+The candidate is retained only if its physical-NPU Task median improves by at
+least 8% over `int32_row_padded_batch` under the same run.
+
 The first gate is CANN 8.5 fused compilation. Each target enables `-g` and asks
 Bisheng to write its auto-sync insertion log; CANN 8.5 rejects that logging
 option when debug information is disabled:
@@ -59,7 +74,8 @@ and compare every output byte with the same host oracle:
 ```bash
 ASCENDC_NPU_SOC=Ascend910B4 \
 ASCEND_S9_GREATER_ARTIFACT_ROOT=/cache/ma-user/ascend-s9-naive-ops \
-  ./scripts/run-greater-vector-issue-probe.sh
+  ./scripts/run-greater-vector-issue-probe.sh \
+    --suite compact-batch --warmup 20 --iterations 1000
 ```
 
 After correctness passes, collect one simulator launch per variant:
@@ -67,7 +83,8 @@ After correctness passes, collect one simulator launch per variant:
 ```bash
 ASCENDC_NPU_SOC=Ascend910B4 \
 ASCEND_S9_GREATER_ARTIFACT_ROOT=/cache/ma-user/ascend-s9-naive-ops \
-  ./scripts/run-greater-vector-issue-probe.sh --trace
+  ./scripts/run-greater-vector-issue-probe.sh \
+    --suite compact-batch --trace
 ```
 
 The trace script compares dynamic `VMAX`, `VCMP`, `VSEL`, and `VCONV` event

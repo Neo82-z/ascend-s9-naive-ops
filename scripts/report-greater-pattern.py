@@ -186,6 +186,26 @@ def print_summary(report: dict) -> None:
                     f"elements:{core['covered_output_elements']}"
                 )
 
+    compact = report["int32_compact_batch_analysis"]
+    if compact is not None:
+        print(
+            "int32_compact_batch="
+            f"probe:{str(compact['eligible_for_micro_probe']).lower()},"
+            f"row:{compact['logical_row_elements']}->"
+            f"{compact['padded_row_elements']},"
+            f"period:{compact['logical_period_elements']}->"
+            f"{compact['compact_compute_elements']},"
+            f"full_period_ratio:{compact['full_period_row_ratio']:.6f},"
+            f"compute_reduction:"
+            f"{compact['compute_element_reduction_ratio']:.6f},"
+            f"broadcast_reduction:"
+            f"{compact['broadcast_element_reduction_ratio']:.6f},"
+            f"ub_bytes:{compact['current_ub_bytes']}->"
+            f"{compact['compact_ub_bytes']},"
+            f"risks:{'+'.join(compact['device_contract_risks']) or 'none'},"
+            f"rejections:{'+'.join(compact['rejection_reasons']) or 'none'}"
+        )
+
 
 def main() -> int:
     args = parse_args()

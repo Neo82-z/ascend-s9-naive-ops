@@ -36,27 +36,19 @@ def summarize(path: Path) -> tuple[int, int, int, int, int, float, float]:
 
 
 def main() -> None:
-    if len(sys.argv) != 7:
+    if len(sys.argv) < 2:
         raise SystemExit(
             "usage: summarize-greater-vector-issue-probe.py "
-            "ROW_LOOP_JSON REPEAT_STRIDE_JSON FLAT_COUNT_JSON "
-            "INT32_ROW_LOOP_JSON INT32_FLAT_MATERIALIZED_JSON "
-            "INT32_UB_BROADCAST_FLAT_JSON"
+            "ANALYSIS_JSON [ANALYSIS_JSON ...]"
         )
-    labels = (
-        "row_loop",
-        "repeat_stride",
-        "flat_count",
-        "int32_row_loop",
-        "int32_flat_materialized",
-        "int32_ub_broadcast_flat",
-    )
     print(
         "variant,vcmp_events,vsel_events,vconv_events,vmax_events,sync_events,"
         "vector_active_us,kernel_span_us"
     )
-    for label, value in zip(labels, sys.argv[1:]):
-        fields = summarize(Path(value))
+    for value in sys.argv[1:]:
+        path = Path(value)
+        label = path.parent.name
+        fields = summarize(path)
         print(label + "," + ",".join(str(field) for field in fields))
 
 

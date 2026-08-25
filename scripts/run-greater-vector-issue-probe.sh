@@ -9,15 +9,17 @@ trace=false
 warmup=0
 iterations=1
 output_root=""
+suite="all"
 
 usage() {
-  echo "usage: $0 [--build-dir PATH] [--soc-version SOC] [--trace] [--warmup N] [--iterations N] [--output-dir PATH]" >&2
+  echo "usage: $0 [--build-dir PATH] [--soc-version SOC] [--suite all|compact-batch] [--trace] [--warmup N] [--iterations N] [--output-dir PATH]" >&2
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --build-dir) build_dir="${2:-}"; shift 2 ;;
     --soc-version) npu_soc="${2:-}"; shift 2 ;;
+    --suite) suite="${2:-}"; shift 2 ;;
     --trace) trace=true; shift ;;
     --warmup) warmup="${2:-}"; shift 2 ;;
     --iterations) iterations="${2:-}"; shift 2 ;;
@@ -34,6 +36,10 @@ if [[ ! "${warmup}" =~ ^[0-9]+$ || ! "${iterations}" =~ ^[1-9][0-9]*$ ]]; then
   usage
   exit 2
 fi
+if [[ "${suite}" != "all" && "${suite}" != "compact-batch" ]]; then
+  usage
+  exit 2
+fi
 
 runner="${build_dir}/out/bin/greater_vector_issue_runner"
 if [[ ! -x "${runner}" ]]; then
@@ -42,14 +48,20 @@ if [[ ! -x "${runner}" ]]; then
   exit 1
 fi
 
-variants=(
-  row_loop
-  repeat_stride
-  flat_count
-  int32_row_loop
-  int32_flat_materialized
-  int32_ub_broadcast_flat
-)
+if [[ "${suite}" == "compact-batch" ]]; then
+  variants=(int32_row_padded_batch int32_compact_batch)
+else
+  variants=(
+    row_loop
+    repeat_stride
+    flat_count
+    int32_row_loop
+    int32_flat_materialized
+    int32_ub_broadcast_flat
+    int32_row_padded_batch
+    int32_compact_batch
+  )
+fi
 for variant in "${variants[@]}"; do
   target="greater_vector_issue_${variant}"
   object="${build_dir}/out/fatbin/${target}/${target}.o"
@@ -98,13 +110,11 @@ for variant in "${variants[@]}"; do
     "${trace_json}" --format json > "${variant_root}/analysis.json"
 done
 
+analysis_paths=()
+for variant in "${variants[@]}"; do
+  analysis_paths+=("${output_root}/${variant}/analysis.json")
+done
 python3 "${repo_root}/scripts/summarize-greater-vector-issue-probe.py" \
-  "${output_root}/row_loop/analysis.json" \
-  "${output_root}/repeat_stride/analysis.json" \
-  "${output_root}/flat_count/analysis.json" \
-  "${output_root}/int32_row_loop/analysis.json" \
-  "${output_root}/int32_flat_materialized/analysis.json" \
-  "${output_root}/int32_ub_broadcast_flat/analysis.json" \
-  | tee "${output_root}/comparison.txt"
+  "${analysis_paths[@]}" | tee "${output_root}/comparison.txt"
 
 echo "VECTOR_ISSUE_PROBE_TRACE=${output_root}"

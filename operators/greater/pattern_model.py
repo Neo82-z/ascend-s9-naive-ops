@@ -1101,6 +1101,146 @@ def analyze_int32_reused_row_batch(
     }
 
 
+def analyze_int32_compact_batch(
+    metadata: RunMetadata,
+    tile_length: int,
+    dtype: str,
+    batch_analysis: dict[str, Any],
+    *,
+    ub_broadcast_flat: bool,
+    ub_bytes: int,
+) -> dict[str, Any]:
+    """Bound removing per-row padding from one INT32 period.
+
+    This is deliberately a shadow model. It cannot select a production policy
+    until the standalone device probe verifies CANN 8.5 Broadcast support for
+    an unaligned inner extent.
+    """
+    rejections: list[str] = []
+    if dtype != "int32":
+        rejections.append("dtype-not-int32")
+    if not ub_broadcast_flat:
+        rejections.append("ub-broadcast-flat-disabled")
+    if not batch_analysis["fast_path_enabled"]:
+        rejections.append("int32-row-batch-ineligible")
+    if batch_analysis["segment_count"] != 1:
+        rejections.append("segment-count-not-one")
+    if batch_analysis["selected_batch_rows"] != metadata.period_rows:
+        rejections.append("batch-does-not-cover-period")
+    if tile_length <= metadata.run_length:
+        rejections.append("no-row-padding-to-remove")
+
+    reuse_self = metadata.self_step == 0 and metadata.other_step != 0
+    reuse_other = metadata.other_step == 0 and metadata.self_step != 0
+    changing_step = (
+        metadata.other_step
+        if reuse_self
+        else metadata.self_step if reuse_other else 0
+    )
+    if changing_step != metadata.run_length:
+        rejections.append("changing-period-not-contiguous")
+
+    alignment_elements = VECTOR_BYTES // DTYPE_BYTES["int32"]
+    period_rows = metadata.period_rows
+    padded_period_elements = period_rows * tile_length
+    logical_period_elements = period_rows * metadata.run_length
+    compact_compute_elements = _align_up(
+        logical_period_elements, alignment_elements
+    )
+    full_chunks = batch_analysis["full_period_chunk_count"]
+    full_chunk_rows = full_chunks * period_rows
+    residual_rows = metadata.run_count - full_chunk_rows
+    current_compute_elements = metadata.run_count * tile_length
+    candidate_compute_elements = (
+        full_chunks * compact_compute_elements
+        + residual_rows * tile_length
+    )
+    current_broadcast_elements = current_compute_elements
+    candidate_broadcast_elements = (
+        full_chunks * logical_period_elements
+        + residual_rows * tile_length
+    )
+
+    reused_row_bytes = _align_up(
+        metadata.run_length * DTYPE_BYTES["int32"],
+        DATA_COPY_ALIGN_BYTES,
+    )
+    flat_input_bytes = compact_compute_elements * DTYPE_BYTES["int32"]
+    flat_output_bytes = _align_up(
+        compact_compute_elements, DATA_COPY_ALIGN_BYTES
+    )
+    flat_mask_bytes = _align_up(
+        math.ceil(compact_compute_elements / 8),
+        DATA_COPY_ALIGN_BYTES,
+    )
+    flat_half_bytes = compact_compute_elements * 2
+    compact_ub_bytes = (
+        reused_row_bytes
+        + 3 * flat_input_bytes
+        + flat_output_bytes
+        + 2 * flat_mask_bytes
+        + 4 * flat_half_bytes
+    )
+    if compact_ub_bytes > ub_bytes:
+        rejections.append("ub-budget")
+    if full_chunks == 0:
+        rejections.append("no-full-period-chunk")
+
+    compute_reduction = (
+        1 - candidate_compute_elements / current_compute_elements
+        if current_compute_elements
+        else 0.0
+    )
+    broadcast_reduction = (
+        1 - candidate_broadcast_elements / current_broadcast_elements
+        if current_broadcast_elements
+        else 0.0
+    )
+    probe_threshold = 0.08
+    if compute_reduction < probe_threshold:
+        rejections.append("optimistic-bound-below-eight-percent")
+
+    device_contract_risks: list[str] = []
+    if (
+        metadata.run_length * DTYPE_BYTES["int32"]
+    ) % DATA_COPY_ALIGN_BYTES != 0:
+        device_contract_risks.append("broadcast-inner-bytes-not-32b-aligned")
+
+    return {
+        "eligible_for_micro_probe": not rejections,
+        "production_eligible": False,
+        "rejection_reasons": rejections,
+        "device_contract_risks": device_contract_risks,
+        "period_rows": period_rows,
+        "logical_row_elements": metadata.run_length,
+        "padded_row_elements": tile_length,
+        "padded_period_elements": padded_period_elements,
+        "logical_period_elements": logical_period_elements,
+        "compact_compute_elements": compact_compute_elements,
+        "full_period_chunk_count": full_chunks,
+        "full_period_row_ratio": (
+            full_chunk_rows / metadata.run_count
+            if metadata.run_count
+            else 0.0
+        ),
+        "current_compute_elements": current_compute_elements,
+        "candidate_compute_elements": candidate_compute_elements,
+        "compute_element_reduction_ratio": compute_reduction,
+        "current_broadcast_elements": current_broadcast_elements,
+        "candidate_broadcast_elements": candidate_broadcast_elements,
+        "broadcast_element_reduction_ratio": broadcast_reduction,
+        "current_ub_bytes": batch_analysis["selected_ub_bytes"],
+        "compact_ub_bytes": compact_ub_bytes,
+        "compact_ub_headroom_bytes": ub_bytes - compact_ub_bytes,
+        "optimistic_task_reduction_bound": compute_reduction,
+        "micro_probe_retention_threshold": probe_threshold,
+        "estimate_scope": (
+            "full-period compact Vector/Broadcast element counts; GM bytes "
+            "and source-level API call counts are unchanged"
+        ),
+    }
+
+
 def choose_pipelined_batch_rows(
     metadata: RunMetadata,
     tile_length: int,
@@ -1915,6 +2055,7 @@ def build_pattern_report(
             block_count = candidate_core_count
 
     int32_batch_analysis = None
+    int32_compact_batch_analysis = None
     if metadata is not None and pattern == "inner-run":
         int32_batch_analysis = analyze_int32_reused_row_batch(
             metadata,
@@ -1930,6 +2071,15 @@ def build_pattern_report(
             selected_batch_rows = int32_batch_analysis[
                 "selected_batch_rows"
             ]
+        if int32_batch_analysis["segment_count"] == 1:
+            int32_compact_batch_analysis = analyze_int32_compact_batch(
+                metadata,
+                tile_length,
+                dtype,
+                int32_batch_analysis,
+                ub_broadcast_flat=int32_ub_broadcast_flat_enabled,
+                ub_bytes=platform_ub_bytes,
+            )
 
     raw_rank = max(len(self_shape), len(other_shape))
     current_cpp_rank_supported = raw_rank <= MAX_DIMS
@@ -2065,6 +2215,7 @@ def build_pattern_report(
         "double_buffer_rejections": double_buffer_rejections,
         "cross_scalar_period_rejections": cross_scalar_period_rejections,
         "int32_batch_analysis": int32_batch_analysis,
+        "int32_compact_batch_analysis": int32_compact_batch_analysis,
         "general_fallback": {
             "selected": current_key == 4,
             "nonempty": current_key == 4 and total > 0,
