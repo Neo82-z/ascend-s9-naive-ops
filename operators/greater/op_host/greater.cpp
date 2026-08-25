@@ -24,6 +24,9 @@
 #ifndef CONFIG_INT32_TILE_CAP
 #define CONFIG_INT32_TILE_CAP 0
 #endif
+#ifndef CONFIG_FP32_DENSE_TILE
+#define CONFIG_FP32_DENSE_TILE 4096
+#endif
 #ifndef CONFIG_MATERIALIZED_PERIOD
 #define CONFIG_MATERIALIZED_PERIOD 0
 #endif
@@ -53,6 +56,7 @@ constexpr bool USE_DOUBLE_BUFFER = CONFIG_DOUBLE_BUFFER != 0;
 constexpr bool USE_INT32_ROW_BATCH = CONFIG_INT32_ROW_BATCH != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
 constexpr uint32_t INT32_TILE_CAP = CONFIG_INT32_TILE_CAP;
+constexpr uint32_t FP32_DENSE_TILE = CONFIG_FP32_DENSE_TILE;
 constexpr bool USE_MATERIALIZED_PERIOD = CONFIG_MATERIALIZED_PERIOD != 0;
 constexpr bool USE_CROSS_SCALAR_PERIOD = CONFIG_CROSS_SCALAR_PERIOD != 0;
 constexpr uint64_t FAST_PATH_UB_LIMIT = 128 * 1024;
@@ -67,6 +71,9 @@ static_assert(
         BATCH_ROWS <=
             MAX_PIPELINED_BATCH_ROWS,
     "INNER_RUN batch rows exceed the supported period-tile cap");
+static_assert(
+    FP32_DENSE_TILE == 4096 || FP32_DENSE_TILE == 8192,
+    "FP32 dense tile must be 4096 or 8192 elements");
 
 // Host 侧先按广播形态分类，再通过 tiling key 让 device 侧只执行对应路径。
 // 这样常见形态不必全部退化到逐元素地址计算的 GENERAL 路径。
@@ -132,7 +139,7 @@ bool ShapesEqual(const gert::Shape &lhs, const gert::Shape &rhs)
 uint32_t TypeSize(ge::DataType dataType)
 {
     // tileElements 以“元素个数”为单位，Host 需要先知道元素字节数，才能
-    // 计算 256B Vector 对齐长度以及 16KiB 输入 tile 的最大元素数。
+    // 计算 256B Vector 对齐长度以及按字节预算得到的 tile 元素数。
     switch (dataType) {
         case ge::DT_FLOAT16:
         case ge::DT_BF16:
@@ -1316,7 +1323,13 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
     }
 
     const uint32_t vectorElements = VECTOR_BYTES / layout.typeSize;
-    const uint32_t maxTileElements = MAX_INPUT_TILE_BYTES / layout.typeSize;
+    // FP32 SAME_SHAPE 是本轮唯一的候选面：只扩大 key0 的单缓冲
+    // tile，其他 dtype/layout 仍使用原 16 KiB 输入块上限。
+    const uint32_t maxTileElements =
+        layout.dataType == ge::DT_FLOAT &&
+            layout.pattern == BroadcastPattern::SAME_SHAPE
+        ? FP32_DENSE_TILE
+        : MAX_INPUT_TILE_BYTES / layout.typeSize;
     // A tile may not cross an unaligned repeat or INNER_RUN run boundary.
     uint64_t logicalTileLength = std::min<uint64_t>(tiling.totalElements, maxTileElements);
     if (layout.pattern == BroadcastPattern::SELF_UNALIGNED_REPEAT) {
@@ -1344,7 +1357,9 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
 
     const bool inputBytesAligned = tiling.totalElements % (DATA_COPY_ALIGN_BYTES / layout.typeSize) == 0;
     const bool outputBytesAligned = tiling.totalElements % DATA_COPY_ALIGN_BYTES == 0;
-    const bool useAlignedOneTile = layout.shapesEqual && tiling.totalElements == tiling.tileElements &&
+    const bool useAlignedOneTile = layout.shapesEqual &&
+        tiling.totalElements <= MAX_INPUT_TILE_BYTES / layout.typeSize &&
+        tiling.totalElements == tiling.tileElements &&
         inputBytesAligned && outputBytesAligned;
 
     // Preserve the established specialization priority before the generic INNER_RUN plan.

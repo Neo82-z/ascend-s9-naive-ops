@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from profile_protocol import (
+    run_sampled_launches,
     run_timed_launches,
     run_validated_single_launch,
     run_validated_timed_launches,
@@ -68,6 +69,32 @@ class ProfileProtocolTest(unittest.TestCase):
                 iterations=1,
             )
         self.assertEqual(events, [])
+
+    def test_sampled_protocol_synchronizes_every_measured_launch(self) -> None:
+        events: list[str] = []
+
+        samples = run_sampled_launches(
+            lambda: events.append("launch"),
+            lambda: events.append("synchronize"),
+            warmup=2,
+            iterations=3,
+        )
+
+        self.assertEqual(len(samples), 3)
+        self.assertEqual(
+            events,
+            [
+                "launch",
+                "launch",
+                "synchronize",
+                "launch",
+                "synchronize",
+                "launch",
+                "synchronize",
+                "launch",
+                "synchronize",
+            ],
+        )
 
 
 if __name__ == "__main__":

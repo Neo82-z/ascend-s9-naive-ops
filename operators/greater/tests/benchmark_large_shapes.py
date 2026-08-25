@@ -23,6 +23,7 @@ import torch
 import torch_npu  # registers the NPU backend and supplies runtime version
 
 from profile_protocol import (
+    run_sampled_launches,
     run_validated_single_launch,
     run_validated_timed_launches,
 )
@@ -412,6 +413,11 @@ def parse_args() -> argparse.Namespace:
             "must provide any required device warmup"
         ),
     )
+    parser.add_argument(
+        "--sample-each-launch",
+        action="store_true",
+        help="emit synchronized per-launch wall samples in one steady process",
+    )
     return parser.parse_args()
 
 
@@ -422,6 +428,7 @@ def run_case(
     warmup: int,
     iterations: int,
     single_launch_profile: bool = False,
+    sample_each_launch: bool = False,
 ):
     self_cpu = make_tensor(case.self_shape, dtype, seed=17)
     other_cpu = make_tensor(case.other_shape, dtype, seed=29)
@@ -437,6 +444,7 @@ def run_case(
                 f"{case.name}: correctness failed, mismatches={mismatch}"
             )
 
+    wall_samples_us = None
     if single_launch_profile:
         actual_npu, elapsed_us = run_validated_single_launch(
             lambda: custom_ops_lib.custom_op(self_npu, other_npu),
@@ -446,6 +454,20 @@ def run_case(
         reported_warmup = 0
         reported_iterations = 1
         profile_scope = "single-launch"
+    elif sample_each_launch:
+        actual_npu = custom_ops_lib.custom_op(self_npu, other_npu)
+        torch.npu.synchronize()
+        validate(actual_npu)
+        wall_samples_us = run_sampled_launches(
+            lambda: custom_ops_lib.custom_op(self_npu, other_npu),
+            torch.npu.synchronize,
+            warmup,
+            iterations,
+        )
+        elapsed_us = sum(wall_samples_us)
+        reported_warmup = warmup
+        reported_iterations = iterations
+        profile_scope = "sample-each-launch"
     else:
         actual_npu, elapsed_us = run_validated_timed_launches(
             lambda: custom_ops_lib.custom_op(self_npu, other_npu),
@@ -469,6 +491,11 @@ def run_case(
         f"batched_wall_mean_us={elapsed_us / reported_iterations:.6f} "
         "accuracy=pass"
     )
+    if wall_samples_us is not None:
+        print(
+            "wall_samples_us="
+            + json.dumps(wall_samples_us, separators=(",", ":"))
+        )
 
 
 def main() -> int:
@@ -478,6 +505,10 @@ def main() -> int:
     if args.single_launch_profile and (args.warmup != 0 or args.iterations != 1):
         raise ValueError(
             "--single-launch-profile requires --warmup 0 --iterations 1"
+        )
+    if args.single_launch_profile and args.sample_each_launch:
+        raise ValueError(
+            "--single-launch-profile and --sample-each-launch are mutually exclusive"
         )
 
     custom_opapi = load_custom_opapi()
@@ -532,6 +563,7 @@ def main() -> int:
                 args.warmup,
                 args.iterations,
                 args.single_launch_profile,
+                args.sample_each_launch,
             )
     return 0
 

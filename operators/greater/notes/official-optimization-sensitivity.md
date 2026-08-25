@@ -224,3 +224,33 @@ repeats at 160 tiles or the large shapes. Large-shape MTE2 also increased from
 restores `DataCopyPad`. Copy-command selection is not a material source of the
 FP32 key0 latency; future work must not repeat this candidate without new
 code-generation evidence.
+
+## FP32 8192-element single-buffer gate
+
+The next and final high-level Case5 experiment changes only the Host-selected
+FP32 `CONTIGUOUS` tile cap from 4096 to 8192 elements. Queue depth remains one;
+partitioning, `DataCopyPad`, compute lowering, tail handling and tiling keys do
+not change. Key1 eligibility deliberately retains its original 16 KiB input
+limit, so an exact 8192-element candidate still measures the key0 executor
+instead of silently switching families. The explicit 8192-element resource estimate is `105 KiB`, below a
+192 KiB UB, but the CANN compiler report and device correctness remain hard
+gates.
+
+`report-greater-fp32-dense-tiles.py` mirrors Host flat partitioning and records
+`totalTiles`, `activeCores`, min/max tiles per core and `tailFraction` for both
+tile caps. `tailFraction` is the fraction of issued vector elements that lie
+beyond logical per-core lengths; it measures fixed full-tile compute waste,
+not the fraction of cores with a tail. For the 6,072,000-element proxy, 8192
+halves aggregate tiles from 1519 to 760, keeps all 40 cores active, changes the
+per-core range from 37--38 tiles to exactly 19, and leaves tail waste nearly
+unchanged at about 2.47%.
+
+The wall sweep distinguishes `steady-process` from
+`fresh-process-first-launch`; it does not claim to flush hardware L2. The
+profiling suite may additionally collect the official CANN 8.5 metric set
+`PipeUtilization,Memory,L2Cache`. Raw Memory/L2 files are retained because
+their exact columns are product-dependent. A local Task improvement of at
+least 8% with stable controls is required before an OJ package. OJ Case5 must
+also improve by at least 8%; otherwise production restores 4096 and freezes
+high-level Case5 work. Only a retained 8192 result permits the later 4096
+double-buffer comparison.

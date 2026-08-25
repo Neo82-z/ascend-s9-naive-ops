@@ -62,3 +62,26 @@ def run_timed_launches(
     synchronize()
     end_ns = time.perf_counter_ns()
     return (end_ns - start_ns) / 1_000.0
+
+
+def run_sampled_launches(
+    operation: Callable[[], object],
+    synchronize: Callable[[], None],
+    warmup: int,
+    iterations: int,
+) -> list[float]:
+    """Time individual steady-process launches with a sync after each one."""
+
+    if warmup < 0 or iterations <= 0:
+        raise ValueError("warmup must be >= 0 and iterations must be > 0")
+    for _ in range(warmup):
+        operation()
+    synchronize()
+
+    samples = []
+    for _ in range(iterations):
+        start_ns = time.perf_counter_ns()
+        operation()
+        synchronize()
+        samples.append((time.perf_counter_ns() - start_ns) / 1_000.0)
+    return samples

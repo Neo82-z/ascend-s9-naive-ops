@@ -11,6 +11,7 @@ timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 experiment_label="${ASCEND_S9_EXPERIMENT_LABEL:-default-${timestamp}-p$$}"
 profile_repeats="${ASCEND_S9_PROFILE_REPEATS:-5}"
 profile_warmup="${ASCEND_S9_PROFILE_WARMUP:-5}"
+profile_metrics="${ASCEND_S9_PROFILE_METRICS:-PipeUtilization}"
 application_warmup=0
 profile_iterations=1
 profile_range="none"
@@ -55,6 +56,11 @@ fi
 if [[ ! "${profile_warmup}" =~ ^[1-9][0-9]*$ || \
       "${profile_warmup}" -gt 100 ]]; then
   echo "ASCEND_S9_PROFILE_WARMUP must be in [1, 100]" >&2
+  exit 2
+fi
+if [[ ! "${profile_metrics}" =~ ^(PipeUtilization|Memory|L2Cache)(,(PipeUtilization|Memory|L2Cache))*$ ||
+      ",${profile_metrics}," != *,PipeUtilization,* ]]; then
+  echo "ASCEND_S9_PROFILE_METRICS must include PipeUtilization and may add Memory,L2Cache" >&2
   exit 2
 fi
 if [[ -z "${expected_physical_soc}" ]]; then
@@ -405,6 +411,7 @@ env | LC_ALL=C sort | awk -F= '
   echo "application_iterations=${profile_iterations}"
   echo "msprof_replay_mode=kernel"
   echo "msprof_warmup=${profile_warmup}"
+  echo "aic_metrics=${profile_metrics}"
   echo "selected_op_count=1"
   echo "physical_soc=${ASCEND_S9_CAPTURED_PHYSICAL_SOC}"
   echo "physical_chip_version=${ASCEND_S9_CAPTURED_CHIP_VERSION}"
@@ -605,7 +612,7 @@ for spec in "${specs[@]}"; do
         --launch-count=1 \
         --replay-mode=kernel \
         --warm-up="${profile_warmup}" \
-        --aic-metrics=PipeUtilization \
+        --aic-metrics="${profile_metrics}" \
         --output="${profile_out}"
     ) 2>&1 | tee "${profile_log}"
 
@@ -1208,7 +1215,8 @@ python3 - \
   "${profile_root}" "${summary_csv}" "${median_summary_csv}" \
   "${ASCEND_S9_CAPTURED_IDENTITY_JSON}" "${profile_protocol}" \
   "${profile_range}" "${profile_warmup}" "${profile_iterations}" \
-  "${profile_repeats}" "${commit}" "${state}" "${profile_suite}" <<'PY'
+  "${profile_repeats}" "${commit}" "${state}" "${profile_suite}" \
+  "${profile_metrics}" <<'PY'
 import hashlib
 import json
 import os
@@ -1228,6 +1236,7 @@ from pathlib import Path
     commit,
     worktree,
     suite,
+    metrics,
 ) = sys.argv[1:]
 device = json.loads(Path(device_identity).read_text(encoding="utf-8"))
 manifest = {
@@ -1239,7 +1248,7 @@ manifest = {
     "environment": device,
     "measurement": {
         "backend": "hardware",
-        "metric": "PipeUtilization",
+        "metric": metrics,
         "launch_protocol": {
             "name": protocol,
             "scope": "single-launch",
