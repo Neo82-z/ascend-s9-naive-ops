@@ -20,10 +20,10 @@ submission_save_kernel_temps="${ASCEND_S9_SUBMISSION_SAVE_KERNEL_TEMPS:-OFF}"
 submission_int32_reused_row_batch="${ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH:-ON}"
 submission_int32_max_eq_compare="${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:-ON}"
 submission_int32_ub_broadcast_flat="${ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT:-ON}"
-# The calibrated 2048 candidate remains available through an explicit zero
-# override, but hidden-case OJ acceptance rejected that production selector.
-# A submission therefore pins the last accepted 4096-element schedule.
-submission_int32_max_tile_elements="${ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS:-4096}"
+# The cap exposes every UB-safe tier to the Host cost model. It does not force
+# a 10752-element tile: 4864/4096/2560/2048 remain candidates and the selected
+# schedule must Pareto-reduce exact-Vector, MTE2 and MTE3 issue counts.
+submission_int32_max_tile_elements="${ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS:-10752}"
 submission_fp32_dense_tile="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
 submission_work_root="${ASCEND_S9_SUBMISSION_WORK_ROOT:-${TMPDIR:-/tmp}}"
 
@@ -68,8 +68,8 @@ Options:
                      (for example: Ascend910B4)
   --work-root DIR    isolated build work root (default: $TMPDIR or /tmp)
   --int32-tile-elements N
-                     INT32 reused-row tile: 4096 for production, 0 to test
-                     the calibrated selector (default: 4096)
+                     INT32 reused-row search cap; production evaluates all
+                     UB-safe tiers through 10752 (default: 10752)
   --keep-worktree    preserve the isolated worktree after success
   -h, --help         show this help
 EOF
