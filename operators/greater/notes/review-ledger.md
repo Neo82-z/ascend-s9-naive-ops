@@ -1088,6 +1088,15 @@ reused-self 为 `51.761 -> 52.321 us`，long reused-self 为
 消除，且当前谓词能隔离目标方向；正式 OJ 仍待执行，阴性结果只能判定该 9A leaf
 未覆盖或占比很小，不能继续外推整个 key9。
 
+第 56 次 OJ 随后确认精确 9A leaf 未命中隐藏 Case2：结果为
+`5.624/445.896/56.736/79.808/203.148 us`，总计 `791.212 us`。本地同一谓词会
+把 short reused-self 从 `126.423 us` 放大到 `1175.283 us`，而 OJ Case2 仍在
+近期 `442--446 us` 区间，因此不是“放大量不足”，而是该 leaf 在隐藏 Case2 中
+没有实质覆盖。至此停止 short-run、batch、period 和 persistent-period 的 OJ
+染色；9A probe 的 CMake、Device 与打包开关全部移除，恢复只含已接受优化的生产
+构建。下一阶段只研究对所有 INT32 exact shape 都成立的计算 lowering，候选必须
+先在独立 micro-probe 证明语义与 Vector 指令收益，再进入 Greater 主路径。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在

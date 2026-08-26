@@ -7,10 +7,6 @@
 #ifndef CONFIG_INT32_UB_BROADCAST
 #define CONFIG_INT32_UB_BROADCAST 0
 #endif
-#ifndef CONFIG_INT32_9A_COMPUTE_PROBE
-#define CONFIG_INT32_9A_COMPUTE_PROBE 0
-#endif
-
 namespace device {
 
 // 普通路径保持单 buffer。Host 只把满足复用、行数和 UB 门槛的流水
@@ -24,8 +20,6 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
-constexpr bool REPEAT_INT32_9A_COMPUTE = CONFIG_INT32_9A_COMPUTE_PROBE != 0;
-constexpr uint32_t INT32_9A_COMPUTE_REPEATS = 50;
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -1268,7 +1262,6 @@ public:
         }
     }
 
-    template <bool AmplifyExactInt32 = false>
     __aicore__ inline void CompareInputs(
         AscendC::LocalTensor<T> selfLocal,
         AscendC::LocalTensor<T> otherLocal,
@@ -1277,14 +1270,6 @@ public:
     {
         if constexpr (Policy::USE_EXACT_INT32_VECTOR) {
             ComputeExactInt32Vector(selfLocal, otherLocal, outputLocal, computeLength);
-            if constexpr (AmplifyExactInt32) {
-                // Diagnostic census: the inputs and output stay in UB, so
-                // only the exact Vector chain is issued another 49 times.
-                // MTE2, queue ownership and MTE3 remain unchanged.
-                for (uint32_t repeat = 1; repeat < INT32_9A_COMPUTE_REPEATS; ++repeat) {
-                    ComputeExactInt32Vector(selfLocal, otherLocal, outputLocal, computeLength);
-                }
-            }
         } else {
             AscendC::LocalTensor<uint8_t> maskLocal =
                 maskBuffer.Get<uint8_t>();
@@ -1999,22 +1984,8 @@ public:
             if constexpr (Materialize == MaterializeKind::REUSED_ROWS) {
                 AscendC::LocalTensor<T> materializedReused =
                     materializer.BroadcastRows(reusedLocal, currentRows, tileElements);
-                if constexpr (REPEAT_INT32_9A_COMPUTE && ReusedSide == OperandSide::SELF) {
-                    if (innerRunMetadata.runElements <= 256 &&
-                        innerRunMetadata.segmentCount == 1 &&
-                        innerRunMetadata.batchRows >= 8 &&
-                        innerRunMetadata.otherMode == INNER_RUN_CONTIGUOUS &&
-                        innerRunMetadata.otherRowStep != 0) {
-                        ComputeLoadedInputsOrderedTo<ReusedSide, true>(
-                            materializedReused, changingLocal, outputLocal, currentRows * tileElements);
-                    } else {
-                        ComputeLoadedInputsOrderedTo<ReusedSide>(
-                            materializedReused, changingLocal, outputLocal, currentRows * tileElements);
-                    }
-                } else {
-                    ComputeLoadedInputsOrderedTo<ReusedSide>(
-                        materializedReused, changingLocal, outputLocal, currentRows * tileElements);
-                }
+                ComputeLoadedInputsOrderedTo<ReusedSide>(
+                    materializedReused, changingLocal, outputLocal, currentRows * tileElements);
             } else {
                 for (uint32_t row = 0; row < currentRows; ++row) {
                     ComputeLoadedInputsOrderedTo<ReusedSide>(
@@ -2165,7 +2136,7 @@ public:
     }
 
 private:
-    template <OperandSide FirstSide, bool AmplifyExactInt32 = false>
+    template <OperandSide FirstSide>
     __aicore__ inline void ComputeLoadedInputsOrderedTo(
         AscendC::LocalTensor<T> firstLocal,
         AscendC::LocalTensor<T> secondLocal,
@@ -2173,11 +2144,9 @@ private:
         uint32_t computeLength)
     {
         if constexpr (FirstSide == OperandSide::SELF) {
-            compute.template CompareInputs<AmplifyExactInt32>(
-                firstLocal, secondLocal, outputLocal, computeLength);
+            compute.CompareInputs(firstLocal, secondLocal, outputLocal, computeLength);
         } else {
-            compute.template CompareInputs<AmplifyExactInt32>(
-                secondLocal, firstLocal, outputLocal, computeLength);
+            compute.CompareInputs(secondLocal, firstLocal, outputLocal, computeLength);
         }
     }
 
