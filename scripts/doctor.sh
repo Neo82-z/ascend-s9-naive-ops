@@ -3,6 +3,8 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 device_mode=0
+expected_cann_version="${ASCEND_S9_EXPECTED_CANN_VERSION:-8.5.0}"
+expected_ops_package="${ASCEND_S9_EXPECTED_OPS_PACKAGE:-Ascend-cann-910b-ops}"
 
 if [[ "${1:-}" == "--device" ]]; then
   device_mode=1
@@ -91,7 +93,7 @@ if [[ "${device_mode}" -eq 1 ]]; then
   fi
 
   if [[ -z "${cann_root}" || ! -d "${cann_root}" ]]; then
-    fail "set ASCEND_CANN_PACKAGE_PATH to the CANN 8.5.0 root"
+    fail "set ASCEND_CANN_PACKAGE_PATH to the CANN ${expected_cann_version} root"
   else
     pass "CANN root: ${cann_root}"
     asc_module="${cann_root}/compiler/tikcpp/ascendc_kernel_cmake"
@@ -106,10 +108,10 @@ if [[ "${device_mode}" -eq 1 ]]; then
       fail "ascend_toolkit_install.info not found under ${cann_root}"
     else
       cann_version=$(sed -n 's/^version=//p' "${toolkit_info}" | head -n 1)
-      if [[ "${cann_version}" == "8.5.0" ]]; then
+      if [[ "${cann_version}" == "${expected_cann_version}" ]]; then
         pass "CANN version: ${cann_version}"
       else
-        fail "CANN 8.5.0 is required; found ${cann_version:-unknown}"
+        fail "CANN ${expected_cann_version} is required; found ${cann_version:-unknown}"
       fi
     fi
     ops_info=$(find "${cann_root}" -type f \
@@ -119,15 +121,15 @@ if [[ "${device_mode}" -eq 1 ]]; then
     else
       ops_version=$(sed -n 's/^version=//p' "${ops_info}" | head -n 1)
       ops_package=$(sed -n 's/^package_name=//p' "${ops_info}" | head -n 1)
-      if [[ "${ops_version}" == "8.5.0" && \
-            "${ops_package}" == "Ascend-cann-910b-ops" ]]; then
+      if [[ "${ops_version}" == "${expected_cann_version}" && \
+            "${ops_package}" == "${expected_ops_package}" ]]; then
         pass "CANN ops: ${ops_package} ${ops_version}"
       else
-        fail "Ascend-cann-910b-ops 8.5.0 is required; found ${ops_package:-unknown} ${ops_version:-unknown}"
+        fail "${expected_ops_package} ${expected_cann_version} is required; found ${ops_package:-unknown} ${ops_version:-unknown}"
       fi
     fi
     if [[ -z "${ASCEND_OPP_PATH:-}" ]]; then
-      fail "ASCEND_OPP_PATH is unset; source the CANN 8.5.0 set_env.sh"
+      fail "ASCEND_OPP_PATH is unset; source the CANN ${expected_cann_version} set_env.sh"
     elif [[ ! -d "${ASCEND_OPP_PATH}" ]]; then
       fail "ASCEND_OPP_PATH is not a directory: ${ASCEND_OPP_PATH}"
     else
