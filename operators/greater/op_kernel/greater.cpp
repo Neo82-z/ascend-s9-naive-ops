@@ -1217,13 +1217,17 @@ public:
     __aicore__ inline void Init(AscendC::TPipe &pipe, uint32_t computeElements)
     {
         // Vector Compare produces a packed mask; Select expands it to half
-        // zero/one and Cast writes uint8/bool.
+        // zero/one and Cast writes uint8/bool. Max/EQ already owns a zero
+        // tensor, so it uses scalar one and does not allocate/initialize the
+        // common ones tensor.
         const uint32_t maskBytes = AlignUp((computeElements + 7U) / 8U, UB_ALIGN_BYTES);
         const uint32_t selectBytes = computeElements * sizeof(half);
         pipe.InitBuffer(maskBuffer, maskBytes);
-        pipe.InitBuffer(onesBuffer, selectBytes);
+        if constexpr (!(Policy::USE_EXACT_INT32_VECTOR && USE_INT32_MAX_EQ)) {
+            pipe.InitBuffer(onesBuffer, selectBytes);
+            AscendC::Duplicate(onesBuffer.Get<half>(), static_cast<half>(1), computeElements);
+        }
         pipe.InitBuffer(selectBuffer, selectBytes);
-        AscendC::Duplicate(onesBuffer.Get<half>(), static_cast<half>(1), computeElements);
 
         if constexpr (Policy::NEED_CAST) {
             // BF16/INT8 继续使用两块 ComputeType 转换区；这里只移动了
@@ -1353,7 +1357,6 @@ private:
         AscendC::Max(maximum, selfLocal, otherLocal, computeLength);
         AscendC::Compare(notGreaterMask, maximum, otherLocal, AscendC::CMPMODE::EQ, computeLength);
 
-        AscendC::LocalTensor<half> onesLocal = onesBuffer.Get<half>();
         AscendC::LocalTensor<half> zeroHalf =
             int32ZeroHalfBuffer.Get<half>();
         AscendC::LocalTensor<half> result = selectBuffer.Get<half>();
@@ -1361,8 +1364,8 @@ private:
             result,
             notGreaterMask,
             zeroHalf,
-            onesLocal,
-            AscendC::SELMODE::VSEL_TENSOR_TENSOR_MODE,
+            static_cast<half>(1),
+            AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
             computeLength);
         AscendC::Cast(outputLocal, result, AscendC::RoundMode::CAST_NONE, computeLength);
     }

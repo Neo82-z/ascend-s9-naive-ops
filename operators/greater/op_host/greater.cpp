@@ -1077,9 +1077,11 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const BroadcastTiling &tiling,
     if (USE_INT32_UB_BROADCAST) {
         // The reused input queue retains one row. A disjoint TBuf broadcasts
         // it to a flat batch; the changing/output queues remain row-pitched.
-        // Max/EQ owns one int32 maximum, one packed mask and three half
-        // tensors (ones, result, zero). Queue depth stays one; compiler UB
-        // reports remain authoritative.
+        // Max/EQ owns one int32 maximum, one packed mask and two half tensors
+        // (result and zero). A multi-row flat compute also owns a materialized
+        // copy of the reused row; the single-row executor consumes the queue
+        // tensor directly. Queue depth stays one; compiler UB reports remain
+        // authoritative.
         const uint64_t flatElements =
             static_cast<uint64_t>(tiling.tileElements) * batchRows;
         const uint64_t reusedRowBytes =
@@ -1093,14 +1095,18 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const BroadcastTiling &tiling,
             CeilDiv(flatElements, 8), DATA_COPY_ALIGN_BYTES);
         const uint64_t flatHalfBytes =
             flatElements * sizeof(uint16_t);
-        return reusedRowBytes + 3 * flatInputBytes + flatOutputBytes +
-            flatMaskBytes + 3 * flatHalfBytes;
+        const uint64_t materializedReusedBytes = batchRows > 1
+            ? flatInputBytes
+            : 0;
+        return reusedRowBytes + 2 * flatInputBytes +
+            materializedReusedBytes + flatOutputBytes + flatMaskBytes +
+            2 * flatHalfBytes;
     }
 
     // Queue depth remains one.  The reused input owns one INT32 row; the
     // changing input and bool output each own one batchRows-row slot.
     // CompareCompute<int32_t> scratch follows the selected exact lowering.
-    // Max/EQ owns one packed mask, one INT32 scratch row and three half rows;
+    // Max/EQ owns one packed mask, one INT32 scratch row and two half rows;
     // the legacy sign-difference chain owns four masks, three INT32 rows and
     // five half rows. This is a source-level budget; the compiler UB report
     // remains authoritative.
@@ -1115,7 +1121,7 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const BroadcastTiling &tiling,
     if (USE_INT32_MAX_EQ) {
         return (2 + static_cast<uint64_t>(batchRows)) * inputRowBytes +
             static_cast<uint64_t>(batchRows) * outputRowBytes +
-            maskBytes + 3 * halfRowBytes;
+            maskBytes + 2 * halfRowBytes;
     }
     return (4 + static_cast<uint64_t>(batchRows)) * inputRowBytes +
         static_cast<uint64_t>(batchRows) * outputRowBytes +
