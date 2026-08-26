@@ -22,6 +22,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--device-id", type=int, default=0)
     parser.add_argument("--expected-soc")
+    parser.add_argument(
+        "--allow-unavailable",
+        action="store_true",
+        help=(
+            "write query statuses and succeed when this runtime does not "
+            "expose one or more optional capability values"
+        ),
+    )
     return parser.parse_args()
 
 
@@ -63,9 +71,8 @@ def main() -> int:
                 args.device_id, capability_id, ctypes.byref(value)
             )
             statuses[name] = status
-            if status != 0:
-                raise RuntimeError(f"aclGetDeviceCapability({name}) failed: {status}")
-            values[name] = value.value
+            if status == 0:
+                values[name] = value.value
     finally:
         finalize_status = acl.aclFinalize()
         if finalize_status != 0:
@@ -85,10 +92,16 @@ def main() -> int:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
     print(f"physical_soc={soc}")
-    print(f"ai_core_num={values['ai_core_num']}")
-    print(f"vector_core_num={values['vector_core_num']}")
-    print(f"l2_size_bytes={values['l2_size_bytes']}")
+    for name in CAPABILITIES:
+        if name in values:
+            print(f"{name}={values[name]}")
+        else:
+            print(f"{name}=unavailable status={statuses[name]}")
     print(f"device_capabilities={args.output.resolve()}")
+    failed = {name: status for name, status in statuses.items() if status != 0}
+    if failed and not args.allow_unavailable:
+        details = ", ".join(f"{name}={status}" for name, status in failed.items())
+        raise RuntimeError(f"aclGetDeviceCapability failed: {details}")
     return 0
 
 

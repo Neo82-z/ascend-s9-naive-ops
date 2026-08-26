@@ -349,7 +349,8 @@ capability_json="${profile_root}/device-capabilities.json"
 python3 "${repo_root}/scripts/capture-ascend-capabilities.py" \
   --output "${capability_json}" \
   --device-id "${ASCEND_S9_CAPTURED_DEVICE_ID}" \
-  --expected-soc "${ASCEND_S9_CAPTURED_PHYSICAL_SOC}"
+  --expected-soc "${ASCEND_S9_CAPTURED_PHYSICAL_SOC}" \
+  --allow-unavailable
 
 python3 - \
     "${ASCEND_S9_BUILD_DEVICE_IDENTITY}" \
