@@ -1239,10 +1239,8 @@ public:
             const uint32_t int32Bytes = computeElements * sizeof(int32_t);
             const uint32_t halfBytes = computeElements * sizeof(half);
             if constexpr (USE_INT32_MAX_EQ) {
-                pipe.InitBuffer(int32ZeroDiffMaskBuffer, maskBytes);
                 pipe.InitBuffer(int32Scratch0Buffer, int32Bytes);
                 pipe.InitBuffer(int32ZeroHalfBuffer, halfBytes);
-                pipe.InitBuffer(int32FinalResultBuffer, halfBytes);
             } else {
                 // Legacy exact comparison needs sign masks and three int32
                 // scratch rows.  Keep it compiled as the default fallback
@@ -1337,9 +1335,10 @@ private:
     }
 
     // Signed max is exact over the full INT32 domain.  Therefore
-    // a > b iff max(a, b) == a and a != b.  Compare(EQ) is supported for
-    // int32 on 910B, so this avoids overflow-prone subtraction and reduces
-    // the hot vector chain from roughly fourteen API calls to six.
+    // a > b iff max(a, b) != b.  Compare(EQ) is supported for int32 on
+    // 910B, so one mask can encode the complementary b >= a predicate.
+    // Selecting zero for that mask and one otherwise reduces the exact hot
+    // chain to Max + Compare + Select + Cast without overflow or FP32 loss.
     __aicore__ inline void ComputeExactInt32MaxEq(
         AscendC::LocalTensor<int32_t> selfLocal,
         AscendC::LocalTensor<int32_t> otherLocal,
@@ -1348,36 +1347,24 @@ private:
     {
         AscendC::LocalTensor<int32_t> maximum =
             int32Scratch0Buffer.Get<int32_t>();
-        AscendC::LocalTensor<uint8_t> selfIsMaximumMask =
+        AscendC::LocalTensor<uint8_t> notGreaterMask =
             maskBuffer.Get<uint8_t>();
-        AscendC::LocalTensor<uint8_t> equalMask =
-            int32ZeroDiffMaskBuffer.Get<uint8_t>();
 
         AscendC::Max(maximum, selfLocal, otherLocal, computeLength);
-        AscendC::Compare(selfIsMaximumMask, maximum, selfLocal, AscendC::CMPMODE::EQ, computeLength);
-        AscendC::Compare(equalMask, selfLocal, otherLocal, AscendC::CMPMODE::EQ, computeLength);
+        AscendC::Compare(notGreaterMask, maximum, otherLocal, AscendC::CMPMODE::EQ, computeLength);
 
         AscendC::LocalTensor<half> onesLocal = onesBuffer.Get<half>();
         AscendC::LocalTensor<half> zeroHalf =
             int32ZeroHalfBuffer.Get<half>();
-        AscendC::LocalTensor<half> temporary = selectBuffer.Get<half>();
-        AscendC::LocalTensor<half> finalResult =
-            int32FinalResultBuffer.Get<half>();
+        AscendC::LocalTensor<half> result = selectBuffer.Get<half>();
         AscendC::Select(
-            temporary,
-            selfIsMaximumMask,
-            onesLocal,
-            static_cast<half>(0),
-            AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
-            computeLength);
-        AscendC::Select(
-            finalResult,
-            equalMask,
+            result,
+            notGreaterMask,
             zeroHalf,
-            temporary,
+            onesLocal,
             AscendC::SELMODE::VSEL_TENSOR_TENSOR_MODE,
             computeLength);
-        AscendC::Cast(outputLocal, finalResult, AscendC::RoundMode::CAST_NONE, computeLength);
+        AscendC::Cast(outputLocal, result, AscendC::RoundMode::CAST_NONE, computeLength);
     }
 
     __aicore__ inline void ComputeExactInt32SignDiff(
