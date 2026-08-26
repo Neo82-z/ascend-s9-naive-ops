@@ -1899,9 +1899,10 @@ public:
             if (innerRunMetadata.batchRows > 1) {
                 if constexpr (USE_INT32_UB_BROADCAST) {
                     ProcessSingleBufferedReusedRows<ReusedSide, MaterializeKind::REUSED_ROWS>(tile);
-                    // Diagnostic only: preserve routing and amplify the exact strict-planner leaf.
+                    // Diagnostic only: preserve routing and amplify the short single-segment leaf.
                     if constexpr (REPEAT_INT32_SHORT_BATCH && ReusedSide == OperandSide::SELF) {
-                        if (tileElements == 4096 && innerRunMetadata.runElements <= 256 &&
+                        if (innerRunMetadata.runElements <= 256 &&
+                            innerRunMetadata.segmentCount == 1 &&
                             innerRunMetadata.batchRows >= 8 &&
                             innerRunMetadata.otherMode == INNER_RUN_CONTIGUOUS &&
                             innerRunMetadata.otherRowStep != 0) {

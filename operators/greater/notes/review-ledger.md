@@ -1044,6 +1044,15 @@ queue 与地址均未改变。OJ 为 `5.48/445.648/58.52/77.98/205.1 us`，总�
 `4097/9001` 正收益不能作为继续扩大该 policy 的依据。下一轮只验证 4096、
 `runElements<=256`、`batchRows>=8` 的 short-inner 9A 区域，不再保留旧探针。
 
+首版 short-inner 染色 commit `733893e` 的谓词随后经 Host lowering 复核判定为
+不可达：它同时要求 `tileElements==4096` 与 `runElements<=256`，但 INNER_RUN
+实际先计算 `tileElements=AlignUp(min(runElements, 4096), 64)`，短 run 的 tile
+至多为 256。该包 OJ 为 `5.34/443.24/60.248/79.208/205.1 us`，总计
+`793.136 us`，只能作为当前黄金路径的重复测量，不能用于排除 9A。修正版删除
+错误的 tile 等值条件，改用 `runElements<=256 && segmentCount==1 &&
+batchRows>=8`；显式 4096 cap 只作为与已接受生产包一致的 Host 配置，不再误作
+Device 短 run 的实际 tile 长度。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
