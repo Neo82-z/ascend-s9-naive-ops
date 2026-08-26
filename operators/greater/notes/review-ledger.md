@@ -1063,10 +1063,13 @@ Device 短 run 的实际 tile 长度。
 changing side contiguous 且变化、`runElements<=256`、单 segment、`batchRows>=8`
 时把同一完整 executor 再执行一次；Case2 仍处于同轮约 `442--446 us` 的正常区间，
 未出现完整 leaf 被重复时应有的放大。因此隐藏 Case2 主体不进入该 short-batch
-交集。该结论只排除完整交集；下一次归因应去掉 segment/batch 限制单独判断
-`runElements<=256`，以区分“短 run 但 batch 小或多 segment”和“run>256”。此前
-相同源码包两次五 case 全部 Run failed、随后同阶段提交又正常出分的记录按 OJ
-判题链异常处理，不纳入性能归因。
+交集。该结论只排除完整交集，不能继续外推某个 planner leaf。下一轮改做粗粒度
+routing census：只限定 INT32 exact 的逻辑 key9，在输入已进入 UB、输出尚未 EnQue
+时把同一 Vector exact chain 共执行 50 次；MTE2、MTE3、queue、tiling、blockDim 和
+partition 均不变。若命中，再依次二分 `runElements<=256`、reused side，最后才分析
+batch/period；若整个 key9 仍不动，则离开 key9 检查 INT32 dense/GENERAL 或其他
+dtype。此前相同源码包两次五 case 全部 Run failed、随后同阶段提交又正常出分的
+记录按 OJ 判题链异常处理，不纳入性能归因。
 
 ## 回退实验、异常与猜想
 
