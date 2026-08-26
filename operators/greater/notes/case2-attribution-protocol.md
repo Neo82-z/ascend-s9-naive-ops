@@ -5,8 +5,10 @@ B4，也不新增 Device executor。
 
 ## 固定身份
 
-- golden baseline：`1b433082be17548b7ba94a798ae80e99b9f17d73`；
-- strict planner candidate：`f28a1ae7e2a4bbc22a0b959a8d4b900496ea54b9`；
+- accepted golden package reference：`1b433082be17548b7ba94a798ae80e99b9f17d73`；
+- attribution tooling/source：`703e680`；
+- baseline build：同一 source，`INT32_MAX_TILE_ELEMENTS=4096`；
+- candidate build：同一 source，`INT32_MAX_TILE_ELEMENTS=0`（strict planner）；
 - CANN 与 ops：8.5.0；
 - 官方评测目标：Ascend910B4，40 AIV，96 MiB 标称 L2；
 - B1 只做机制与相对 A/B：48 AIV，192 MiB 标称 L2；
