@@ -20,7 +20,7 @@ int32_reused_row_batch="${ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH:-OFF}"
 int32_max_eq_compare="${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:-OFF}"
 int32_ub_broadcast_flat="${ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT:-OFF}"
 int32_max_tile_elements="${ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS:-0}"
-int32_tile2048_probe="${ASCEND_S9_GREATER_INT32_TILE2048_PROBE:-OFF}"
+int32_short_batch_probe="${ASCEND_S9_GREATER_INT32_SHORT_BATCH_PROBE:-OFF}"
 fp32_dense_tile_elements="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
 save_kernel_temps="${ASCEND_S9_SAVE_KERNEL_TEMPS:-ON}"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
@@ -71,17 +71,17 @@ if [[ "${int32_ub_broadcast_flat}" == "ON" && \
   echo "INT32 UB-broadcast flat mode requires row batching and Max/EQ" >&2
   exit 2
 fi
-if [[ "${int32_tile2048_probe}" != "ON" && \
-      "${int32_tile2048_probe}" != "OFF" ]]; then
-  echo "INT32 tile-2048 OJ probe must be ON or OFF" >&2
+if [[ "${int32_short_batch_probe}" != "ON" && \
+      "${int32_short_batch_probe}" != "OFF" ]]; then
+  echo "INT32 short-batch OJ probe must be ON or OFF" >&2
   exit 2
 fi
-if [[ "${int32_tile2048_probe}" == "ON" && \
+if [[ "${int32_short_batch_probe}" == "ON" && \
       ( "${int32_reused_row_batch}" != "ON" || \
         "${int32_max_eq_compare}" != "ON" || \
         "${int32_ub_broadcast_flat}" != "ON" || \
-        "${int32_max_tile_elements}" != "0" ) ]]; then
-  echo "INT32 tile-2048 OJ probe requires the strict selector and all INT32 fast paths" >&2
+        "${int32_max_tile_elements}" != "4096" ) ]]; then
+  echo "INT32 short-batch OJ probe requires the accepted 4096 plan and all INT32 fast paths" >&2
   exit 2
 fi
 if [[ ! "${int32_max_tile_elements}" =~ ^[0-9]+$ ]]; then
@@ -194,8 +194,8 @@ fi
 if [[ "${int32_max_tile_elements}" != "0" ]]; then
   config_label+="-i32tile${int32_max_tile_elements}"
 fi
-if [[ "${int32_tile2048_probe}" == "ON" ]]; then
-  config_label+="-i32tile2048probe1"
+if [[ "${int32_short_batch_probe}" == "ON" ]]; then
+  config_label+="-i32shortprobe1"
 fi
 if [[ "${fp32_dense_tile_elements}" != "4096" ]]; then
   config_label+="-f32tile${fp32_dense_tile_elements}"
@@ -257,7 +257,7 @@ fi
   echo "  -DASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE=${int32_max_eq_compare}"
   echo "  -DASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT=${int32_ub_broadcast_flat}"
   echo "  -DASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS=${int32_max_tile_elements}"
-  echo "  -DASCEND_S9_GREATER_INT32_TILE2048_PROBE=${int32_tile2048_probe}"
+  echo "  -DASCEND_S9_GREATER_INT32_SHORT_BATCH_PROBE=${int32_short_batch_probe}"
   echo "  -DASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS=${fp32_dense_tile_elements}"
   echo "  -DASCEND_S9_GREATER_MATERIALIZED_PERIOD=${materialized_period}"
   echo "  -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD=${cross_scalar_period}"
@@ -276,7 +276,7 @@ fi
     -DASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE="${int32_max_eq_compare}" \
     -DASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT="${int32_ub_broadcast_flat}" \
     -DASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS="${int32_max_tile_elements}" \
-    -DASCEND_S9_GREATER_INT32_TILE2048_PROBE="${int32_tile2048_probe}" \
+    -DASCEND_S9_GREATER_INT32_SHORT_BATCH_PROBE="${int32_short_batch_probe}" \
     -DASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS="${fp32_dense_tile_elements}" \
     -DASCEND_S9_GREATER_MATERIALIZED_PERIOD="${materialized_period}" \
     -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD="${cross_scalar_period}" \
@@ -390,7 +390,7 @@ fi
   echo "int32_max_eq_compare=${int32_max_eq_compare}"
   echo "int32_ub_broadcast_flat=${int32_ub_broadcast_flat}"
   echo "int32_max_tile_elements=${int32_max_tile_elements}"
-  echo "int32_tile2048_probe=${int32_tile2048_probe}"
+  echo "int32_short_batch_probe=${int32_short_batch_probe}"
   echo "fp32_dense_tile_elements=${fp32_dense_tile_elements}"
   echo "materialized_period=${materialized_period}"
   echo "cross_scalar_period=${cross_scalar_period}"

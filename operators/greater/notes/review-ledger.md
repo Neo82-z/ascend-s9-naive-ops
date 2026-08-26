@@ -1034,6 +1034,16 @@ tile；batch-1/core-limited 布局继续保留旧 tile。未增加 key、Device 
 `89.660/89.420 us`，与旧计划参考 `89.220/90.160 us` 一致。正式保留该
 cost-aware Host planner；显式 4096 继续作为可复现回退，Device 与 ABI 不变。
 
+严格 2048 planner 的隐藏 Case2 染色随后给出阴性结果。commit `800deaa`
+只在 INT32 key9、reused-self、changing side contiguous、`tileElements=2048`
+且 `batchRows>=4` 时把同一完整 executor 再执行一次；blockDim、partition、
+queue 与地址均未改变。OJ 为 `5.48/445.648/58.52/77.98/205.1 us`，总计
+`792.728 us`；相对最近可比的 4096 正式包，Case2 和总分都只增加约
+`3.3 us`，远低于完整 leaf 被实质覆盖时应有的放大量，也处于已知 OJ 波动内。
+因此隐藏 Case2 主体不进入 2048、batch>=4 的 medium/long-run 分流；本地
+`4097/9001` 正收益不能作为继续扩大该 policy 的依据。下一轮只验证 4096、
+`runElements<=256`、`batchRows>=8` 的 short-inner 9A 区域，不再保留旧探针。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
