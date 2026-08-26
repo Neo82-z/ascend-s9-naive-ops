@@ -18,6 +18,9 @@
 #ifndef CONFIG_INT32_ROW_BATCH
 #define CONFIG_INT32_ROW_BATCH 0
 #endif
+#ifndef CONFIG_INT32_MAX_EQ
+#define CONFIG_INT32_MAX_EQ 0
+#endif
 #ifndef CONFIG_INT32_UB_BROADCAST
 #define CONFIG_INT32_UB_BROADCAST 0
 #endif
@@ -54,6 +57,7 @@ constexpr uint32_t CORE_CAP = CONFIG_CORE_CAP;
 constexpr uint32_t BATCH_ROWS = CONFIG_BATCH_ROWS;
 constexpr bool USE_DOUBLE_BUFFER = CONFIG_DOUBLE_BUFFER != 0;
 constexpr bool USE_INT32_ROW_BATCH = CONFIG_INT32_ROW_BATCH != 0;
+constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
 constexpr uint32_t INT32_TILE_CAP = CONFIG_INT32_TILE_CAP;
 constexpr uint32_t INT32_PRODUCTION_TILE_CAP = 2048;
@@ -1071,9 +1075,9 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const BroadcastTiling &tiling,
     if (USE_INT32_UB_BROADCAST) {
         // The reused input queue retains one row. A disjoint TBuf broadcasts
         // it to a flat batch; the changing/output queues remain row-pitched.
-        // The six-stage lowering owns one int32 maximum, two packed masks and
-        // four half tensors (ones, temporary, zero, final). Queue depth stays
-        // one; compiler UB reports remain authoritative.
+        // Max/EQ owns one int32 maximum, one packed mask and three half
+        // tensors (ones, result, zero). Queue depth stays one; compiler UB
+        // reports remain authoritative.
         const uint64_t flatElements =
             static_cast<uint64_t>(tiling.tileElements) * batchRows;
         const uint64_t reusedRowBytes =
@@ -1088,14 +1092,15 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const BroadcastTiling &tiling,
         const uint64_t flatHalfBytes =
             flatElements * sizeof(uint16_t);
         return reusedRowBytes + 3 * flatInputBytes + flatOutputBytes +
-            2 * flatMaskBytes + 4 * flatHalfBytes;
+            flatMaskBytes + 3 * flatHalfBytes;
     }
 
     // Queue depth remains one.  The reused input owns one INT32 row; the
     // changing input and bool output each own one batchRows-row slot.
-    // CompareCompute<int32_t> additionally owns four packed masks, three
-    // INT32 scratch rows and five half rows (ones/select plus three exact-GT
-    // intermediates).  This is a source-level budget; the compiler UB report
+    // CompareCompute<int32_t> scratch follows the selected exact lowering.
+    // Max/EQ owns one packed mask, one INT32 scratch row and three half rows;
+    // the legacy sign-difference chain owns four masks, three INT32 rows and
+    // five half rows. This is a source-level budget; the compiler UB report
     // remains authoritative.
     const uint64_t inputRowBytes =
         static_cast<uint64_t>(tiling.tileElements) * sizeof(int32_t);
@@ -1105,6 +1110,11 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const BroadcastTiling &tiling,
         CeilDiv(tiling.tileElements, 8), DATA_COPY_ALIGN_BYTES);
     const uint64_t halfRowBytes =
         static_cast<uint64_t>(tiling.tileElements) * sizeof(uint16_t);
+    if (USE_INT32_MAX_EQ) {
+        return (2 + static_cast<uint64_t>(batchRows)) * inputRowBytes +
+            static_cast<uint64_t>(batchRows) * outputRowBytes +
+            maskBytes + 3 * halfRowBytes;
+    }
     return (4 + static_cast<uint64_t>(batchRows)) * inputRowBytes +
         static_cast<uint64_t>(batchRows) * outputRowBytes +
         4 * maskBytes + 5 * halfRowBytes;
