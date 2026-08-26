@@ -769,7 +769,7 @@ PY
     END {print value}
   ' "${profile_log}")
     logged_case=$(awk '
-      /^case=/ {
+      /case=.*dtype=.*accuracy=pass$/ {
         for (i = 1; i <= NF; ++i) {
           if ($i ~ /^case=/) {split($i, pair, "="); value=pair[2]}
         }
@@ -777,7 +777,7 @@ PY
       END {print value}
     ' "${profile_log}")
     logged_dtype=$(awk '
-      /^case=/ {
+      /case=.*dtype=.*accuracy=pass$/ {
         for (i = 1; i <= NF; ++i) {
           if ($i ~ /^dtype=/) {split($i, pair, "="); value=pair[2]}
         }
