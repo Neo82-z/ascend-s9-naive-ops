@@ -1,0 +1,129 @@
+{
+  "artifacts": {
+    "device_capabilities": "device-capabilities.json",
+    "median_summary": "profile-summary-medians.csv",
+    "profile_identity": "profile-identity.txt",
+    "raw_summary": "profile-summary.csv"
+  },
+  "build_provenance": {
+    "binding_status": "verified",
+    "commit": "25faafda6cfccdd0a5162254faeecbd5802282ae",
+    "device_identity": "build-provenance/device-identity.json",
+    "identity": "build-provenance/build-identity.txt",
+    "installed_file_hashes": "build-provenance/installed-files.sha256",
+    "tooling_commit": "25faafda6cfccdd0a5162254faeecbd5802282ae",
+    "worktree": "clean"
+  },
+  "case_wrapper": {
+    "extension": "/data/codex/official-case-py271/custom_ops_lib.cpython-311-aarch64-linux-gnu.so",
+    "extension_sha256": "d5ccefbdb88e04ae3c651b8ee45cad1e2b0743e23aee034f92e484675180562f",
+    "source_file_count": 5,
+    "source_fingerprint": "e9992224032d6223b7013d1e96817aa49d5a67e3c506e9a27cafbfc5e08a8a6b"
+  },
+  "commit": "25faafda6cfccdd0a5162254faeecbd5802282ae",
+  "environment": {
+    "asc_cmake_dir": "/usr/local/Ascend/cann-9.0.0/aarch64-linux/lib64/cmake",
+    "ascend_opp_path": "/usr/local/Ascend/cann-9.0.0/opp",
+    "cann_environment": {
+      "ASCEND_AICPU_PATH": "/usr/local/Ascend/cann-9.0.0",
+      "ASCEND_CANN_PACKAGE_PATH": "/usr/local/Ascend/cann-9.0.0",
+      "ASCEND_HOME_PATH": "/usr/local/Ascend/cann-9.0.0",
+      "ASCEND_TOOLKIT_HOME": "/usr/local/Ascend/cann-9.0.0"
+    },
+    "cann_install_info": "/usr/local/Ascend/cann-9.0.0/aarch64-linux/ascend_toolkit_install.info",
+    "cann_install_info_sha256": "541a5d3605a734c02c013e2c6967b1693318dc35ad00d60c3034e2941f6180b8",
+    "cann_root": "/usr/local/Ascend/cann-9.0.0",
+    "cann_version": "9.0.0",
+    "captured_at_utc": "2026-08-26T18:30:29+00:00",
+    "ccec_realpath": "/usr/local/Ascend/cann-9.0.0/tools/bisheng_compiler/bin/bisheng",
+    "ccec_version": "2026-04-25T15:46:25+08:00 clang version 15.0.5 (clang-5c68a1cb1231 flang-5c68a1cb1231)",
+    "chip_id": 0,
+    "cmake_cache": "/data/codex/int32-exact-opt/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile8192-20260826T175905Z-p10273-20260826T182203Z-p17347/CMakeCache.txt",
+    "cmake_cache_sha256": "7668f2d9068038bcc5de8ff31a2a06ab3b3627f6eb84a0b2e12d462cd40f9638",
+    "commands": {
+      "board": [
+        "/usr/local/sbin/npu-smi",
+        "info",
+        "-t",
+        "board",
+        "-i",
+        "2",
+        "-c",
+        "0"
+      ],
+      "common": [
+        "/usr/local/sbin/npu-smi",
+        "info",
+        "-t",
+        "common",
+        "-i",
+        "2"
+      ],
+      "info": [
+        "/usr/local/sbin/npu-smi",
+        "info"
+      ],
+      "list": [
+        "/usr/local/sbin/npu-smi",
+        "info",
+        "-l"
+      ]
+    },
+    "compile_target": "ascend910b",
+    "compile_target_source": "/data/codex/int32-exact-opt/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile8192-20260826T175905Z-p10273-20260826T182203Z-p17347/CMakeCache.txt",
+    "device_id": 2,
+    "device_mapping_status": "single-visible-npu-smi-and-acl-required",
+    "driver_version": "25.5.1",
+    "expected_cann_version": "9.0.0",
+    "expected_compile_target": "ascend910b",
+    "expected_ops_package": "Ascend-cann-910-ops",
+    "expected_physical_soc": "Ascend910B1",
+    "hardware_fingerprint": "f9dec931c93fa3b614cc386f679191df37eebd6748d72b9707983806d52cca9f",
+    "hostname": "988a4ce8c46d",
+    "msprof_realpath": "/usr/local/Ascend/cann-9.0.0/tools/profiler/bin/msprof",
+    "msprof_version": "unavailable(exit=255)",
+    "ops_install_info": "/usr/local/Ascend/cann-9.0.0/aarch64-linux/ascend_ops_install.info",
+    "ops_install_info_sha256": "15a7cce7bdd57e5cb2c8a4ceedb71b4f27e4d2a5f3829e62471b521380af44f6",
+    "ops_package_name": "Ascend-cann-910-ops",
+    "ops_version": "9.0.0",
+    "pcie_bus_id": "0000:C2:00.0",
+    "physical_chip_name": "910B1",
+    "physical_chip_version": "V1",
+    "physical_soc": "Ascend910B1",
+    "removed_stale_cann_paths": "none",
+    "schema_version": 2,
+    "simulator_target": null,
+    "toolchain_fingerprint": "2d4916f931a9b20d6ff6c03b6c3404d22f371afac3378fff4f06769ee67310e8"
+  },
+  "measurement": {
+    "backend": "hardware",
+    "launch_protocol": {
+      "application_greater_launches": 1,
+      "application_warmup_launches": 0,
+      "msprof_launch_count": 1,
+      "msprof_replay_mode": "kernel",
+      "msprof_warmup_launches": 5,
+      "name": "greater-msprof-single-launch-v2",
+      "profiled_launch_is_correctness_checked": true,
+      "range": "none",
+      "scope": "single-launch",
+      "selected_op_count_per_repeat": 1,
+      "selection_status": "verified"
+    },
+    "metric": "PipeUtilization",
+    "repeats": 3
+  },
+  "operator": "Greater",
+  "schema_version": 4,
+  "sha256": {
+    "build_device_identity_sha256": "551e49b87cf6022864a81ba45c26986c698fe085c7f08a8de62a2ca02d494ed9",
+    "build_identity_sha256": "ecc91a7860028166f56cd43262f6f4de1956f97f0046331be6da44dbc252702b",
+    "device_capabilities_sha256": "112ff47b323b3f17cbaecdc64f371ea49798be6f36f0116a6f678c0dfdd1d3b3",
+    "installed_file_hashes_sha256": "240b89ce4f464a6c3577f408130b21eff1f033ad38cc2f3873bbed55dff98109",
+    "median_summary_sha256": "29d577c867abcf2bcae9c811c29c90426c1310265468d633181d33f48ba05c2a",
+    "profile_identity_sha256": "a4db893263028934a705c0785c7377f85a712ba3286c523fc659e7b74e86b60f",
+    "raw_summary_sha256": "16e6b7c8d6ac4ccafec1d87966659ffc57eec7f8bc1b33d78d5866adfad4afa9"
+  },
+  "suite": "case2-attribution",
+  "worktree": "clean"
+}

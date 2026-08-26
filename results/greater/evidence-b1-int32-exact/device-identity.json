@@ -1,0 +1,74 @@
+{
+  "asc_cmake_dir": "/usr/local/Ascend/cann-9.0.0/aarch64-linux/lib64/cmake",
+  "ascend_opp_path": "/usr/local/Ascend/cann-9.0.0/opp",
+  "cann_environment": {
+    "ASCEND_AICPU_PATH": "/usr/local/Ascend/cann-9.0.0",
+    "ASCEND_CANN_PACKAGE_PATH": "/usr/local/Ascend/cann-9.0.0",
+    "ASCEND_HOME_PATH": "/usr/local/Ascend/cann-9.0.0",
+    "ASCEND_TOOLKIT_HOME": "/usr/local/Ascend/cann-9.0.0"
+  },
+  "cann_install_info": "/usr/local/Ascend/cann-9.0.0/aarch64-linux/ascend_toolkit_install.info",
+  "cann_install_info_sha256": "541a5d3605a734c02c013e2c6967b1693318dc35ad00d60c3034e2941f6180b8",
+  "cann_root": "/usr/local/Ascend/cann-9.0.0",
+  "cann_version": "9.0.0",
+  "captured_at_utc": "2026-08-26T18:22:44+00:00",
+  "ccec_realpath": "/usr/local/Ascend/cann-9.0.0/tools/bisheng_compiler/bin/bisheng",
+  "ccec_version": "2026-04-25T15:46:25+08:00 clang version 15.0.5 (clang-5c68a1cb1231 flang-5c68a1cb1231)",
+  "chip_id": 0,
+  "cmake_cache": "/data/codex/int32-exact-opt/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile8192-20260826T175905Z-p10273-20260826T182203Z-p17347/CMakeCache.txt",
+  "cmake_cache_sha256": "7668f2d9068038bcc5de8ff31a2a06ab3b3627f6eb84a0b2e12d462cd40f9638",
+  "commands": {
+    "board": [
+      "/usr/local/sbin/npu-smi",
+      "info",
+      "-t",
+      "board",
+      "-i",
+      "2",
+      "-c",
+      "0"
+    ],
+    "common": [
+      "/usr/local/sbin/npu-smi",
+      "info",
+      "-t",
+      "common",
+      "-i",
+      "2"
+    ],
+    "info": [
+      "/usr/local/sbin/npu-smi",
+      "info"
+    ],
+    "list": [
+      "/usr/local/sbin/npu-smi",
+      "info",
+      "-l"
+    ]
+  },
+  "compile_target": "ascend910b",
+  "compile_target_source": "/data/codex/int32-exact-opt/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile8192-20260826T175905Z-p10273-20260826T182203Z-p17347/CMakeCache.txt",
+  "device_id": 2,
+  "device_mapping_status": "single-visible-npu-smi-and-acl-required",
+  "driver_version": "25.5.1",
+  "expected_cann_version": "9.0.0",
+  "expected_compile_target": "ascend910b",
+  "expected_ops_package": "Ascend-cann-910-ops",
+  "expected_physical_soc": "Ascend910B1",
+  "hardware_fingerprint": "f9dec931c93fa3b614cc386f679191df37eebd6748d72b9707983806d52cca9f",
+  "hostname": "988a4ce8c46d",
+  "msprof_realpath": "/usr/local/Ascend/cann-9.0.0/tools/profiler/bin/msprof",
+  "msprof_version": "unavailable(exit=255)",
+  "ops_install_info": "/usr/local/Ascend/cann-9.0.0/aarch64-linux/ascend_ops_install.info",
+  "ops_install_info_sha256": "15a7cce7bdd57e5cb2c8a4ceedb71b4f27e4d2a5f3829e62471b521380af44f6",
+  "ops_package_name": "Ascend-cann-910-ops",
+  "ops_version": "9.0.0",
+  "pcie_bus_id": "0000:C2:00.0",
+  "physical_chip_name": "910B1",
+  "physical_chip_version": "V1",
+  "physical_soc": "Ascend910B1",
+  "removed_stale_cann_paths": "none",
+  "schema_version": 2,
+  "simulator_target": null,
+  "toolchain_fingerprint": "2d4916f931a9b20d6ff6c03b6c3404d22f371afac3378fff4f06769ee67310e8"
+}
