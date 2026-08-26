@@ -270,6 +270,7 @@ fi
 
 (
   cd "${clean_repo}"
+  ASCEND_S9_EXPECTED_PHYSICAL_SOC="${expected_physical_soc}" \
   ASCEND_S9_EXPERIMENT_LABEL="${submission_configuration}-submission-${short_commit}" \
   ASCEND_S9_GREATER_ARTIFACT_ROOT="${clean_repo}" \
   ASCEND_S9_SAVE_KERNEL_TEMPS="${submission_save_kernel_temps}" \
