@@ -26,7 +26,7 @@
 
 | 阶段 | 预计时间 | 目标 | 完成门禁 |
 | --- | ---: | --- | --- |
-| P0 测量协议 | 0.5 天 | 固定 source/config、SoC、CANN、频率、warmup/repeat、cache state 和 task-event 口径 | 任一身份变化都会产生新的比较组；Mul precondition 仅作可选 cache 诊断，正式基线为 `greater-only` |
+| P0 测量协议 | 0.5 天 | 固定 source/config、SoC、CANN、频率、warmup/repeat、cache state 和 kernel-task 口径 | 任一身份变化都会产生新的比较组；stream event 只作 launch/dispatch 诊断，kernel task 以 msprof 为准 |
 | P1 planner 与路由审计 | 0.5–1 天 | 证明 key、blockDim、tile、batch、segment、UB 和 fast/fallback coverage 可复现 | 模型 key 与 B4 实测 key 一致；UB 不越界；同配置重复路由不漂移 |
 | P2 Case2 累计归因 | 1–2 天 | 按 shape/physical strategy 计算 `task_us × call_count` | 能区分 9A 短 run/多行、9B 长 run/少行及 control；拿不到真实调用权重时明确标记为 proxy，不伪装成隐藏构成 |
 | P3 9A 覆盖诊断 | 1 天 | 找出已有 batch fast path 未覆盖或利用率低的原因 | 9A 对 Case2 累计时间占比足够高，且至少一个 DMA/queue/segment 指标存在可解释缺口 |
@@ -47,9 +47,10 @@ cache state: greater-only | mul-precondition
 profile metric: PipeUtilization | L2Cache | Memory
 ```
 
-NPU event 只包围 Greater。`mul-precondition` 在 start event 之前读取同一对输入，用于判断
-cache residency 敏感性；若官方执行序列没有前置 Mul，它不能替代 `greater-only` 基线。
-不同 profiler metric 独立运行，不能把 replay task time 与 event median 混算。
+NPU event 在 Host custom-op 调用两侧记录，因此可能包含 tiling/dispatch 期间的 stream
+idle gap，不能当作 Greater kernel task time。`mul-precondition` 仅用于 launch/cache 机制
+诊断；正式 kernel 性能采用 msprof 选中的 Greater Task Duration。不同 profiler metric
+独立运行，不能把 event median 与 kernel task time 混算。
 
 ## P1：冻结 logical key，记录 physical strategy
 
@@ -76,7 +77,7 @@ estimatedUbBytes / availableUbBytes / safetyMargin
 正式排序使用：
 
 ```text
-cumulative_task_us = task_event_median_us * call_count
+cumulative_task_us = msprof_greater_task_us * call_count
 ```
 
 只有真实 runner 清单才能提供 `call_count`。缺少隐藏清单时，本地 suite 只回答机制和

@@ -12,7 +12,7 @@ B4，也不新增 Device executor。
 - CANN 与 ops：8.5.0；
 - 官方评测目标：Ascend910B4，40 AIV，96 MiB 标称 L2；
 - B1 只做机制与相对 A/B：48 AIV，192 MiB 标称 L2；
-- warmup=20，task-event samples=50，报告 median/MAD；
+- warmup=20，stream-event samples=50，仅用于 launch/dispatch 诊断；
 - Pipe/L2/Memory 各自独立采集，不把 profiler replay 时间与 event 时间混算。
 
 `capture-ascend-capabilities.py` 在每轮直接调用
@@ -22,8 +22,9 @@ cache state 不同，就不能进入同一个绝对时间组。
 ## 两种 cache 状态
 
 `greater-only` 直接执行 Greater。`mul-precondition` 先对同一对输入执行一次广播 Mul，
-再记录 start event，因此 Mul 不进入 Greater task time，但它产生的 cache 状态会保留。
-这两组只在同一物理卡、同一进程协议内比较。
+再记录 start event，因此 Mul 不进入 event 区间，但它产生的 cache 状态会保留。start
+event 早于 Host 侧 custom-op 调用，所以该区间还包含 tiling/dispatch 期间的 stream idle
+gap；它不是 Greater kernel task time，只能作同进程 launch/stream 诊断。
 
 ```bash
 event_jsonl=/cache/ma-user/greater-case2-events.jsonl
@@ -49,8 +50,8 @@ export ASCEND_S9_PROFILE_METRICS=PipeUtilization
 ./scripts/profile-greater-case2.sh --case-dir "$case_dir" --suite case2-attribution
 ```
 
-L2Cache 与 Memory 应作为独立 profile 重跑代表点。kernel replay 的 task duration 只作
-同 metric 内的辅助值；正式 `task_us` 使用上面的 NPU event median。
+L2Cache 与 Memory 应作为独立 profile 重跑代表点。正式 `task_us` 使用 msprof 选中的
+Greater Task Duration；stream-event median 单独保存，不参与 kernel 累计归因。
 
 ## 归因表
 

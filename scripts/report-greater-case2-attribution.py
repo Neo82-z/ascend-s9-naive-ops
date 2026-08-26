@@ -103,9 +103,11 @@ def main() -> int:
         )
         call_count = counts.get(probe.label, 1)
         for event in measurements:
-            event_task = numeric(event, "task_event_median_us")
             profile_task = numeric(profile, "task_duration_us")
-            task_us = event_task or profile_task
+            # A torch_npu event queued before the host custom-op call includes
+            # any idle stream gap spent in host tiling/dispatch. Only msprof's
+            # selected Greater task duration is a kernel task measurement.
+            task_us = profile_task
             output_rows.append(
                 {
                     "label": probe.label,
@@ -140,7 +142,8 @@ def main() -> int:
                     "logical_footprint_bytes": footprint,
                     "cache_state": event.get("cache_state", "unmeasured") if event else "unmeasured",
                     "task_us": task_us,
-                    "task_mad_us": numeric(event, "task_event_mad_us"),
+                    "stream_event_us": numeric(event, "task_event_median_us"),
+                    "stream_event_mad_us": numeric(event, "task_event_mad_us"),
                     "call_count": call_count,
                     "call_count_source": "provided" if probe.label in counts else "default-one",
                     "cumulative_task_us": float(task_us) * call_count if task_us else "",

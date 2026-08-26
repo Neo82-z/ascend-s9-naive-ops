@@ -12,6 +12,7 @@ experiment_label="${ASCEND_S9_EXPERIMENT_LABEL:-default-${timestamp}-p$$}"
 profile_repeats="${ASCEND_S9_PROFILE_REPEATS:-5}"
 profile_warmup="${ASCEND_S9_PROFILE_WARMUP:-5}"
 profile_metrics="${ASCEND_S9_PROFILE_METRICS:-PipeUtilization}"
+profile_labels="${ASCEND_S9_PROFILE_LABELS:-}"
 application_warmup=0
 profile_iterations=1
 profile_range="none"
@@ -615,6 +616,30 @@ elif [[ "${profile_suite}" == "cross-scalar-period" ]]; then
     "fp16-cross-key11-control|middle-axis-2024x30x100|float16"
     "fp16-cross-key9-control|two-sided-2024x3000|float16"
   )
+fi
+
+if [[ -n "${profile_labels}" ]]; then
+  IFS=',' read -r -a requested_labels <<< "${profile_labels}"
+  filtered_specs=()
+  for requested_label in "${requested_labels[@]}"; do
+    if [[ ! "${requested_label}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+      echo "ASCEND_S9_PROFILE_LABELS contains an invalid label: ${requested_label}" >&2
+      exit 2
+    fi
+    matched=0
+    for candidate_spec in "${specs[@]}"; do
+      candidate_label="${candidate_spec%%|*}"
+      if [[ "${candidate_label}" == "${requested_label}" ]]; then
+        filtered_specs+=("${candidate_spec}")
+        matched=$((matched + 1))
+      fi
+    done
+    if [[ "${matched}" -ne 1 ]]; then
+      echo "profile label must match exactly one suite entry: ${requested_label}" >&2
+      exit 2
+    fi
+  done
+  specs=("${filtered_specs[@]}")
 fi
 
 for spec in "${specs[@]}"; do

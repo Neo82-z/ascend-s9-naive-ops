@@ -105,7 +105,12 @@ def run_task_event_samples(
     iterations: int,
     precondition: Callable[[], object] | None = None,
 ) -> tuple[Result, list[float]]:
-    """Measure only the operation between device events.
+    """Measure the stream interval surrounding one host-side operation call.
+
+    The start event is queued before ``operation`` submits its device work.
+    Consequently the interval can include an idle stream gap while host-side
+    tiling and dispatch run. It is useful as a launch/stream diagnostic, but
+    it is not a substitute for profiler-reported kernel task duration.
 
     ``precondition`` is enqueued before the start event. Its result stays live
     through synchronization, so a preceding Mul can establish a repeatable
