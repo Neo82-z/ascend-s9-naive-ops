@@ -138,3 +138,29 @@ RUN 安装和 `422/422` 完整设备 correctness。相同构建的三次中位�
 `int32-joint-tile-batch-20260825T061015Z` 与
 `int32-tile-batch-20260825T061335Z`。全部门禁通过，保留 cost-aware 2048×4
 联合选择器。
+
+## Hidden-case acceptance rollback
+
+The calibrated selector was later packaged with `INT32_TILE_CAP=0`. Two OJ
+submissions failed all five cases before reporting timings. A bridge package
+from `1b433082be17`, built with the accepted row-batch, Max/EQ, and UB-flat
+policies but without the joint selector, passed all five cases on 2026-08-26:
+
+| Case | Task (us) |
+|---|---:|
+| 1 | 5.392 |
+| 2 | 442.360 |
+| 3 | 58.452 |
+| 4 | 81.828 |
+| 5 | 201.428 |
+| Sum | 789.460 |
+
+The same-day accepted `greater-ub.zip` control scored `789.872 us`, only
+`0.412 us` apart. Package structure, installer scripts, dtype objects, and
+embedded source were independently matched, so the bridge result isolates the
+acceptance regression to the post-bridge production selector rather than ZIP
+transport or the established INT32 executor.
+
+Production submission packaging therefore pins `4096` again. Passing `0`
+remains an explicit experiment for the calibrated selector; it is not a
+submission default until a hidden-compatible legality condition is found.

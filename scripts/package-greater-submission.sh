@@ -20,7 +20,10 @@ submission_save_kernel_temps="${ASCEND_S9_SUBMISSION_SAVE_KERNEL_TEMPS:-OFF}"
 submission_int32_reused_row_batch="${ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH:-ON}"
 submission_int32_max_eq_compare="${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:-ON}"
 submission_int32_ub_broadcast_flat="${ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT:-ON}"
-submission_int32_max_tile_elements=0
+# The calibrated 2048 candidate remains available through an explicit zero
+# override, but hidden-case OJ acceptance rejected that production selector.
+# A submission therefore pins the last accepted 4096-element schedule.
+submission_int32_max_tile_elements="${ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS:-4096}"
 submission_fp32_dense_tile="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
 submission_work_root="${ASCEND_S9_SUBMISSION_WORK_ROOT:-${TMPDIR:-/tmp}}"
 
@@ -64,6 +67,9 @@ Options:
   --expected-soc SOC physical SoC identity required by the device gate
                      (for example: Ascend910B4)
   --work-root DIR    isolated build work root (default: $TMPDIR or /tmp)
+  --int32-tile-elements N
+                     INT32 reused-row tile: 4096 for production, 0 to test
+                     the calibrated selector (default: 4096)
   --keep-worktree    preserve the isolated worktree after success
   -h, --help         show this help
 EOF
@@ -93,6 +99,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --work-root)
       submission_work_root="${2:-}"
+      shift 2
+      ;;
+    --int32-tile-elements)
+      submission_int32_max_tile_elements="${2:-}"
       shift 2
       ;;
     --keep-worktree)
@@ -173,6 +183,13 @@ fi
 if [[ "${submission_fp32_dense_tile}" != "4096" && \
       "${submission_fp32_dense_tile}" != "8192" ]]; then
   echo "ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS must be 4096 or 8192" >&2
+  exit 2
+fi
+if [[ ! "${submission_int32_max_tile_elements}" =~ ^[0-9]+$ || \
+      "${submission_int32_max_tile_elements}" -gt 4096 || \
+      ( "${submission_int32_max_tile_elements}" -ne 0 && \
+        $((submission_int32_max_tile_elements % 64)) -ne 0 ) ]]; then
+  echo "INT32 tile elements must be 0 or a 64-element-aligned value in [64, 4096]" >&2
   exit 2
 fi
 
@@ -263,6 +280,9 @@ if [[ "${submission_int32_max_eq_compare}" == "ON" ]]; then
 fi
 if [[ "${submission_int32_ub_broadcast_flat}" == "ON" ]]; then
   submission_configuration+="-i32ubflat1"
+fi
+if [[ "${submission_int32_max_tile_elements}" != "0" ]]; then
+  submission_configuration+="-i32tile${submission_int32_max_tile_elements}"
 fi
 if [[ "${submission_fp32_dense_tile}" != "4096" ]]; then
   submission_configuration+="-f32tile${submission_fp32_dense_tile}"
