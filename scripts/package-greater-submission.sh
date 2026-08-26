@@ -186,10 +186,10 @@ if [[ "${submission_fp32_dense_tile}" != "4096" && \
   exit 2
 fi
 if [[ ! "${submission_int32_max_tile_elements}" =~ ^[0-9]+$ || \
-      "${submission_int32_max_tile_elements}" -gt 4096 || \
+      "${submission_int32_max_tile_elements}" -gt 8192 || \
       ( "${submission_int32_max_tile_elements}" -ne 0 && \
         $((submission_int32_max_tile_elements % 64)) -ne 0 ) ]]; then
-  echo "INT32 tile elements must be 0 or a 64-element-aligned value in [64, 4096]" >&2
+  echo "INT32 tile elements must be 0 or a 64-element-aligned value in [64, 8192]" >&2
   exit 2
 fi
 case_dir="$(realpath "${case_dir}")"

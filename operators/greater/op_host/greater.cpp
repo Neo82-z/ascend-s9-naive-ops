@@ -60,7 +60,9 @@ constexpr bool USE_INT32_ROW_BATCH = CONFIG_INT32_ROW_BATCH != 0;
 constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
 constexpr uint32_t INT32_TILE_CAP = CONFIG_INT32_TILE_CAP;
-constexpr uint32_t INT32_PRODUCTION_TILE_CAP = 2048;
+constexpr uint32_t INT32_BATCH_TILE_CANDIDATE = 2048;
+constexpr uint32_t INT32_BASE_TILE_CANDIDATE = 4096;
+constexpr uint32_t INT32_WIDE_TILE_CANDIDATE = 8192;
 constexpr uint32_t FP32_DENSE_TILE = CONFIG_FP32_DENSE_TILE;
 constexpr bool USE_MATERIALIZED_PERIOD = CONFIG_MATERIALIZED_PERIOD != 0;
 constexpr bool USE_CROSS_SCALAR_PERIOD = CONFIG_CROSS_SCALAR_PERIOD != 0;
@@ -1202,7 +1204,7 @@ void ConfigureInt32ReusedRowBatch(const TargetInfo &target, BroadcastTiling &til
 }
 
 struct Int32TileCost {
-    uint64_t sixStageChains = 0;
+    uint64_t exactVectorChains = 0;
     uint64_t mte2Calls = 0;
     uint64_t mte3Calls = 0;
 };
@@ -1279,7 +1281,7 @@ bool EstimateInt32TileCost(const BroadcastTiling &tiling, uint32_t blockDim,
     const uint64_t segmentCount = CeilDiv(
         tiling.runElements, tiling.tileElements);
     return MultiplyWithoutOverflow(
-               mte3CallsPerSegment, segmentCount, cost.sixStageChains) &&
+               mte3CallsPerSegment, segmentCount, cost.exactVectorChains) &&
         MultiplyWithoutOverflow(
                mte2CallsPerSegment, segmentCount, cost.mte2Calls) &&
         MultiplyWithoutOverflow(
@@ -1294,50 +1296,63 @@ uint32_t ChooseInt32ReusedTileElements(const LayoutIR &layout,
         !IsInt32OneSideReusedInnerRun(tiling, layout.dataType)) {
         return currentTileElements;
     }
-    if (INT32_TILE_CAP != 0) {
-        return std::min(currentTileElements, INT32_TILE_CAP);
+
+    // The compact Max/EQ chain makes an 8192-element single-row tile fit in
+    // 192 KiB (189440 B). Evaluate it together with the established 4096 and
+    // 2048 schedules. This targets small-batch multi-segment layouts: a wide
+    // tile wins only when segment removal offsets any lost row batching.
+    const uint32_t candidates[] = {
+        currentTileElements,
+        static_cast<uint32_t>(AlignUp(
+            std::min<uint64_t>(currentTileElements, INT32_BASE_TILE_CANDIDATE),
+            vectorElements)),
+        static_cast<uint32_t>(AlignUp(
+            std::min<uint64_t>(currentTileElements, INT32_BATCH_TILE_CANDIDATE),
+            vectorElements)),
+    };
+
+    uint32_t selectedTileElements = 0;
+    Int32TileCost selectedCost{};
+    for (uint32_t candidateTileElements : candidates) {
+        if (candidateTileElements == 0 ||
+            candidateTileElements == selectedTileElements) {
+            continue;
+        }
+
+        BroadcastTiling candidate = tiling;
+        candidate.tileElements = candidateTileElements;
+        const uint32_t candidateBlockDim =
+            ConfigureInnerRunMultiCoreTiling(target, candidate);
+        const uint32_t candidateBatchRows = ChooseInt32ReusedRowBatchRows(
+            candidate, candidateBlockDim, target.ubBytes);
+        if (EstimateInt32SingleBufferRowBatchUbBytes(
+                candidate, candidateBatchRows) > target.ubBytes) {
+            continue;
+        }
+
+        Int32TileCost candidateCost{};
+        if (!EstimateInt32TileCost(
+                candidate, candidateBlockDim, candidateBatchRows,
+                candidateCost)) {
+            continue;
+        }
+
+        const bool noWorse = selectedTileElements == 0 ||
+            (candidateCost.exactVectorChains <= selectedCost.exactVectorChains &&
+             candidateCost.mte2Calls <= selectedCost.mte2Calls &&
+             candidateCost.mte3Calls <= selectedCost.mte3Calls);
+        const bool strictlyBetter = selectedTileElements == 0 ||
+            candidateCost.exactVectorChains < selectedCost.exactVectorChains ||
+            candidateCost.mte2Calls < selectedCost.mte2Calls ||
+            candidateCost.mte3Calls < selectedCost.mte3Calls;
+        if (noWorse && strictlyBetter) {
+            selectedTileElements = candidateTileElements;
+            selectedCost = candidateCost;
+        }
     }
-
-    const uint32_t candidateTileElements = static_cast<uint32_t>(AlignUp(
-        std::min<uint64_t>(currentTileElements, INT32_PRODUCTION_TILE_CAP),
-        vectorElements));
-    if (candidateTileElements >= currentTileElements) {
-        return currentTileElements;
-    }
-
-    BroadcastTiling current = tiling;
-    current.tileElements = currentTileElements;
-    const uint32_t currentBlockDim = ConfigureInnerRunMultiCoreTiling(target, current);
-    const uint32_t currentBatchRows = ChooseInt32ReusedRowBatchRows(
-        current, currentBlockDim, target.ubBytes);
-
-    BroadcastTiling candidate = tiling;
-    candidate.tileElements = candidateTileElements;
-    const uint32_t candidateBlockDim = ConfigureInnerRunMultiCoreTiling(target, candidate);
-    const uint32_t candidateBatchRows = ChooseInt32ReusedRowBatchRows(
-        candidate, candidateBlockDim, target.ubBytes);
-
-    if (candidateBatchRows < 4 || candidateBatchRows <= currentBatchRows) {
-        return currentTileElements;
-    }
-
-    Int32TileCost currentCost{};
-    Int32TileCost candidateCost{};
-    if (!EstimateInt32TileCost(
-            current, currentBlockDim, currentBatchRows, currentCost) ||
-        !EstimateInt32TileCost(
-            candidate, candidateBlockDim, candidateBatchRows, candidateCost)) {
-        return currentTileElements;
-    }
-
-    // Count the actual core/period chunks and segment inflation. The shorter
-    // tile is accepted only when it strictly reduces Vector-chain and MTE3
-    // issue without creating an additional MTE2 transaction.
-    return candidateCost.sixStageChains < currentCost.sixStageChains &&
-            candidateCost.mte3Calls < currentCost.mte3Calls &&
-            candidateCost.mte2Calls <= currentCost.mte2Calls
-        ? candidateTileElements
-        : currentTileElements;
+    return selectedTileElements == 0
+        ? currentTileElements
+        : selectedTileElements;
 }
 
 void ConfigureScalarInnerRunOutputBatching(BroadcastTiling &tiling, ge::DataType dataType)
@@ -1482,12 +1497,23 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
     }
 
     const uint32_t vectorElements = VECTOR_BYTES / layout.typeSize;
-    // FP32 SAME_SHAPE 是本轮唯一的候选面：只扩大 key0 的单缓冲
-    // tile，其他 dtype/layout 仍使用原 16 KiB 输入块上限。
+    // FP32 SAME_SHAPE keeps its dense-tile override. Compact INT32 Max/EQ
+    // reused layouts may also evaluate a wider tile; all remaining
+    // dtype/layout combinations retain the 16 KiB input-block limit.
+    const bool useInt32AdaptiveReusedTile =
+        layout.pattern == BroadcastPattern::INNER_RUN &&
+        USE_INT32_ROW_BATCH && USE_INT32_MAX_EQ &&
+        USE_INT32_UB_BROADCAST &&
+        IsInt32OneSideReusedInnerRun(tiling, layout.dataType);
+    const uint32_t int32AdaptiveTileLimit = INT32_TILE_CAP == 0
+        ? INT32_WIDE_TILE_CANDIDATE
+        : INT32_TILE_CAP;
     const uint32_t maxTileElements =
         layout.dataType == ge::DT_FLOAT &&
             layout.pattern == BroadcastPattern::SAME_SHAPE
         ? FP32_DENSE_TILE
+        : useInt32AdaptiveReusedTile
+        ? int32AdaptiveTileLimit
         : MAX_INPUT_TILE_BYTES / layout.typeSize;
     // A tile may not cross an unaligned repeat or INNER_RUN run boundary.
     uint64_t logicalTileLength = std::min<uint64_t>(tiling.totalElements, maxTileElements);
