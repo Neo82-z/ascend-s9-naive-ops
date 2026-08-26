@@ -7,8 +7,8 @@
 #ifndef CONFIG_INT32_UB_BROADCAST
 #define CONFIG_INT32_UB_BROADCAST 0
 #endif
-#ifndef CONFIG_INT32_KEY9_COMPUTE_PROBE
-#define CONFIG_INT32_KEY9_COMPUTE_PROBE 0
+#ifndef CONFIG_INT32_9A_COMPUTE_PROBE
+#define CONFIG_INT32_9A_COMPUTE_PROBE 0
 #endif
 
 namespace device {
@@ -24,8 +24,8 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
-constexpr bool REPEAT_INT32_KEY9_COMPUTE = CONFIG_INT32_KEY9_COMPUTE_PROBE != 0;
-constexpr uint32_t INT32_KEY9_COMPUTE_REPEATS = 50;
+constexpr bool REPEAT_INT32_9A_COMPUTE = CONFIG_INT32_9A_COMPUTE_PROBE != 0;
+constexpr uint32_t INT32_9A_COMPUTE_REPEATS = 50;
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -95,8 +95,6 @@ struct PolicySpec {
     static constexpr LoaderKind LOADER = Loader;
     static constexpr OperandSide SIDE = Side;
     static constexpr PipelineKind PIPELINE = Pipeline;
-    static constexpr bool IS_BASE_INNER_RUN =
-        Mainloop == MainloopKind::INNER_RUN && Pipeline == PipelineKind::NONE;
     static constexpr bool IS_MATERIALIZED_PERIOD = Mainloop == MainloopKind::MATERIALIZED_PERIOD;
     static constexpr bool IS_PADDED_MATERIALIZED_PERIOD = PaddedRows;
     static constexpr bool IS_CROSS_SCALAR_PERIOD = Mainloop == MainloopKind::CROSS_SCALAR_PERIOD;
@@ -1216,7 +1214,7 @@ private:
 
 // Vector owner：管理 Compare/Cast/Select 的全部 TBuf，并封装五 dtype 的
 // 数值语义。它不做 GM 寻址，也不拥有输入或输出 queue。
-template <typename T, bool AmplifyExactInt32 = false>
+template <typename T>
 class CompareCompute {
     using Policy = ComparePolicy<T>;
     using ComputeType = typename Policy::ComputeType;
@@ -1270,6 +1268,7 @@ public:
         }
     }
 
+    template <bool AmplifyExactInt32 = false>
     __aicore__ inline void CompareInputs(
         AscendC::LocalTensor<T> selfLocal,
         AscendC::LocalTensor<T> otherLocal,
@@ -1282,7 +1281,7 @@ public:
                 // Diagnostic census: the inputs and output stay in UB, so
                 // only the exact Vector chain is issued another 49 times.
                 // MTE2, queue ownership and MTE3 remain unchanged.
-                for (uint32_t repeat = 1; repeat < INT32_KEY9_COMPUTE_REPEATS; ++repeat) {
+                for (uint32_t repeat = 1; repeat < INT32_9A_COMPUTE_REPEATS; ++repeat) {
                     ComputeExactInt32Vector(selfLocal, otherLocal, outputLocal, computeLength);
                 }
             }
@@ -2000,8 +1999,22 @@ public:
             if constexpr (Materialize == MaterializeKind::REUSED_ROWS) {
                 AscendC::LocalTensor<T> materializedReused =
                     materializer.BroadcastRows(reusedLocal, currentRows, tileElements);
-                ComputeLoadedInputsOrderedTo<ReusedSide>(
-                    materializedReused, changingLocal, outputLocal, currentRows * tileElements);
+                if constexpr (REPEAT_INT32_9A_COMPUTE && ReusedSide == OperandSide::SELF) {
+                    if (innerRunMetadata.runElements <= 256 &&
+                        innerRunMetadata.segmentCount == 1 &&
+                        innerRunMetadata.batchRows >= 8 &&
+                        innerRunMetadata.otherMode == INNER_RUN_CONTIGUOUS &&
+                        innerRunMetadata.otherRowStep != 0) {
+                        ComputeLoadedInputsOrderedTo<ReusedSide, true>(
+                            materializedReused, changingLocal, outputLocal, currentRows * tileElements);
+                    } else {
+                        ComputeLoadedInputsOrderedTo<ReusedSide>(
+                            materializedReused, changingLocal, outputLocal, currentRows * tileElements);
+                    }
+                } else {
+                    ComputeLoadedInputsOrderedTo<ReusedSide>(
+                        materializedReused, changingLocal, outputLocal, currentRows * tileElements);
+                }
             } else {
                 for (uint32_t row = 0; row < currentRows; ++row) {
                     ComputeLoadedInputsOrderedTo<ReusedSide>(
@@ -2152,7 +2165,7 @@ public:
     }
 
 private:
-    template <OperandSide FirstSide>
+    template <OperandSide FirstSide, bool AmplifyExactInt32 = false>
     __aicore__ inline void ComputeLoadedInputsOrderedTo(
         AscendC::LocalTensor<T> firstLocal,
         AscendC::LocalTensor<T> secondLocal,
@@ -2160,9 +2173,11 @@ private:
         uint32_t computeLength)
     {
         if constexpr (FirstSide == OperandSide::SELF) {
-            compute.CompareInputs(firstLocal, secondLocal, outputLocal, computeLength);
+            compute.template CompareInputs<AmplifyExactInt32>(
+                firstLocal, secondLocal, outputLocal, computeLength);
         } else {
-            compute.CompareInputs(secondLocal, firstLocal, outputLocal, computeLength);
+            compute.template CompareInputs<AmplifyExactInt32>(
+                secondLocal, firstLocal, outputLocal, computeLength);
         }
     }
 
@@ -2341,7 +2356,7 @@ private:
     AscendC::TPipe pipe;
     InputTileIterator<T, Queues::SELF_DEPTH, Queues::OTHER_DEPTH>
         inputTransport;
-    CompareCompute<T, REPEAT_INT32_KEY9_COMPUTE && Policy::IS_BASE_INNER_RUN> compute;
+    CompareCompute<T> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     OutputEpilogue<Queues::OUTPUT_DEPTH> outputTransport;
     AscendC::TBuf<AscendC::TPosition::VECCALC>

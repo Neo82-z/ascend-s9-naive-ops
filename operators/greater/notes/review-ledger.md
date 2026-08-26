@@ -1071,6 +1071,23 @@ batch/period；若整个 key9 仍不动，则离开 key9 检查 INT32 dense/GENE
 dtype。此前相同源码包两次五 case 全部 Run failed、随后同阶段提交又正常出分的
 记录按 OJ 判题链异常处理，不纳入性能归因。
 
+粗粒度 key9 compute census 在 B4 correctness 阶段被否决，未提交 OJ。把所有
+INT32 逻辑 key9 的 exact chain 重复 50 次后，`(40,30,4097)` medium reuse
+出现 9891 个 mismatch；增加 `PIPE_V` barrier 仍不能修复。因此重复同一 UB
+compute 不能仅凭逻辑 key9 视为安全，原因也不能简化成 Vector 指令乱序。commit
+`f009fe2` 只保留为失败实验身份，禁止用于打包。探针重新收紧到 Host 已证明的
+9A leaf：reused-self、changing other contiguous 且变化、`runElements<=256`、
+单 segment、`batchRows>=8`，并且仍只重复 Vector exact chain，不重复 transport。
+
+精确 9A 版本的 B4 单 launch profile 与 correctness 校准通过：short reused-self
+从 `126.423 us` 增至 `1175.283 us`（`9.30x`），Vector 从 `36.422 us` 增至
+`1045.638 us`；short reused-other 为 `126.203 -> 126.083 us`，medium
+reused-self 为 `51.761 -> 52.321 us`，long reused-self 为
+`51.821 -> 52.601 us`，FP16 key17 control 为 `104.262 -> 106.742 us`。
+四个关键 INT32 shape correctness 均通过。这证明 50 次 Vector 计算未被 compiler
+消除，且当前谓词能隔离目标方向；正式 OJ 仍待执行，阴性结果只能判定该 9A leaf
+未覆盖或占比很小，不能继续外推整个 key9。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
