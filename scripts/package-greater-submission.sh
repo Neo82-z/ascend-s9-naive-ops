@@ -24,6 +24,7 @@ submission_int32_ub_broadcast_flat="${ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT:
 # override, but hidden-case OJ acceptance rejected that production selector.
 # A submission therefore pins the last accepted 4096-element schedule.
 submission_int32_max_tile_elements="${ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS:-4096}"
+submission_int32_tile2048_probe="${ASCEND_S9_GREATER_INT32_TILE2048_PROBE:-OFF}"
 submission_fp32_dense_tile="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
 submission_work_root="${ASCEND_S9_SUBMISSION_WORK_ROOT:-${TMPDIR:-/tmp}}"
 
@@ -192,6 +193,19 @@ if [[ ! "${submission_int32_max_tile_elements}" =~ ^[0-9]+$ || \
   echo "INT32 tile elements must be 0 or a 64-element-aligned value in [64, 4096]" >&2
   exit 2
 fi
+if [[ "${submission_int32_tile2048_probe}" != "ON" && \
+      "${submission_int32_tile2048_probe}" != "OFF" ]]; then
+  echo "ASCEND_S9_GREATER_INT32_TILE2048_PROBE must be ON or OFF" >&2
+  exit 2
+fi
+if [[ "${submission_int32_tile2048_probe}" == "ON" && \
+      ( "${submission_int32_max_tile_elements}" != "0" || \
+        "${submission_int32_reused_row_batch}" != "ON" || \
+        "${submission_int32_max_eq_compare}" != "ON" || \
+        "${submission_int32_ub_broadcast_flat}" != "ON" ) ]]; then
+  echo "INT32 tile-2048 OJ probe requires the strict selector and all INT32 fast paths" >&2
+  exit 2
+fi
 
 case_dir="$(realpath "${case_dir}")"
 mkdir -p "${destination_root}"
@@ -252,6 +266,7 @@ echo "submission_int32_reused_row_batch=${submission_int32_reused_row_batch}"
 echo "submission_int32_max_eq_compare=${submission_int32_max_eq_compare}"
 echo "submission_int32_ub_broadcast_flat=${submission_int32_ub_broadcast_flat}"
 echo "submission_int32_max_tile_elements=${submission_int32_max_tile_elements}"
+echo "submission_int32_tile2048_probe=${submission_int32_tile2048_probe}"
 echo "submission_fp32_dense_tile=${submission_fp32_dense_tile}"
 echo "isolated_worktree=${clean_repo}"
 
@@ -284,6 +299,9 @@ fi
 if [[ "${submission_int32_max_tile_elements}" != "0" ]]; then
   submission_configuration+="-i32tile${submission_int32_max_tile_elements}"
 fi
+if [[ "${submission_int32_tile2048_probe}" == "ON" ]]; then
+  submission_configuration+="-i32tile2048probe1"
+fi
 if [[ "${submission_fp32_dense_tile}" != "4096" ]]; then
   submission_configuration+="-f32tile${submission_fp32_dense_tile}"
 fi
@@ -298,6 +316,7 @@ fi
   ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE="${submission_int32_max_eq_compare}" \
   ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT="${submission_int32_ub_broadcast_flat}" \
   ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS="${submission_int32_max_tile_elements}" \
+  ASCEND_S9_GREATER_INT32_TILE2048_PROBE="${submission_int32_tile2048_probe}" \
   ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS="${submission_fp32_dense_tile}" \
     ./scripts/build-greater-experiment.sh 0 8 ON ON ON
 ) 2>&1 | tee "${build_log}"
@@ -346,6 +365,9 @@ grep -Eq \
   "^ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS:[^=]+=${submission_int32_max_tile_elements}$" \
   "${cache}"
 grep -Eq \
+  "^ASCEND_S9_GREATER_INT32_TILE2048_PROBE:[^=]+=${submission_int32_tile2048_probe}$" \
+  "${cache}"
+grep -Eq \
   "^ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:[^=]+=${submission_fp32_dense_tile}$" \
   "${cache}"
 grep -Fx "commit=${resolved_commit}" "${build_evidence}/build-identity.txt"
@@ -364,6 +386,8 @@ grep -Fx "int32_max_eq_compare=${submission_int32_max_eq_compare}" \
 grep -Fx "int32_ub_broadcast_flat=${submission_int32_ub_broadcast_flat}" \
   "${build_evidence}/build-identity.txt"
 grep -Fx "int32_max_tile_elements=${submission_int32_max_tile_elements}" \
+  "${build_evidence}/build-identity.txt"
+grep -Fx "int32_tile2048_probe=${submission_int32_tile2048_probe}" \
   "${build_evidence}/build-identity.txt"
 grep -Fx "fp32_dense_tile_elements=${submission_fp32_dense_tile}" \
   "${build_evidence}/build-identity.txt"
@@ -646,6 +670,7 @@ int32_reused_row_batch=${submission_int32_reused_row_batch}
 int32_max_eq_compare=${submission_int32_max_eq_compare}
 int32_ub_broadcast_flat=${submission_int32_ub_broadcast_flat}
 int32_max_tile_elements=${submission_int32_max_tile_elements}
+int32_tile2048_probe=${submission_int32_tile2048_probe}
 fp32_dense_tile_elements=${submission_fp32_dense_tile}
 correctness=${correctness_summary}
 official_total_us=${official_total_us}

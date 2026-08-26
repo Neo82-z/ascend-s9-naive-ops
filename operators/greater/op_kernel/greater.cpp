@@ -7,6 +7,9 @@
 #ifndef CONFIG_INT32_UB_BROADCAST
 #define CONFIG_INT32_UB_BROADCAST 0
 #endif
+#ifndef CONFIG_INT32_TILE2048_PROBE
+#define CONFIG_INT32_TILE2048_PROBE 0
+#endif
 
 namespace device {
 
@@ -21,6 +24,7 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
+constexpr bool REPEAT_INT32_TILE2048 = CONFIG_INT32_TILE2048_PROBE != 0;
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -1895,6 +1899,14 @@ public:
             if (innerRunMetadata.batchRows > 1) {
                 if constexpr (USE_INT32_UB_BROADCAST) {
                     ProcessSingleBufferedReusedRows<ReusedSide, MaterializeKind::REUSED_ROWS>(tile);
+                    // Diagnostic only: preserve routing and amplify the exact strict-planner leaf.
+                    if constexpr (REPEAT_INT32_TILE2048 && ReusedSide == OperandSide::SELF) {
+                        if (tileElements == 2048 && innerRunMetadata.batchRows >= 4 &&
+                            innerRunMetadata.otherMode == INNER_RUN_CONTIGUOUS &&
+                            innerRunMetadata.otherRowStep != 0) {
+                            ProcessSingleBufferedReusedRows<ReusedSide, MaterializeKind::REUSED_ROWS>(tile);
+                        }
+                    }
                 } else {
                     ProcessSingleBufferedReusedRows<ReusedSide, MaterializeKind::NONE>(tile);
                 }
