@@ -61,8 +61,10 @@ constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
 constexpr uint32_t INT32_TILE_CAP = CONFIG_INT32_TILE_CAP;
 constexpr uint32_t INT32_BATCH_TILE_CANDIDATE = 2048;
+constexpr uint32_t INT32_FOUR_ROW_TILE_CANDIDATE = 2560;
 constexpr uint32_t INT32_BASE_TILE_CANDIDATE = 4096;
-constexpr uint32_t INT32_WIDE_TILE_CANDIDATE = 8192;
+constexpr uint32_t INT32_TWO_ROW_TILE_CANDIDATE = 4864;
+constexpr uint32_t INT32_WIDE_TILE_CANDIDATE = 10752;
 constexpr uint32_t FP32_DENSE_TILE = CONFIG_FP32_DENSE_TILE;
 constexpr bool USE_MATERIALIZED_PERIOD = CONFIG_MATERIALIZED_PERIOD != 0;
 constexpr bool USE_CROSS_SCALAR_PERIOD = CONFIG_CROSS_SCALAR_PERIOD != 0;
@@ -1303,14 +1305,24 @@ uint32_t ChooseInt32ReusedTileElements(const LayoutIR &layout,
         return currentTileElements;
     }
 
-    // The compact Max/EQ chain makes an 8192-element single-row tile fit in
-    // 192 KiB (189440 B). Evaluate it together with the established 4096 and
-    // 2048 schedules. This targets small-batch multi-segment layouts: a wide
-    // tile wins only when segment removal offsets any lost row batching.
+    // The compact Max/EQ chain and scalar-one materialization open three UB
+    // tiers with about 10 KiB headroom on a 192 KiB AIV: 10752 elements for a
+    // direct single row, 4864 for a two-row flat batch and 2560 for roughly
+    // four rows. Evaluate them together with the established 4096/2048
+    // schedules. A wider tile wins only when segment removal offsets any lost
+    // row batching in the exact Vector/MTE issue model.
     const uint32_t candidates[] = {
         currentTileElements,
         static_cast<uint32_t>(AlignUp(
+            std::min<uint64_t>(
+                currentTileElements, INT32_TWO_ROW_TILE_CANDIDATE),
+            vectorElements)),
+        static_cast<uint32_t>(AlignUp(
             std::min<uint64_t>(currentTileElements, INT32_BASE_TILE_CANDIDATE),
+            vectorElements)),
+        static_cast<uint32_t>(AlignUp(
+            std::min<uint64_t>(
+                currentTileElements, INT32_FOUR_ROW_TILE_CANDIDATE),
             vectorElements)),
         static_cast<uint32_t>(AlignUp(
             std::min<uint64_t>(currentTileElements, INT32_BATCH_TILE_CANDIDATE),

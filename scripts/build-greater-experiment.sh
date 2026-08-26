@@ -79,10 +79,10 @@ if [[ "${fp32_dense_tile_elements}" != "4096" && \
   echo "ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS must be 4096 or 8192" >&2
   exit 2
 fi
-if [[ "${int32_max_tile_elements}" -gt 8192 || \
+if [[ "${int32_max_tile_elements}" -gt 10752 || \
       ( "${int32_max_tile_elements}" -ne 0 && \
         $((int32_max_tile_elements % 64)) -ne 0 ) ]]; then
-  echo "ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS must be 0 or a 64-element-aligned value in [64, 8192]" >&2
+  echo "ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS must be 0 or a 64-element-aligned value in [64, 10752]" >&2
   exit 2
 fi
 if [[ "${int32_max_tile_elements}" != "0" && \
