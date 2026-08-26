@@ -14,11 +14,15 @@ official_cases="auto"
 keep_worktree=0
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 submission_save_kernel_temps="${ASCEND_S9_SUBMISSION_SAVE_KERNEL_TEMPS:-OFF}"
-submission_int32_reused_row_batch="${ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH:-OFF}"
-submission_int32_max_eq_compare="${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:-OFF}"
-submission_int32_ub_broadcast_flat="${ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT:-OFF}"
+# These three switches are the audited production configuration. Experiments
+# may still override them through the environment, but a clean submission must
+# not silently fall back to the pre-optimization INT32 path.
+submission_int32_reused_row_batch="${ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH:-ON}"
+submission_int32_max_eq_compare="${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:-ON}"
+submission_int32_ub_broadcast_flat="${ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT:-ON}"
 submission_int32_max_tile_elements=0
 submission_fp32_dense_tile="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
+submission_work_root="${ASCEND_S9_SUBMISSION_WORK_ROOT:-${TMPDIR:-/tmp}}"
 
 # The official runner starts msprof during the package acceptance check.  On
 # CANN 8.5, msprof's storage limit must be at least 200 MB.  Keep enough
@@ -57,6 +61,9 @@ Options:
   --official-cases SPEC
                      official runner cases: auto or comma-separated numbers
                      (default: auto-detect cases in test_op.py)
+  --expected-soc SOC physical SoC identity required by the device gate
+                     (for example: Ascend910B4)
+  --work-root DIR    isolated build work root (default: $TMPDIR or /tmp)
   --keep-worktree    preserve the isolated worktree after success
   -h, --help         show this help
 EOF
@@ -78,6 +85,14 @@ while [[ $# -gt 0 ]]; do
       ;;
     --official-cases)
       official_cases="${2:-}"
+      shift 2
+      ;;
+    --expected-soc)
+      expected_physical_soc="${2:-}"
+      shift 2
+      ;;
+    --work-root)
+      submission_work_root="${2:-}"
       shift 2
       ;;
     --keep-worktree)
@@ -174,7 +189,7 @@ short_commit="$(
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 run_id="${timestamp}-p$$"
 
-work_base="${ASCEND_S9_SUBMISSION_WORK_ROOT:-${TMPDIR:-/tmp}}"
+work_base="${submission_work_root}"
 if [[ ! -d "${work_base}" || ! -w "${work_base}" ]]; then
   echo "submission work root is not a writable directory: ${work_base}" >&2
   exit 1
