@@ -1097,6 +1097,29 @@ reused-self 为 `51.761 -> 52.321 us`，long reused-self 为
 构建。下一阶段只研究对所有 INT32 exact shape 都成立的计算 lowering，候选必须
 先在独立 micro-probe 证明语义与 Vector 指令收益，再进入 Greater 主路径。
 
+第 57 次 OJ 使用 commit `3f2eb48` 的 9B route-delay 包，结果为
+`5.280/465.804/58.760/79.128/204.092 us`，总计 `813.064 us`。相对最近两次
+无探针 Case2 的 `445.896 us` 和 `443.360 us`，分别增加 `19.908 us` 和
+`22.444 us`；B4 上同一 1000 cycle-counter-unit selector 对非 9A key9 的校准
+增量为 `18.58--21.24 us`。其余四个 OJ case 仅有约 `-0.7--+2.1 us` 波动，
+因此这是一次干净的 Case2 命中，而不是全局频率或 runner 漂移。提交 ZIP 为
+`greater-20260826T163045Z-3f2eb48cc557.zip`，SHA-256 为
+`3ddcfa6a35bf62b2e3bea32ead6470c2ede16ea76b598f3878410600b1b83005`。
+
+结合此前已经隔离的 operand 身份，隐藏 Case2 现在可高置信度描述为：INT32
+logical key9、reused-self、other contiguous 且 `otherRowStep != 0`，并处在 9A
+补集，即 `runElements <= 256`、`segmentCount == 1`、`batchRows >= 8` 三项中
+至少一项不成立。9A 阴性与 9B 阳性共同说明错误在于过早把 reused-self 收窄为
+short leaf，而不是 key9/reused-self 总方向错误。到此终止 key9 的 OJ 路由染色，
+不再拆 medium、long 或 scalar 子类；`3f2eb48` 及 9B delay 只保留为诊断证据，
+生产基线继续使用已移除 9A/9B probe 的 `ffe6010`。
+
+下一阶段只提交真实性能优化，覆盖完整的非 9A reused-self 区域。优先顺序为：
+先减少 INT32 Max/EQ flat compute 的有效 Vector chain，再处理多 segment/小 batch
+下的重复 chain，最后处理每 segment 的 MTE/queue 固定开销。第一个 micro-probe
+验证 `a > b <=> max(a, b) != b` 的单 EQ mask lowering，以极值、跨符号、相等值
+和随机 INT32 正确性为前置门槛；没有公开 B4 Vector/Task 收益就不得提交 OJ。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
