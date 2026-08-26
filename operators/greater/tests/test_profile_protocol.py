@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from profile_protocol import (
     run_sampled_launches,
+    run_task_event_samples,
     run_timed_launches,
     run_validated_single_launch,
     run_validated_timed_launches,
@@ -93,6 +94,40 @@ class ProfileProtocolTest(unittest.TestCase):
                 "synchronize",
                 "launch",
                 "synchronize",
+            ],
+        )
+
+    def test_event_protocol_excludes_precondition_from_timed_interval(self) -> None:
+        events: list[str] = []
+
+        class Event:
+            def __init__(self) -> None:
+                self.position = -1
+
+            def record(self) -> None:
+                self.position = len(events)
+                events.append("record")
+
+            def elapsed_time(self, end_event: "Event") -> float:
+                return float(end_event.position - self.position)
+
+        result, samples = run_task_event_samples(
+            lambda: events.append("greater") or 7,
+            lambda: events.append("synchronize"),
+            Event,
+            warmup=1,
+            iterations=2,
+            precondition=lambda: events.append("mul") or object(),
+        )
+
+        self.assertEqual(result, 7)
+        self.assertEqual(samples, [2000.0, 2000.0])
+        self.assertEqual(
+            events,
+            [
+                "mul", "greater", "synchronize",
+                "mul", "record", "greater", "record", "synchronize",
+                "mul", "record", "greater", "record", "synchronize",
             ],
         )
 

@@ -19,7 +19,7 @@ profile_protocol="greater-msprof-single-launch-v2"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--suite smoke|case2|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|materialized-period|cross-scalar-period]" \
+  echo "usage: $0 --case-dir PATH [--suite smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|materialized-period|cross-scalar-period]" \
     >&2
 }
 
@@ -68,7 +68,7 @@ if [[ -z "${expected_physical_soc}" ]]; then
   exit 2
 fi
 case "${profile_suite}" in
-  smoke|case2|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|materialized-period|cross-scalar-period) ;;
+  smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|materialized-period|cross-scalar-period) ;;
   *)
     usage
     exit 2
@@ -345,6 +345,12 @@ python3 "${repo_root}/scripts/capture_ascend_identity.py" \
 # shellcheck disable=SC1091
 source "${profile_root}/device-identity.env"
 
+capability_json="${profile_root}/device-capabilities.json"
+python3 "${repo_root}/scripts/capture-ascend-capabilities.py" \
+  --output "${capability_json}" \
+  --device-id "${ASCEND_S9_CAPTURED_DEVICE_ID}" \
+  --expected-soc "${ASCEND_S9_CAPTURED_PHYSICAL_SOC}"
+
 python3 - \
     "${ASCEND_S9_BUILD_DEVICE_IDENTITY}" \
     "${ASCEND_S9_CAPTURED_IDENTITY_JSON}" <<'PY'
@@ -471,6 +477,17 @@ specs=(
 if [[ "${profile_suite}" == "smoke" ]]; then
   specs=(
     "fp16-profile-gate-smoke|two-sided-40x3072|float16"
+  )
+elif [[ "${profile_suite}" == "case2-attribution" ]]; then
+  mapfile -t specs < <(python3 - "${repo_root}" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from operators.greater.case2_attribution import CASE2_ATTRIBUTION_PROBES
+
+for probe in CASE2_ATTRIBUTION_PROBES:
+    print(f"{probe.label}|{probe.case}|{probe.dtype}")
+PY
   )
 elif [[ "${profile_suite}" == "fp32-dense" ]]; then
   # Case5 is confirmed as FP32 key0. These controls separate launch/tail,
@@ -1291,6 +1308,7 @@ manifest = {
         "raw_summary": Path(raw_summary).name,
         "median_summary": Path(median_summary).name,
         "profile_identity": "profile-identity.txt",
+        "device_capabilities": "device-capabilities.json",
     },
 }
 for key, relative_path in {
@@ -1300,6 +1318,7 @@ for key, relative_path in {
     "build_device_identity_sha256": manifest["build_provenance"]["device_identity"],
     "installed_file_hashes_sha256": manifest["build_provenance"]["installed_file_hashes"],
     "profile_identity_sha256": manifest["artifacts"]["profile_identity"],
+    "device_capabilities_sha256": manifest["artifacts"]["device_capabilities"],
 }.items():
     manifest.setdefault("sha256", {})[key] = hashlib.sha256(
         (Path(root) / relative_path).read_bytes()

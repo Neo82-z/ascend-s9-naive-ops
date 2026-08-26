@@ -4,6 +4,16 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from typing import Protocol, TypeVar
+
+
+Result = TypeVar("Result")
+
+
+class TimingEvent(Protocol):
+    def record(self) -> None: ...
+
+    def elapsed_time(self, end_event: "TimingEvent") -> float: ...
 
 
 def run_validated_single_launch(
@@ -85,3 +95,43 @@ def run_sampled_launches(
         synchronize()
         samples.append((time.perf_counter_ns() - start_ns) / 1_000.0)
     return samples
+
+
+def run_task_event_samples(
+    operation: Callable[[], Result],
+    synchronize: Callable[[], None],
+    event_factory: Callable[[], TimingEvent],
+    warmup: int,
+    iterations: int,
+    precondition: Callable[[], object] | None = None,
+) -> tuple[Result, list[float]]:
+    """Measure only the operation between device events.
+
+    ``precondition`` is enqueued before the start event. Its result stays live
+    through synchronization, so a preceding Mul can establish a repeatable
+    cache state without entering the measured interval.
+    """
+
+    if warmup < 0 or iterations <= 0:
+        raise ValueError("warmup must be >= 0 and iterations must be > 0")
+
+    result: Result | None = None
+    for _ in range(warmup):
+        cache_guard = precondition() if precondition else None
+        result = operation()
+        del cache_guard
+    synchronize()
+
+    samples = []
+    for _ in range(iterations):
+        cache_guard = precondition() if precondition else None
+        start, end = event_factory(), event_factory()
+        start.record()
+        result = operation()
+        end.record()
+        synchronize()
+        samples.append(start.elapsed_time(end) * 1_000.0)
+        del cache_guard
+    if result is None:
+        raise AssertionError("event protocol produced no result")
+    return result, samples

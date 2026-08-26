@@ -15,6 +15,7 @@ import importlib.metadata
 import json
 import math
 import os
+import statistics
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,8 +23,11 @@ from pathlib import Path
 import torch
 import torch_npu  # registers the NPU backend and supplies runtime version
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from case2_attribution import CASE2_ATTRIBUTION_PROBES  # noqa: E402
 from profile_protocol import (
     run_sampled_launches,
+    run_task_event_samples,
     run_validated_single_launch,
     run_validated_timed_launches,
 )
@@ -407,7 +411,13 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--case",
-        choices=(*CASES, "all", "case2-diagnostic", "pipeline-diagnostic"),
+        choices=(
+            *CASES,
+            "all",
+            "case2-diagnostic",
+            "pipeline-diagnostic",
+            "case2-attribution",
+        ),
         default="same-2024x3000",
     )
     parser.add_argument(
@@ -430,6 +440,18 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="emit synchronized per-launch wall samples in one steady process",
     )
+    parser.add_argument(
+        "--task-event-samples",
+        action="store_true",
+        help="measure Greater-only device event time for every launch",
+    )
+    parser.add_argument(
+        "--cache-state",
+        choices=("greater-only", "mul-precondition", "both"),
+        default="greater-only",
+        help="enqueue no precondition or one broadcast Mul before Greater",
+    )
+    parser.add_argument("--jsonl-output", type=Path)
     return parser.parse_args()
 
 
@@ -441,12 +463,19 @@ def run_case(
     iterations: int,
     single_launch_profile: bool = False,
     sample_each_launch: bool = False,
+    task_event_samples: bool = False,
+    cache_state: str = "greater-only",
+    probe_label: str | None = None,
 ):
     self_cpu = make_tensor(case.self_shape, dtype, seed=17)
     other_cpu = make_tensor(case.other_shape, dtype, seed=29)
     expected = torch.gt(self_cpu, other_cpu)
     self_npu = self_cpu.npu()
     other_npu = other_cpu.npu()
+
+    precondition = None
+    if cache_state == "mul-precondition":
+        precondition = lambda: torch.mul(self_npu, other_npu)
 
     def validate(actual_npu) -> None:
         actual = actual_npu.cpu()
@@ -457,6 +486,7 @@ def run_case(
             )
 
     wall_samples_us = None
+    task_samples_us = None
     if single_launch_profile:
         actual_npu, elapsed_us = run_validated_single_launch(
             lambda: custom_ops_lib.custom_op(self_npu, other_npu),
@@ -466,6 +496,23 @@ def run_case(
         reported_warmup = 0
         reported_iterations = 1
         profile_scope = "single-launch"
+    elif task_event_samples:
+        validation_result = custom_ops_lib.custom_op(self_npu, other_npu)
+        torch.npu.synchronize()
+        validate(validation_result)
+        actual_npu, task_samples_us = run_task_event_samples(
+            lambda: custom_ops_lib.custom_op(self_npu, other_npu),
+            torch.npu.synchronize,
+            lambda: torch.npu.Event(enable_timing=True),
+            warmup,
+            iterations,
+            precondition,
+        )
+        validate(actual_npu)
+        elapsed_us = sum(task_samples_us)
+        reported_warmup = warmup
+        reported_iterations = iterations
+        profile_scope = "task-event-samples"
     elif sample_each_launch:
         actual_npu = custom_ops_lib.custom_op(self_npu, other_npu)
         torch.npu.synchronize()
@@ -493,14 +540,25 @@ def run_case(
         profile_scope = "none"
 
     output_elements = math.prod(actual_npu.shape)
+    task_median_us = (
+        statistics.median(task_samples_us) if task_samples_us else None
+    )
+    task_mad_us = (
+        statistics.median(abs(value - task_median_us) for value in task_samples_us)
+        if task_samples_us else None
+    )
     print(
+        f"probe_label={probe_label or case.name} "
         f"case={case.name} self_shape={case.self_shape} "
         f"other_shape={case.other_shape} dtype={dtype} "
         f"expected_path={case.expected_path} "
         f"output_elements={output_elements} "
+        f"cache_state={cache_state} "
         f"warmup={reported_warmup} iterations={reported_iterations} "
         f"profile_scope={profile_scope} profile_range=none "
         f"batched_wall_mean_us={elapsed_us / reported_iterations:.6f} "
+        f"task_event_median_us={task_median_us if task_median_us is not None else 'NA'} "
+        f"task_event_mad_us={task_mad_us if task_mad_us is not None else 'NA'} "
         "accuracy=pass"
     )
     if wall_samples_us is not None:
@@ -508,6 +566,28 @@ def run_case(
             "wall_samples_us="
             + json.dumps(wall_samples_us, separators=(",", ":"))
         )
+    if task_samples_us is not None:
+        print(
+            "task_event_samples_us="
+            + json.dumps(task_samples_us, separators=(",", ":"))
+        )
+    return {
+        "probe_label": probe_label or case.name,
+        "case": case.name,
+        "self_shape": list(case.self_shape),
+        "other_shape": list(case.other_shape),
+        "dtype": str(dtype).removeprefix("torch."),
+        "cache_state": cache_state,
+        "warmup": reported_warmup,
+        "iterations": reported_iterations,
+        "profile_scope": profile_scope,
+        "output_elements": output_elements,
+        "task_event_median_us": task_median_us,
+        "task_event_mad_us": task_mad_us,
+        "task_event_samples_us": task_samples_us,
+        "wall_mean_us": elapsed_us / reported_iterations,
+        "accuracy": "pass",
+    }
 
 
 def main() -> int:
@@ -522,6 +602,12 @@ def main() -> int:
         raise ValueError(
             "--single-launch-profile and --sample-each-launch are mutually exclusive"
         )
+    if args.task_event_samples and (
+        args.single_launch_profile or args.sample_each_launch
+    ):
+        raise ValueError("task event sampling is mutually exclusive with other protocols")
+    if args.cache_state != "greater-only" and not args.task_event_samples:
+        raise ValueError("Mul cache preconditioning requires --task-event-samples")
 
     custom_opapi = load_custom_opapi()
     custom_ops_lib = load_case_extension()
@@ -550,6 +636,7 @@ def main() -> int:
         + json.dumps(runtime_identity, separators=(",", ":"), sort_keys=True)
     )
 
+    attribution = args.case == "case2-attribution"
     if args.case == "all":
         selected_cases = tuple(CASES.values())
     elif args.case == "case2-diagnostic":
@@ -558,17 +645,36 @@ def main() -> int:
         selected_cases = tuple(
             CASES[name] for name in PIPELINE_DIAGNOSTIC_CASES
         )
+    elif args.case == "case2-attribution":
+        selected_cases = ()
     else:
         selected_cases = (CASES[args.case],)
 
-    selected_dtypes = (
-        ("float16", "int32")
-        if args.dtype == "case2-diagnostic"
-        else (args.dtype,)
+    if attribution:
+        tasks = tuple(
+            (CASES[probe.case], probe.dtype, probe.label)
+            for probe in CASE2_ATTRIBUTION_PROBES
+        )
+    else:
+        selected_dtypes = (
+            ("float16", "int32")
+            if args.dtype == "case2-diagnostic"
+            else (args.dtype,)
+        )
+        tasks = tuple(
+            (case, dtype_name, None)
+            for dtype_name in selected_dtypes
+            for case in selected_cases
+        )
+    cache_states = (
+        ("greater-only", "mul-precondition")
+        if args.cache_state == "both"
+        else (args.cache_state,)
     )
-    for dtype_name in selected_dtypes:
-        for case in selected_cases:
-            run_case(
+    records = []
+    for cache_state in cache_states:
+        for case, dtype_name, probe_label in tasks:
+            records.append(run_case(
                 custom_ops_lib,
                 case,
                 DTYPES[dtype_name],
@@ -576,7 +682,16 @@ def main() -> int:
                 args.iterations,
                 args.single_launch_profile,
                 args.sample_each_launch,
-            )
+                args.task_event_samples,
+                cache_state,
+                probe_label,
+            ))
+    if args.jsonl_output:
+        args.jsonl_output.parent.mkdir(parents=True, exist_ok=True)
+        args.jsonl_output.write_text(
+            "".join(json.dumps(record, sort_keys=True) + "\n" for record in records),
+            encoding="utf-8",
+        )
     return 0
 
 
