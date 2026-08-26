@@ -164,3 +164,24 @@ transport or the established INT32 executor.
 Production submission packaging therefore pins `4096` again. Passing `0`
 remains an explicit experiment for the calibrated selector; it is not a
 submission default until a hidden-compatible legality condition is found.
+
+## Strict cost gate follow-up
+
+The first selector considered only whether shortening the tile increased the
+legal batch from two or three rows to at least four. That condition ignored
+segment inflation and selected 2048 even when every source-level issue metric
+became worse, including runs 2500, 3000, 4096, and 8192.
+
+The experimental selector now evaluates the exact quotient/remainder core row
+ranges, period-bounded chunks, batch tails, and segment count for both plans.
+The 2048 candidate must satisfy all three conditions:
+
+- strictly fewer six-stage Vector chains;
+- strictly fewer MTE3 calls;
+- no additional MTE2 calls.
+
+The mirrored model rejects `2500/3000/4096/8192` and retains
+`4097/5000/6144/8193/9001` for the `40x30xN` reuse layout. These are cost and
+legality filters, not a latency model. Submission packaging stays pinned to
+4096 until the rejected controls and retained intervals pass CANN correctness
+and same-device profiling.

@@ -167,6 +167,34 @@ class PatternModelTests(unittest.TestCase):
         self.assertGreater(analysis["fast_path_row_ratio"], 0.99)
         self.assertIsNone(report["int32_compact_batch_analysis"])
 
+    def test_int32_joint_tile_requires_strict_call_cost_improvement(self) -> None:
+        common = {
+            "available_cores": 40,
+            "int32_reused_row_batch_enabled": True,
+            "int32_ub_broadcast_flat_enabled": True,
+            "int32_max_tile_elements": 0,
+            "platform_ub_bytes": 192 * 1024,
+        }
+        for run_length in (2500, 3000, 4096, 8192):
+            with self.subTest(run_length=run_length, selected=False):
+                report = build_pattern_report(
+                    (40, 30, run_length),
+                    (40, 1, run_length),
+                    "int32",
+                    **common,
+                )
+                self.assertNotEqual(report["tile_length"], 2048)
+
+        for run_length in (4097, 5000, 6144, 8193, 9001):
+            with self.subTest(run_length=run_length, selected=True):
+                report = build_pattern_report(
+                    (40, 30, run_length),
+                    (40, 1, run_length),
+                    "int32",
+                    **common,
+                )
+                self.assertEqual(report["tile_length"], 2048)
+
     def test_int32_report_exposes_core_limited_and_singleton_chunks(self) -> None:
         core_limited = build_pattern_report(
             (4, 20, 100),

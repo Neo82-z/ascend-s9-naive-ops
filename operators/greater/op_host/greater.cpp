@@ -285,6 +285,15 @@ bool MultiplyWithoutOverflow(uint64_t lhs, uint64_t rhs, uint64_t &result)
     return true;
 }
 
+bool AddWithoutOverflow(uint64_t lhs, uint64_t rhs, uint64_t &result)
+{
+    if (rhs > std::numeric_limits<uint64_t>::max() - lhs) {
+        return false;
+    }
+    result = lhs + rhs;
+    return true;
+}
+
 bool GetShapeLength(const gert::Shape &shape, uint64_t &length)
 {
     // 任意一维为 0 时 tensor 为空；空 tensor 的逻辑元素数为 0，但仍需
@@ -1182,6 +1191,91 @@ void ConfigureInt32ReusedRowBatch(const TargetInfo &target, BroadcastTiling &til
         tiling, blockDim, target.ubBytes);
 }
 
+struct Int32TileCost {
+    uint64_t sixStageChains = 0;
+    uint64_t mte2Calls = 0;
+    uint64_t mte3Calls = 0;
+};
+
+bool EstimateInt32TileCost(const BroadcastTiling &tiling, uint32_t blockDim,
+    uint32_t batchRows, Int32TileCost &cost)
+{
+    if (blockDim == 0 || batchRows == 0 || tiling.tileElements == 0 ||
+        tiling.periodRows == 0 || tiling.rowCount % tiling.periodRows != 0) {
+        return false;
+    }
+
+    uint64_t chunkCount = 0;
+    uint64_t fastBatchCount = 0;
+    uint64_t fallbackRows = 0;
+    const auto accumulateChunks = [&](uint64_t chunkRows,
+                                      uint64_t frequency) -> bool {
+        if (chunkRows == 0 || frequency == 0) {
+            return true;
+        }
+        if (!AddWithoutOverflow(chunkCount, frequency, chunkCount)) {
+            return false;
+        }
+        if (chunkRows == 1) {
+            return AddWithoutOverflow(
+                fallbackRows, frequency, fallbackRows);
+        }
+        uint64_t batches = 0;
+        if (!MultiplyWithoutOverflow(
+                CeilDiv(chunkRows, batchRows), frequency, batches)) {
+            return false;
+        }
+        return AddWithoutOverflow(
+            fastBatchCount, batches, fastBatchCount);
+    };
+
+    const uint64_t rowsPerBlock = tiling.rowCount / blockDim;
+    const uint64_t extraRows = tiling.rowCount % blockDim;
+    for (uint32_t blockIndex = 0; blockIndex < blockDim; ++blockIndex) {
+        const uint64_t rowBegin =
+            static_cast<uint64_t>(blockIndex) * rowsPerBlock +
+            std::min<uint64_t>(blockIndex, extraRows);
+        const uint64_t blockRows = rowsPerBlock +
+            static_cast<uint64_t>(blockIndex < extraRows);
+        if (blockRows == 0) {
+            continue;
+        }
+
+        const uint64_t firstRows = std::min<uint64_t>(
+            blockRows,
+            tiling.periodRows - rowBegin % tiling.periodRows);
+        if (!accumulateChunks(firstRows, 1)) {
+            return false;
+        }
+        const uint64_t remainingRows = blockRows - firstRows;
+        const uint64_t fullPeriods = remainingRows / tiling.periodRows;
+        const uint64_t tailRows = remainingRows % tiling.periodRows;
+        if (!accumulateChunks(tiling.periodRows, fullPeriods) ||
+            !accumulateChunks(tailRows, static_cast<uint64_t>(tailRows != 0))) {
+            return false;
+        }
+    }
+
+    uint64_t mte3CallsPerSegment = 0;
+    if (!AddWithoutOverflow(
+            fastBatchCount, fallbackRows, mte3CallsPerSegment)) {
+        return false;
+    }
+    uint64_t mte2CallsPerSegment = 0;
+    if (!AddWithoutOverflow(
+            chunkCount, mte3CallsPerSegment, mte2CallsPerSegment)) {
+        return false;
+    }
+    const uint64_t segmentCount = CeilDiv(
+        tiling.runElements, tiling.tileElements);
+    return MultiplyWithoutOverflow(
+               mte3CallsPerSegment, segmentCount, cost.sixStageChains) &&
+        MultiplyWithoutOverflow(
+               mte2CallsPerSegment, segmentCount, cost.mte2Calls) &&
+        MultiplyWithoutOverflow(
+               mte3CallsPerSegment, segmentCount, cost.mte3Calls);
+}
+
 uint32_t ChooseInt32ReusedTileElements(const LayoutIR &layout,
     const TargetInfo &target, const BroadcastTiling &tiling,
     uint32_t currentTileElements, uint32_t vectorElements)
@@ -1213,10 +1307,25 @@ uint32_t ChooseInt32ReusedTileElements(const LayoutIR &layout,
     const uint32_t candidateBatchRows = ChooseInt32ReusedRowBatchRows(
         candidate, candidateBlockDim, target.ubBytes);
 
-    // Shortening a segment is only worthwhile when the released UB creates
-    // a materially wider batch. This keeps short/core-limited layouts on the
-    // former plan instead of paying segment inflation for no batching gain.
-    return candidateBatchRows >= 4 && candidateBatchRows > currentBatchRows
+    if (candidateBatchRows < 4 || candidateBatchRows <= currentBatchRows) {
+        return currentTileElements;
+    }
+
+    Int32TileCost currentCost{};
+    Int32TileCost candidateCost{};
+    if (!EstimateInt32TileCost(
+            current, currentBlockDim, currentBatchRows, currentCost) ||
+        !EstimateInt32TileCost(
+            candidate, candidateBlockDim, candidateBatchRows, candidateCost)) {
+        return currentTileElements;
+    }
+
+    // Count the actual core/period chunks and segment inflation. The shorter
+    // tile is accepted only when it strictly reduces Vector-chain and MTE3
+    // issue without creating an additional MTE2 transaction.
+    return candidateCost.sixStageChains < currentCost.sixStageChains &&
+            candidateCost.mte3Calls < currentCost.mte3Calls &&
+            candidateCost.mte2Calls <= currentCost.mte2Calls
         ? candidateTileElements
         : currentTileElements;
 }

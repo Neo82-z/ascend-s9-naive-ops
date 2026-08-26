@@ -338,7 +338,42 @@ def choose_int32_reused_tile_length(
         ub_bytes,
         ub_broadcast_flat=True,
     )
-    if candidate_batch >= 4 and candidate_batch > current_batch:
+    if candidate_batch < 4 or candidate_batch <= current_batch:
+        return tile_length
+
+    current_analysis = analyze_int32_reused_row_batch(
+        metadata,
+        tile_length,
+        current_blocks,
+        "int32",
+        enabled=True,
+        ub_bytes=ub_bytes,
+        ub_broadcast_flat=True,
+    )
+    candidate_analysis = analyze_int32_reused_row_batch(
+        metadata,
+        candidate_tile,
+        candidate_blocks,
+        "int32",
+        enabled=True,
+        ub_bytes=ub_bytes,
+        ub_broadcast_flat=True,
+    )
+    current_mte2 = (
+        current_analysis["estimated_fast_mte2_calls"]
+        + current_analysis["estimated_fallback_mte2_calls"]
+    )
+    candidate_mte2 = (
+        candidate_analysis["estimated_fast_mte2_calls"]
+        + candidate_analysis["estimated_fallback_mte2_calls"]
+    )
+    if (
+        candidate_analysis["estimated_six_stage_chains"]
+        < current_analysis["estimated_six_stage_chains"]
+        and candidate_analysis["estimated_mte3_calls"]
+        < current_analysis["estimated_mte3_calls"]
+        and candidate_mte2 <= current_mte2
+    ):
         return candidate_tile
     return tile_length
 
