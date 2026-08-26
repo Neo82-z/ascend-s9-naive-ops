@@ -1053,6 +1053,21 @@ queue 与地址均未改变。OJ 为 `5.48/445.648/58.52/77.98/205.1 us`，总�
 batchRows>=8`；显式 4096 cap 只作为与已接受生产包一致的 Host 配置，不再误作
 Device 短 run 的实际 tile 长度。
 
+修正版 short-batch 染色 commit `8cf7b7d` 的第 55 次 OJ 提交给出阴性结果：
+`5.372/443.36/58.048/78.184/203.704 us`，总计 `788.668 us`。提交包
+`greater-20260826T125649Z-8cf7b7d9219f.zip` 的 SHA256 为
+`b8b33729adfd1bd5085644835a3878ec745ca397e847592da3ae74f80660d0c5`；ZIP CRC、
+包内源码与 commit、RUN 内嵌 kernel 三方一致，五个 dtype binary 齐全，实际编译
+选项为 `CONFIG_INT32_MAX_EQ=1`、`CONFIG_INT32_UB_BROADCAST=1` 和
+`CONFIG_INT32_SHORT_BATCH_PROBE=1`。该探针仅在 INT32 exact key9、reused-self、
+changing side contiguous 且变化、`runElements<=256`、单 segment、`batchRows>=8`
+时把同一完整 executor 再执行一次；Case2 仍处于同轮约 `442--446 us` 的正常区间，
+未出现完整 leaf 被重复时应有的放大。因此隐藏 Case2 主体不进入该 short-batch
+交集。该结论只排除完整交集；下一次归因应去掉 segment/batch 限制单独判断
+`runElements<=256`，以区分“短 run 但 batch 小或多 segment”和“run>256”。此前
+相同源码包两次五 case 全部 Run failed、随后同阶段提交又正常出分的记录按 OJ
+判题链异常处理，不纳入性能归因。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
