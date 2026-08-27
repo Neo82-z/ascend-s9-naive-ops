@@ -287,6 +287,33 @@ LARGE_CASES = (
         (80, 8, 9001),
         (torch.int32,),
     ),
+    # Reused-SELF zero-repeat-stride regressions. These row lengths select
+    # different UB-limited batch sizes and cover both sides of dav-c220's
+    # 8-bit repeat-stride boundary (1984 is legal, 2048 must materialize).
+    MatrixCase(
+        "int32-strided-max-reuse-self-run512",
+        (80, 1, 512),
+        (80, 30, 512),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-strided-max-reuse-self-run1024",
+        (80, 1, 1024),
+        (80, 30, 1024),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-strided-max-reuse-self-run1984",
+        (80, 1, 1984),
+        (80, 30, 1984),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-strided-max-reuse-self-run2048-fallback",
+        (80, 1, 2048),
+        (80, 30, 2048),
+        (torch.int32,),
+    ),
     # Scalar-strip key9 fallback / key18-19 cross-period shapes.  Feature OFF
     # keeps key9; feature ON assigns complete periods and retains the dense side
     # across all periods owned by one core.  Period 13/14/15/16 and outer 40/41
