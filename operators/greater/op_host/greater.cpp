@@ -1158,16 +1158,13 @@ uint64_t EstimateInt32DoubleBufferFlatUbBytes(
     const BroadcastTiling &tiling, uint32_t batchRows)
 {
     // The flat INT32 executor already accounts for one changing-input slot
-    // and one output slot in the single-buffer estimate. Key10/11 own depth-2
-    // queues for both changing VECIN and VECOUT, so account for the second
-    // slot of each. The compact reused row remains single-buffered.
+    // and one output slot in the single-buffer estimate. The INT32 key10/11
+    // specialization ping-pongs only the changing input; VECOUT and the
+    // compact reused row remain single-buffered.
     const uint64_t flatInputBytes =
         static_cast<uint64_t>(tiling.tileElements) * batchRows * sizeof(int32_t);
-    const uint64_t flatOutputBytes =
-        static_cast<uint64_t>(batchRows) *
-        AlignUp(tiling.tileElements, DATA_COPY_ALIGN_BYTES);
     return EstimateInt32SingleBufferRowBatchUbBytes(tiling, batchRows) +
-        flatInputBytes + flatOutputBytes;
+        flatInputBytes;
 }
 
 uint32_t ChooseInt32ReusedRowBatchRows(const BroadcastTiling &tiling,
