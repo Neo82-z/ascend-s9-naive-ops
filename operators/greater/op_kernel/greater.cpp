@@ -2221,11 +2221,11 @@ public:
     template <OperandSide ReusedSide>
     __aicore__ inline void ProcessPipelinedInt32FullPeriods()
     {
-        // Group physically adjacent outer periods into compact VECIN/VECOUT
-        // slots. The changing rectangle and final bool output each use one
-        // large contiguous DMA per group; the reused rows are expanded in UB
-        // one period at a time. Only one period of materialization and Max/EQ
-        // scratch is live and reused across the group.
+        // Group physically adjacent outer periods in the changing VECIN slot.
+        // The changing rectangle uses one large contiguous DMA per group. The
+        // reused rows keep an aligned UB pitch, and each period writes one
+        // contiguous output. This deliberately separates compact transport
+        // from the 32-byte-aligned bases required by Vector instructions.
         constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
         const uint32_t validLength =
             static_cast<uint32_t>(innerRunMetadata.runElements);
@@ -2256,9 +2256,12 @@ public:
             SelectOperandValue<ChangingSide>(
                 current.selfBase, current.otherBase);
         AscendC::LocalTensor<T> reusedProduced =
-            inputTransport.template AllocInnerRunFlat<ReusedSide>(
+            inputTransport.template AllocInnerRunRows<ReusedSide>(
                 currentReusedBase,
-                current.periodCount * validLength);
+                0,
+                current.periodCount,
+                innerRunMetadata.runElements,
+                validLength);
         inputTransport.template EnQue<ReusedSide>(reusedProduced);
         AscendC::LocalTensor<T> reusedLocal =
             inputTransport.template DeQue<ReusedSide>();
@@ -2288,15 +2291,14 @@ public:
 
             AscendC::LocalTensor<T> changingLocal =
                 inputTransport.template DeQue<ChangingSide>();
-            AscendC::LocalTensor<uint8_t> outputLocal =
-                outputTransport.Alloc();
             for (uint32_t period = 0;
                  period < current.periodCount;
                  ++period) {
                 const uint32_t changingOffset =
                     period * periodElements;
-                const uint32_t outputOffset = changingOffset;
-                const uint32_t reusedOffset = period * validLength;
+                const uint32_t reusedOffset = period * tileElements;
+                AscendC::LocalTensor<uint8_t> outputLocal =
+                    outputTransport.Alloc();
                 AscendC::LocalTensor<T> materializedReused =
                     materializer.BroadcastRows(
                         reusedLocal[reusedOffset],
@@ -2305,14 +2307,15 @@ public:
                 ComputeLoadedInputsOrderedTo<ReusedSide>(
                     materializedReused,
                     changingLocal[changingOffset],
-                    outputLocal[outputOffset],
+                    outputLocal,
                     periodComputeElements);
+                outputTransport.EnQue(outputLocal);
+                outputTransport.Copy(
+                    current.outputOffset +
+                        static_cast<uint64_t>(period) * periodElements,
+                    periodElements);
             }
             inputTransport.template Free<ChangingSide>(changingLocal);
-            outputTransport.EnQue(outputLocal);
-            outputTransport.Copy(
-                current.outputOffset,
-                current.periodCount * periodElements);
             inputTransport.template Free<ReusedSide>(reusedLocal);
 
             if (!hasNext) {
@@ -2323,9 +2326,12 @@ public:
             currentReusedBase = SelectOperandValue<ReusedSide>(
                 current.selfBase, current.otherBase);
             reusedProduced =
-                inputTransport.template AllocInnerRunFlat<ReusedSide>(
+                inputTransport.template AllocInnerRunRows<ReusedSide>(
                     currentReusedBase,
-                    current.periodCount * validLength);
+                    0,
+                    current.periodCount,
+                    innerRunMetadata.runElements,
+                    validLength);
             inputTransport.template EnQue<ReusedSide>(reusedProduced);
             reusedLocal = inputTransport.template DeQue<ReusedSide>();
         }
