@@ -1312,13 +1312,17 @@ public:
             rowLength * static_cast<uint32_t>(sizeof(int32_t)) /
             UB_ALIGN_BYTES;
         const uint8_t rowStride = static_cast<uint8_t>(rowStrideBlocks);
+        const uint8_t src0RepeatStride =
+            ReusedSide == OperandSide::SELF ? 0 : rowStride;
+        const uint8_t src1RepeatStride =
+            ReusedSide == OperandSide::SELF ? rowStride : 0;
         const AscendC::BinaryRepeatParams repeatParams{
             1,
             1,
             1,
             rowStride,
-            ReusedSide == OperandSide::SELF ? 0 : rowStride,
-            ReusedSide == OperandSide::SELF ? rowStride : 0,
+            src0RepeatStride,
+            src1RepeatStride,
         };
 
         // One VMIN/VMAX repeat covers 64 INT32 values. Traverse column strips
