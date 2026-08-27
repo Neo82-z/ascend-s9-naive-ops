@@ -1235,7 +1235,9 @@ public:
             pipe.InitBuffer(onesBuffer, selectBytes);
             AscendC::Duplicate(onesBuffer.Get<half>(), static_cast<half>(1), computeElements);
         }
-        pipe.InitBuffer(selectBuffer, selectBytes);
+        if constexpr (!(Policy::USE_EXACT_INT32_VECTOR && USE_INT32_MAX_EQ)) {
+            pipe.InitBuffer(selectBuffer, selectBytes);
+        }
 
         if constexpr (Policy::NEED_CAST) {
             // BF16/INT8 继续使用两块 ComputeType 转换区；这里只移动了
@@ -1459,7 +1461,14 @@ private:
     {
         AscendC::LocalTensor<half> zeroHalf =
             int32ZeroHalfBuffer.Get<half>();
-        AscendC::LocalTensor<half> result = selectBuffer.Get<half>();
+        // Max/EQ no longer needs the INT32 extrema after EQ has emitted its
+        // packed predicate.  Reinterpret that dead 4-byte-per-element scratch
+        // as the 2-byte Select result instead of reserving a second half row.
+        // This is a lifetime alias, not an in-place VSEL: zeroHalf remains a
+        // distinct immutable tensor and the following Cast consumes result
+        // before the next comparison reuses the extrema storage.
+        AscendC::LocalTensor<half> result =
+            int32Scratch0Buffer.Get<half>();
         AscendC::Select(
             result,
             notGreaterMask,
