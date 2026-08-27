@@ -90,8 +90,7 @@ enum class MainloopKind : uint8_t {
 
 template <MetadataKind Metadata, MainloopKind Mainloop,
     LoaderKind Loader = LoaderKind::CONTIGUOUS, OperandSide Side = OperandSide::SELF,
-    PipelineKind Pipeline = PipelineKind::NONE, bool PaddedRows = false,
-    bool TransportBatch = false>
+    PipelineKind Pipeline = PipelineKind::NONE, bool PaddedRows = false>
 struct PolicySpec {
     static constexpr MetadataKind METADATA = Metadata;
     static constexpr MainloopKind MAINLOOP = Mainloop;
@@ -101,7 +100,6 @@ struct PolicySpec {
     static constexpr bool IS_MATERIALIZED_PERIOD = Mainloop == MainloopKind::MATERIALIZED_PERIOD;
     static constexpr bool IS_PADDED_MATERIALIZED_PERIOD = PaddedRows;
     static constexpr bool IS_CROSS_SCALAR_PERIOD = Mainloop == MainloopKind::CROSS_SCALAR_PERIOD;
-    static constexpr bool IS_TRANSPORT_BATCH = TransportBatch;
 };
 
 template <BroadcastKey Key>
@@ -153,14 +151,6 @@ template <> struct KernelPolicy<BroadcastKey::CROSS_PERIOD_SELF_SCALAR>
 template <> struct KernelPolicy<BroadcastKey::CROSS_PERIOD_OTHER_SCALAR>
     : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::CROSS_SCALAR_PERIOD,
         LoaderKind::CONTIGUOUS, OperandSide::OTHER> {};
-template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_SELF_TRANSPORT_BATCH>
-    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
-        LoaderKind::CONTIGUOUS, OperandSide::SELF,
-        PipelineKind::NONE, false, true> {};
-template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_OTHER_TRANSPORT_BATCH>
-    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
-        LoaderKind::CONTIGUOUS, OperandSide::OTHER,
-        PipelineKind::NONE, false, true> {};
 
 struct BroadcastMetadata {
     __aicore__ inline void Load(const BroadcastTiling &tiling)
@@ -1608,7 +1598,7 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
         }
     }
     if constexpr (ComparePolicy<T>::USE_EXACT_INT32_VECTOR && USE_INT32_UB_BROADCAST) {
-        if (batchRows > 1 && !Policy::IS_TRANSPORT_BATCH) {
+        if (batchRows > 1) {
             plan.computeElements *= batchRows;
             const uint32_t rowStrideBlocks =
                 tiling.tileElements * static_cast<uint32_t>(sizeof(int32_t)) /
@@ -2267,15 +2257,7 @@ public:
                 inputTransport.template DeQue<ChangingSide>();
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
-            if constexpr (Policy::IS_TRANSPORT_BATCH) {
-                for (uint32_t row = 0; row < currentRows; ++row) {
-                    ComputeLoadedInputsOrderedTo<ReusedSide>(
-                        reusedLocal,
-                        changingLocal[row * tileElements],
-                        outputLocal[row * tileElements],
-                        rowComputeLength);
-                }
-            } else if constexpr (Materialize == MaterializeKind::REUSED_ROWS) {
+            if constexpr (Materialize == MaterializeKind::REUSED_ROWS) {
                 const uint32_t rowStrideBlocks =
                     tileElements * static_cast<uint32_t>(sizeof(int32_t)) /
                     UB_ALIGN_BYTES;
@@ -2680,8 +2662,7 @@ private:
         inputTransport;
     CompareCompute<
         T,
-        (Policy::PIPELINE != PipelineKind::NONE ||
-         Policy::IS_TRANSPORT_BATCH) &&
+        Policy::PIPELINE != PipelineKind::NONE &&
             ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
             USE_INT32_MAX_EQ> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
@@ -2764,8 +2745,6 @@ extern "C" __global__ __aicore__ void greater(
     DISPATCH_KEY(17, PADDED_MATERIALIZED_PERIOD_OTHER)
     DISPATCH_KEY(18, CROSS_PERIOD_SELF_SCALAR)
     DISPATCH_KEY(19, CROSS_PERIOD_OTHER_SCALAR)
-    DISPATCH_KEY(20, INNER_RUN_REUSED_SELF_TRANSPORT_BATCH)
-    DISPATCH_KEY(21, INNER_RUN_REUSED_OTHER_TRANSPORT_BATCH)
 
 #undef DISPATCH_KEY
 }

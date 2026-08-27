@@ -1174,26 +1174,6 @@ uint64_t EstimateInt32DoubleBufferFlatUbBytes(
         flatInputBytes - refillableZeroHalfBytes;
 }
 
-uint64_t EstimateInt32TransportBatchUbBytes(
-    const BroadcastTiling &tiling, uint32_t batchRows)
-{
-    // One reused row, batchRows changing rows, one INT32 Max scratch row,
-    // batchRows bool output rows, one packed mask and one refillable half
-    // result row.  Compute walks the batch one row at a time, so none of its
-    // scratch scales with batchRows and no BroadcastRows buffer is needed.
-    const uint64_t int32RowBytes =
-        static_cast<uint64_t>(tiling.tileElements) * sizeof(int32_t);
-    const uint64_t outputRowBytes =
-        AlignUp(tiling.tileElements, DATA_COPY_ALIGN_BYTES);
-    const uint64_t maskBytes = AlignUp(
-        CeilDiv(tiling.tileElements, 8), DATA_COPY_ALIGN_BYTES);
-    const uint64_t halfRowBytes =
-        static_cast<uint64_t>(tiling.tileElements) * sizeof(uint16_t);
-    return (2 + static_cast<uint64_t>(batchRows)) * int32RowBytes +
-        static_cast<uint64_t>(batchRows) * outputRowBytes +
-        maskBytes + halfRowBytes;
-}
-
 uint32_t ChooseInt32ReusedRowBatchRows(const BroadcastTiling &tiling,
     uint32_t blockDim, uint64_t ubBytes)
 {
@@ -1534,38 +1514,6 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
         USE_INT32_ROW_BATCH && USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST;
     const bool useNativeComparePipeline =
         dataType == ge::DT_FLOAT16 || dataType == ge::DT_FLOAT;
-    const bool reuseSelf = tiling.selfRowStep == 0 &&
-        tiling.otherRowStep != 0;
-    const bool reuseOther = tiling.otherRowStep == 0 &&
-        tiling.selfRowStep != 0;
-
-    // Long INT32 rows can fail the ordinary flat row-batch budget because
-    // its Vector scratch scales with batchRows.  If the one-row schedule is
-    // selected, try a transport-only pair instead: one 2D MTE2 loads two
-    // changing rows, Vector consumes them sequentially with one-row scratch,
-    // and one 2D MTE3 stores the pair.  This halves DMA/queue issue count
-    // without changing the tile or segment count.
-    const uint64_t minRowsPerCore = blockDim == 0
-        ? 0
-        : tiling.rowCount / blockDim;
-    const uint64_t changingRowStep = reuseSelf
-        ? tiling.otherRowStep
-        : tiling.selfRowStep;
-    if (useInt32FlatPipeline && blockDim != 0 && tiling.batchRows == 1 &&
-        tiling.selfMode == INNER_RUN_CONTIGUOUS &&
-        tiling.otherMode == INNER_RUN_CONTIGUOUS &&
-        reuseSelf != reuseOther &&
-        tiling.periodRows >= FAST_PATH_MIN_ROWS &&
-        minRowsPerCore >= FAST_PATH_MIN_ROWS &&
-        changingRowStep >= tiling.runElements &&
-        EstimateInt32TransportBatchUbBytes(tiling, 2) <=
-            UsableTpipeUbBytes(target.ubBytes)) {
-        tiling.batchRows = 2;
-        return KeyValue(reuseSelf
-            ? BroadcastKey::INNER_RUN_REUSED_SELF_TRANSPORT_BATCH
-            : BroadcastKey::INNER_RUN_REUSED_OTHER_TRANSPORT_BATCH);
-    }
-
     if (!USE_DOUBLE_BUFFER || blockDim == 0 ||
         (tiling.segmentCount != 1 && !useInt32FlatPipeline) ||
         tiling.selfMode != INNER_RUN_CONTIGUOUS ||
@@ -1584,17 +1532,25 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
     // 只有一侧在 period 内跨行保持不变时，才能用一个常驻输入 slot
     // 配合另一侧的 ping-pong 输入。两侧都变化会增加 UB；两侧都不变
     // 则没有 MTE2 steady state，均继续走稳定的 key 9。
+    const bool reuseSelf = tiling.selfRowStep == 0 &&
+        tiling.otherRowStep != 0;
+    const bool reuseOther = tiling.otherRowStep == 0 &&
+        tiling.selfRowStep != 0;
     if (reuseSelf == reuseOther) {
         return KeyValue(BroadcastKey::INNER_RUN);
     }
 
     // 预热和排空会吞掉短循环的收益。period 本身和每核总行数都至少为 4
     // 才进入实验路径；核边界产生的极短 chunk 仍可由 Device 正确处理。
+    const uint64_t minRowsPerCore = tiling.rowCount / blockDim;
     if (tiling.periodRows < FAST_PATH_MIN_ROWS ||
         minRowsPerCore < FAST_PATH_MIN_ROWS) {
         return KeyValue(BroadcastKey::INNER_RUN);
     }
 
+    const uint64_t changingRowStep = reuseSelf
+        ? tiling.otherRowStep
+        : tiling.selfRowStep;
     if (changingRowStep < tiling.runElements) {
         return KeyValue(BroadcastKey::INNER_RUN);
     }

@@ -30,11 +30,6 @@ enum class BroadcastKey : uint64_t {
     // core; the other side contributes one compact scalar per row.
     CROSS_PERIOD_SELF_SCALAR = 18,
     CROSS_PERIOD_OTHER_SCALAR = 19,
-    // 20/21 keep queue depth one but place two changing rows and two output
-    // rows in each slot.  Vector scratch remains one row and is reused
-    // sequentially, reducing MTE issue count without growing segment count.
-    INNER_RUN_REUSED_SELF_TRANSPORT_BATCH = 20,
-    INNER_RUN_REUSED_OTHER_TRANSPORT_BATCH = 21,
 };
 
 struct BroadcastTiling {
