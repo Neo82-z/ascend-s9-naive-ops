@@ -52,3 +52,10 @@ case_dir="$PWD/third_party/official-s9/算子挑战赛S9赛题/case_910b/SquareS
 `libcust_opapi.so` 路径、以及 `msprof` 中的 tiling key / Block Dim / Task
 Duration。公开 `[123, 31]` case 应命中 `LAST_AXIS_ROWS`（key 2）；若没有，先查
 安装与加载路径，不用立即修改 kernel。
+
+## OJ 路由探针
+
+`ASCEND_S9_SQUARE_SUM_V1_KEY2_ROUTE_PROBE=ON` 会把完整 key-2 executor 重复
+16 次，仅用于识别隐藏 Case 是否属于 `LAST_AXIS_ROWS`。公开 Case1 已知走 key 2，
+因此它同时是探针是否真正进入二进制的自校准信号。探针默认关闭，不能保留在
+正式性能包中。

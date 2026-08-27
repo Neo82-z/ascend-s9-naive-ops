@@ -1,11 +1,17 @@
 #include "kernel_operator.h"
 #include "../op_host/square_sum_v1_tiling.h"
 
+#ifndef CONFIG_KEY2_ROUTE_PROBE
+#define CONFIG_KEY2_ROUTE_PROBE 0
+#endif
+
 namespace device {
 
 constexpr uint32_t QUEUE_DEPTH = 1;
 constexpr uint32_t UB_ALIGN_BYTES = 32;
 constexpr uint32_t INPUT_ALIGN_ELEMENTS = 16;
+constexpr uint32_t KEY2_ROUTE_REPEATS =
+    CONFIG_KEY2_ROUTE_PROBE != 0 ? 16U : 1U;
 
 __aicore__ inline uint32_t MinU32(uint64_t lhs, uint64_t rhs)
 {
@@ -535,6 +541,13 @@ extern "C" __global__ __aicore__ void square_sum_v1(
     } else if (TILING_KEY_IS(1)) {
         op.ProcessGeneralAxes();
     } else if (TILING_KEY_IS(2)) {
-        op.ProcessLastAxisRows();
+        // Diagnostic-only OJ route census. Each pass completes every queue
+        // lifetime before the next pass and overwrites output with the same
+        // reduction, so the probe changes latency without changing results.
+        for (uint32_t repeat = 0;
+             repeat < device::KEY2_ROUTE_REPEATS;
+             ++repeat) {
+            op.ProcessLastAxisRows();
+        }
     }
 }

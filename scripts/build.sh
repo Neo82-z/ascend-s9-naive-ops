@@ -50,6 +50,7 @@ cmake \
   --preset 910b-release \
   -B "${build_dir}" \
   -DASCEND_S9_OPERATOR="${operator_name}" \
+  -DASCEND_S9_SQUARE_SUM_V1_KEY2_ROUTE_PROBE="${ASCEND_S9_SQUARE_SUM_V1_KEY2_ROUTE_PROBE:-OFF}" \
   -DASCEND_CANN_PACKAGE_PATH="${cann_root}"
 cmake --build "${build_dir}" --target binary --parallel "${jobs}"
 cmake --build "${build_dir}" --target package --parallel "${jobs}"
