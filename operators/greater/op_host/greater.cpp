@@ -68,6 +68,11 @@ constexpr uint32_t INT32_WIDE_TILE_CANDIDATE = 10752;
 constexpr uint32_t INT32_MAX_REPEAT_ELEMENTS =
     VECTOR_BYTES / sizeof(int32_t);
 constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
+// dav-c220 exposes 192 KiB of physical UB, but CANN 8.5 reserves the top
+// 8 KiB for Level-2 helpers at TMP_UB_OFFSET. TPipe allocations must remain
+// below TOTAL_VEC_LOCAL_SIZE (184 KiB), even when GetLocalMemSize reports the
+// physical 192 KiB capacity.
+constexpr uint64_t ASCENDC_TPIPE_UB_LIMIT = 184 * 1024;
 constexpr uint32_t FP32_DENSE_TILE = CONFIG_FP32_DENSE_TILE;
 constexpr bool USE_MATERIALIZED_PERIOD = CONFIG_MATERIALIZED_PERIOD != 0;
 constexpr bool USE_CROSS_SCALAR_PERIOD = CONFIG_CROSS_SCALAR_PERIOD != 0;
@@ -122,6 +127,11 @@ struct LoweredPlan {
     uint64_t tilingKey = KeyValue(BroadcastKey::GENERAL_BROADCAST);
     uint32_t blockDim = FALLBACK_BLOCK_DIM;
 };
+
+uint64_t UsableTpipeUbBytes(uint64_t platformUbBytes)
+{
+    return std::min<uint64_t>(platformUbBytes, ASCENDC_TPIPE_UB_LIMIT);
+}
 
 struct RightAlignedBroadcastAxis {
     // selfIndex/otherIndex 为原 tensor 中的轴下标；负数表示该前导轴不存在，
@@ -1263,7 +1273,7 @@ void ConfigureInt32ReusedRowBatch(const TargetInfo &target, BroadcastTiling &til
     }
 
     tiling.batchRows = ChooseInt32ReusedRowBatchRows(
-        tiling, blockDim, target.ubBytes);
+        tiling, blockDim, UsableTpipeUbBytes(target.ubBytes));
 }
 
 struct Int32TileCost {
@@ -1396,10 +1406,11 @@ uint32_t ChooseInt32ReusedTileElements(const LayoutIR &layout,
         candidate.tileElements = candidateTileElements;
         const uint32_t candidateBlockDim =
             ConfigureInnerRunMultiCoreTiling(target, candidate);
+        const uint64_t usableUbBytes = UsableTpipeUbBytes(target.ubBytes);
         const uint32_t candidateBatchRows = ChooseInt32ReusedRowBatchRows(
-            candidate, candidateBlockDim, target.ubBytes);
+            candidate, candidateBlockDim, usableUbBytes);
         if (EstimateInt32SingleBufferRowBatchUbBytes(
-                candidate, candidateBatchRows) > target.ubBytes) {
+                candidate, candidateBatchRows) > usableUbBytes) {
             continue;
         }
 
@@ -1530,7 +1541,7 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
     if (useInt32FlatPipeline) {
         const uint32_t singleBufferBatchRows = tiling.batchRows;
         const uint32_t pipelineCapacity = ChooseInt32PipelinedRowBatchRows(
-            tiling, blockDim, target.ubBytes);
+            tiling, blockDim, UsableTpipeUbBytes(target.ubBytes));
         const uint64_t steadyRows = std::min<uint64_t>(
             tiling.periodRows, tiling.rowCount / blockDim);
         // A full-period single batch has no MTE2 steady state to overlap. It
