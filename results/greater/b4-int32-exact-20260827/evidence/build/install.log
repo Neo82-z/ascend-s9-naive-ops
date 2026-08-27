@@ -1,0 +1,23 @@
+Verifying archive integrity...     0%    35%    71%  100%   SHA256 checksums are OK. All good.
+Uncompressing version:1.0     0%    35%    71%  100%  
+[ops_custom] [2026-08-27 08:52:53] [INFO] create /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/installed-opp/vendors.
+[ops_custom] [2026-08-27 08:52:53] [INFO] create /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/installed-opp/vendors/customize.
+[ops_custom] [2026-08-27 08:52:53] [INFO] upgrade framework
+[ops_custom] [2026-08-27 08:52:53] [INFO] create /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/installed-opp/vendors/customize/framework.
+[ops_custom] [2026-08-27 08:52:53] [INFO] copy new ops framework files ......
+[ops_custom] [2026-08-27 08:52:53] [INFO] upgrade op proto
+[ops_custom] [2026-08-27 08:52:53] [INFO] create /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/installed-opp/vendors/customize/op_proto.
+[ops_custom] [2026-08-27 08:52:53] [INFO] copy new ops op_proto files ......
+[ops_custom] [2026-08-27 08:52:53] [INFO] upgrade op impl
+[ops_custom] [2026-08-27 08:52:53] [INFO] create /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/installed-opp/vendors/customize/op_impl.
+[ops_custom] [2026-08-27 08:52:53] [INFO] copy new ops op_impl files ......
+[ops_custom] [2026-08-27 08:52:53] [INFO] upgrade op api
+[ops_custom] [2026-08-27 08:52:53] [INFO] create /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/installed-opp/vendors/customize/op_api.
+[ops_custom] [2026-08-27 08:52:53] [INFO] copy new ops op_api files ......
+[ops_custom] [2026-08-27 08:52:53] [INFO] upgrade uninstall
+[ops_custom] [2026-08-27 08:52:53] [INFO] copy new uninstall.sh files ......
+[ops_custom] [2026-08-27 08:52:53] [INFO] upgrade version.info
+[ops_custom] [2026-08-27 08:52:53] [INFO] copy new version.info files ......
+[ops_custom] [2026-08-27 08:52:53] [INFO] no need to upgrade custom.proto files
+[ops_custom] [2026-08-27 08:52:53] [INFO] using requirements: when custom module install finished or before you run the custom module, execute the command [ source /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/installed-opp/vendors/customize/bin/set_env.bash ] to set the environment path
+SUCCESS

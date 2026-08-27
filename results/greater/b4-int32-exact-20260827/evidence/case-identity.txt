@@ -1,0 +1,4 @@
+source_case_dir=/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater
+runtime_case_dir=/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/submission-case-20260827T005214Z-p21276/Greater
+case_extension=/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/submission-case-20260827T005214Z-p21276/Greater/custom_ops_lib.cpython-39-aarch64-linux-gnu.so
+case_extension_sha256=488f98b47e5ce4dcb82e17cecdab92a12fdebcebe3952f900a3cce90d92eb495

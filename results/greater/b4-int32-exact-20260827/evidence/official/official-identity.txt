@@ -1,0 +1,8 @@
+experiment=core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297
+commit=48424dc1fc48b64c46dee96bf0f03c5873efe205
+case_dir=/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/submission-case-20260827T005214Z-p21276/Greater
+local_opp_root=/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/installed-opp
+custom_opapi=/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/installed-opp/vendors/customize/op_api/lib/libcust_opapi.so
+ASCEND_CUSTOM_OPP_PATH=/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/installed-opp/vendors/customize
+cases_spec=auto
+cases=1

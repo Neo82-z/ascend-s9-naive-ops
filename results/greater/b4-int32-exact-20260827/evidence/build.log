@@ -1,0 +1,217 @@
+strict_cann_root=/home/ma-user/Ascend/cann-8.5.0
+removed_stale_cann_paths=PATH=/usr/local/Ascend/ascend-toolkit/latest/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/ccec_compiler/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/ccec_compiler/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/ccec_compiler/bin|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/lib64/plugin/opskernel|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/lib64/plugin/nnengine|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe/op_tiling/lib/|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/python/site-packages|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/python/site-packages|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/tools/ms_fmk_transplt/torch_npu_bridge|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/python/site-packages
+[ok] bash: /usr/bin/bash
+[ok] cmake: /home/ma-user/cmake-3.28.3-linux-aarch64/bin/cmake
+[ok] git: /usr/bin/git
+[ok] python3: /home/ma-user/anaconda3/envs/MindSpore/bin/python3
+[ok] CMake 3.28.3 satisfies >= 3.19
+[ok] AGENTS.md
+[ok] CMakeLists.txt
+[ok] CMakePresets.json
+[ok] operators/greater/CMakeLists.txt
+[ok] operators/greater/op_host/CMakeLists.txt
+[ok] operators/greater/op_kernel/CMakeLists.txt
+[ok] Linux device-build host
+[ok] npu-smi: /usr/local/sbin/npu-smi
+[ok] CANN root: /home/ma-user/Ascend/cann-8.5.0
+[ok] ASC CMake package: /home/ma-user/Ascend/cann-8.5.0/compiler/tikcpp/ascendc_kernel_cmake
+[ok] CANN version: 8.5.0
+[ok] CANN ops: Ascend-cann-910b-ops 8.5.0
+[ok] ASCEND_OPP_PATH: /home/ma-user/Ascend/cann-8.5.0/opp
+doctor checks passed
+physical_soc=Ascend910B4
+physical_chip_version=V1
+pcie_bus_id=0000:02:00.0
+npu_device_id=3
+npu_chip_id=0
+compile_target=ascend910b
+simulator_target=none
+cann_version=8.5.0
+ops_version=8.5.0
+ops_package_name=Ascend-cann-910b-ops
+cann_root=/home/ma-user/Ascend/cann-8.5.0
+ascend_opp_path=/home/ma-user/Ascend/cann-8.5.0/opp
+removed_stale_cann_paths=PATH=/usr/local/Ascend/ascend-toolkit/latest/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/ccec_compiler/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/ccec_compiler/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/ccec_compiler/bin|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/lib64/plugin/opskernel|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/lib64/plugin/nnengine|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe/op_tiling/lib/|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/python/site-packages|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/python/site-packages|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/tools/ms_fmk_transplt/torch_npu_bridge|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/python/site-packages
+ccec=/home/ma-user/Ascend/cann-8.5.0/tools/bisheng_compiler/bin/bisheng
+msprof=/home/ma-user/Ascend/cann-8.5.0/tools/profiler/bin/msprof
+driver_version=25.5.1
+hardware_fingerprint=5ae7badb6889426d1492119087fc8c73b8a04a70f7172d6e6f646c253186aa2e
+toolchain_fingerprint=b5fdf51cdea7049e0dfe70313dc42442d112a3ecf845bc033388fa13db6c271c
+device_identity=/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/profiles/greater/review-input/core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/build/device-identity.json
+Preset CMake variables:
+
+  ASCEND_COMPUTE_UNIT:STRING="ascend910b"
+  ASCEND_S9_METADATA_ONLY:BOOL="FALSE"
+  ASCEND_S9_OPERATOR:STRING="greater"
+  vendor_name:STRING="customize"
+
+-- The C compiler identification is GNU 7.3.0
+-- The CXX compiler identification is GNU 7.3.0
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- set package config: ENABLE_SOURCE_PACKAGE;True;ENABLE_BINARY_PACKAGE;True;INSTALL_PATH;/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297
+-- Opbuild generating sources
+-- Opbuild generating sources - done
+INFO target name: greater_opapi
+INFO target name: greater_opproto
+INFO target name: greater_optiling
+INFO target name: greater_kernels
+-- Configuring done (2.8s)
+-- Generating done (0.0s)
+-- Build files have been written to: /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297
+[ 25%] Generating ../../../autogen/copy_kernel_src.timestamp
+[ 50%] Building CXX object operators/greater/op_host/CMakeFiles/greater_optiling.dir/greater.cpp.o
+[ 50%] Built target greater_kernels_copy_kernel_srcs
+[ 75%] Generating greater_kernels/tbe/op_info_cfg/ai_core/ascend910b/aic-ascend910b-ops-info.json
+
+
+==============check valid for ops info start==============
+==============check valid for ops info end================
+
+
+Compile op info cfg successfully.
+[ 75%] Built target greater_kernels_ops_info_gen_ascend910b
+[ 75%] Built target greater_optiling
+[100%] Linking CXX shared library libcust_opmaster_rt2.0.so
+[100%] Built target customize_ascendc_greater_optiling
+[ascend910b] Generating Greater_5b203a765138800d563ddcad37e2e9eb ...
+[ascend910b] Generating Greater_0be8981c4e1d312ebe09a9b4a1e6ad7e ...
+[ascend910b] Generating Greater_2cec37622a47709f5b48a10a51f94f27 ...
+[ascend910b] Generating Greater_56b04f7ea5e989ffce72088a3879e561 ...
+[ascend910b] Generating Greater_5e6479b8892c5da592846449f2d301e8 ...
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating Greater_5b203a765138800d563ddcad37e2e9eb Done
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating Greater_5e6479b8892c5da592846449f2d301e8 Done
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating Greater_0be8981c4e1d312ebe09a9b4a1e6ad7e Done
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating Greater_2cec37622a47709f5b48a10a51f94f27 Done
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating Greater_56b04f7ea5e989ffce72088a3879e561 Done
+[100%] Built target Greater_ascend910b
+[100%] Built target greater_kernels_ascendc_bin_ascend910b_gen_ops_config
+[100%] Built target binary
+[  9%] Building CXX object operators/greater/op_host/CMakeFiles/greater_opproto.dir/greater.cpp.o
+grep: /home/ma-user/Ascend/cann-8.5.0/toolkit/version.info: No such file or directory
+[ 18%] Building CXX object operators/greater/op_host/CMakeFiles/greater_opproto.dir/__/__/__/autogen/op_proto.cc.o
+[ 36%] Generating greater_kernels/tbe/op_info_cfg/ai_core/npu_supported_ops.json
+[ 36%] Built target greater_kernels_copy_kernel_srcs
+[ 54%] Generating scripts/install.sh, scripts/upgrade.sh
+[ 54%] Building CXX object operators/greater/op_host/CMakeFiles/greater_opapi.dir/__/__/__/autogen/aclnn_greater.cpp.o
+[ 63%] Built target greater_optiling
+[ 63%] Built target gen_version_info
+[ 63%] Built target optiling_compat
+/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/autogen /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/operators/greater/op_kernel/greater_kernels/tbe/op_info_cfg/ai_core
+[ 72%] Built target greater_kernels_ops_info_gen_ascend910b
+[ 81%] Built target customize_ascendc_greater_optiling
+[ 81%] Built target modify_vendor
+[INFO] Succed generated /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/operators/greater/op_kernel/greater_kernels/tbe/op_info_cfg/ai_core/npu_supported_ops.json
+[ 81%] Built target customize_npu_supported_ops
+[ 81%] Built target greater_opapi
+[ 90%] Linking CXX shared library libcust_opapi.so
+[ 90%] Built target customize_ascendc_cust_opapi
+[ 90%] Built target greater_opproto
+[100%] Linking CXX shared library libcust_opsproto_rt2.0.so
+[100%] Built target customize_ascendc_cust_op_proto
+Run CPack packaging tool...
+CPack: Create package using External
+CPack: Install projects
+CPack: - Run preinstall target for: ascend_s9_naive_ops
+CPack: - Install project: ascend_s9_naive_ops []
+CPack: Create package
+
+About to compress 3072 KB of data...
+Adding files to archive named "custom_opp_euleros_aarch64.run"...
+./help.info
+./install.sh
+./packages/vendors/customize/framework/plugin/npu_supported_ops.json
+./packages/vendors/customize/op_api/include/aclnn_greater.h
+./packages/vendors/customize/op_api/lib/libcust_opapi.so
+./packages/vendors/customize/op_impl/ai_core/tbe/config/ascend910b/aic-ascend910b-ops-info.json
+./packages/vendors/customize/op_impl/ai_core/tbe/customize_impl/dynamic/greater.cpp
+./packages/vendors/customize/op_impl/ai_core/tbe/customize_impl/dynamic/greater.py
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_0be8981c4e1d312ebe09a9b4a1e6ad7e.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_0be8981c4e1d312ebe09a9b4a1e6ad7e.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_2cec37622a47709f5b48a10a51f94f27.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_2cec37622a47709f5b48a10a51f94f27.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_56b04f7ea5e989ffce72088a3879e561.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_56b04f7ea5e989ffce72088a3879e561.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_5b203a765138800d563ddcad37e2e9eb.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_5b203a765138800d563ddcad37e2e9eb.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_5e6479b8892c5da592846449f2d301e8.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_5e6479b8892c5da592846449f2d301e8.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/config/ascend910b/binary_info_config.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/config/ascend910b/greater.json
+./packages/vendors/customize/op_impl/ai_core/tbe/op_tiling/lib/linux/aarch64/libcust_opmaster_rt2.0.so
+./packages/vendors/customize/op_impl/ai_core/tbe/op_tiling/liboptiling.so
+./packages/vendors/customize/op_proto/inc/op_proto.h
+./packages/vendors/customize/op_proto/lib/linux/aarch64/libcust_opsproto_rt2.0.so
+./packages/vendors/customize/version.info
+./uninstall.sh
+./upgrade.sh
+CRC: 3343909191
+SHA256: 63d244409469a09497ca0503a528aae5a901a5720d443deeaff5d9c21016a21a
+Skipping md5sum at user request
+
+Self-extractable archive "custom_opp_euleros_aarch64.run" successfully created.
+Copy /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/_CPack_Packages/Linux/External/custom_opp_euleros_aarch64.run/custom_opp_euleros_aarch64.run to /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/
+CPack: - package: /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/custom_opp_euleros_aarch64.run.json generated.
+CPack: - package: /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/custom_opp_euleros_aarch64.run generated.
+physical_soc=Ascend910B4
+physical_chip_version=V1
+pcie_bus_id=0000:02:00.0
+npu_device_id=3
+npu_chip_id=0
+compile_target=ascend910b
+simulator_target=none
+cann_version=8.5.0
+ops_version=8.5.0
+ops_package_name=Ascend-cann-910b-ops
+cann_root=/home/ma-user/Ascend/cann-8.5.0
+ascend_opp_path=/home/ma-user/Ascend/cann-8.5.0/opp
+removed_stale_cann_paths=PATH=/usr/local/Ascend/ascend-toolkit/latest/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/ccec_compiler/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/ccec_compiler/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/ccec_compiler/bin|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/lib64/plugin/opskernel|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/lib64/plugin/nnengine|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe/op_tiling/lib/|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/python/site-packages|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/python/site-packages|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/tools/ms_fmk_transplt/torch_npu_bridge|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/python/site-packages
+ccec=/home/ma-user/Ascend/cann-8.5.0/tools/bisheng_compiler/bin/bisheng
+msprof=/home/ma-user/Ascend/cann-8.5.0/tools/profiler/bin/msprof
+driver_version=25.5.1
+hardware_fingerprint=5ae7badb6889426d1492119087fc8c73b8a04a70f7172d6e6f646c253186aa2e
+toolchain_fingerprint=d86f504d614595013059deed2460ee7d0fecb752cde0e0156f27494873d0995c
+device_identity=/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/profiles/greater/review-input/core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/build/device-identity.json
+experiment=core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297
+build_dir=/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297
+run_file=/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/custom_opp_euleros_aarch64.run
+Verifying archive integrity...     0%    35%    71%  100%   SHA256 checksums are OK. All good.
+Uncompressing version:1.0     0%    35%    71%  100%  
+[ops_custom] [2026-08-27 08:52:53] [INFO] create /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/installed-opp/vendors.
+[ops_custom] [2026-08-27 08:52:53] [INFO] create /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/installed-opp/vendors/customize.
+[ops_custom] [2026-08-27 08:52:53] [INFO] upgrade framework
+[ops_custom] [2026-08-27 08:52:53] [INFO] create /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/installed-opp/vendors/customize/framework.
+[ops_custom] [2026-08-27 08:52:53] [INFO] copy new ops framework files ......
+[ops_custom] [2026-08-27 08:52:53] [INFO] upgrade op proto
+[ops_custom] [2026-08-27 08:52:53] [INFO] create /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/installed-opp/vendors/customize/op_proto.
+[ops_custom] [2026-08-27 08:52:53] [INFO] copy new ops op_proto files ......
+[ops_custom] [2026-08-27 08:52:53] [INFO] upgrade op impl
+[ops_custom] [2026-08-27 08:52:53] [INFO] create /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/installed-opp/vendors/customize/op_impl.
+[ops_custom] [2026-08-27 08:52:53] [INFO] copy new ops op_impl files ......
+[ops_custom] [2026-08-27 08:52:53] [INFO] upgrade op api
+[ops_custom] [2026-08-27 08:52:53] [INFO] create /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/installed-opp/vendors/customize/op_api.
+[ops_custom] [2026-08-27 08:52:53] [INFO] copy new ops op_api files ......
+[ops_custom] [2026-08-27 08:52:53] [INFO] upgrade uninstall
+[ops_custom] [2026-08-27 08:52:53] [INFO] copy new uninstall.sh files ......
+[ops_custom] [2026-08-27 08:52:53] [INFO] upgrade version.info
+[ops_custom] [2026-08-27 08:52:53] [INFO] copy new version.info files ......
+[ops_custom] [2026-08-27 08:52:53] [INFO] no need to upgrade custom.proto files
+[ops_custom] [2026-08-27 08:52:53] [INFO] using requirements: when custom module install finished or before you run the custom module, execute the command [ source /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/installed-opp/vendors/customize/bin/set_env.bash ] to set the environment path
+SUCCESS
+install_root=/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/installed-opp
+evidence_dir=/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/profiles/greater/review-input/core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/build
+experiment_env=/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/experiment.env
+next: source /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/experiment.env

@@ -1,0 +1,5 @@
+	Total Count                    : 1
+
+	NPU ID                         : 3
+	Chip Count                     : 1
+

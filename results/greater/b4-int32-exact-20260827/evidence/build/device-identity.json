@@ -1,0 +1,73 @@
+{
+  "asc_cmake_dir": "/home/ma-user/Ascend/cann-8.5.0/aarch64-linux/lib64/cmake",
+  "ascend_opp_path": "/home/ma-user/Ascend/cann-8.5.0/opp",
+  "cann_environment": {
+    "ASCEND_AICPU_PATH": "/home/ma-user/Ascend/cann-8.5.0",
+    "ASCEND_HOME_PATH": "/home/ma-user/Ascend/cann-8.5.0",
+    "ASCEND_TOOLKIT_HOME": "/home/ma-user/Ascend/cann-8.5.0"
+  },
+  "cann_install_info": "/home/ma-user/Ascend/cann-8.5.0/aarch64-linux/ascend_toolkit_install.info",
+  "cann_install_info_sha256": "adf17278aa71b22af818a11ce3b6ca089ba82a363687feae92098c9365354429",
+  "cann_root": "/home/ma-user/Ascend/cann-8.5.0",
+  "cann_version": "8.5.0",
+  "captured_at_utc": "2026-08-27T00:52:52+00:00",
+  "ccec_realpath": "/home/ma-user/Ascend/cann-8.5.0/tools/bisheng_compiler/bin/bisheng",
+  "ccec_version": "2026-01-13T09:46:36+08:00 clang version 15.0.5 (clang-5c68a1cb1231 flang-5c68a1cb1231)",
+  "chip_id": 0,
+  "cmake_cache": "/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/CMakeCache.txt",
+  "cmake_cache_sha256": "6ecebf1245b3f19b41a8fb9380fc29a4fd1e06c189f213d328b3388e75c9874b",
+  "commands": {
+    "board": [
+      "/usr/local/sbin/npu-smi",
+      "info",
+      "-t",
+      "board",
+      "-i",
+      "3",
+      "-c",
+      "0"
+    ],
+    "common": [
+      "/usr/local/sbin/npu-smi",
+      "info",
+      "-t",
+      "common",
+      "-i",
+      "3"
+    ],
+    "info": [
+      "/usr/local/sbin/npu-smi",
+      "info"
+    ],
+    "list": [
+      "/usr/local/sbin/npu-smi",
+      "info",
+      "-l"
+    ]
+  },
+  "compile_target": "ascend910b",
+  "compile_target_source": "/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/CMakeCache.txt",
+  "device_id": 3,
+  "device_mapping_status": "single-visible-npu-smi-and-acl-required",
+  "driver_version": "25.5.1",
+  "expected_cann_version": "8.5.0",
+  "expected_compile_target": "ascend910b",
+  "expected_ops_package": "Ascend-cann-910b-ops",
+  "expected_physical_soc": "Ascend910B4",
+  "hardware_fingerprint": "5ae7badb6889426d1492119087fc8c73b8a04a70f7172d6e6f646c253186aa2e",
+  "hostname": "notebook-1abee89e-d018-4553-bdb5-3865a3850868",
+  "msprof_realpath": "/home/ma-user/Ascend/cann-8.5.0/tools/profiler/bin/msprof",
+  "msprof_version": "unavailable(exit=255)",
+  "ops_install_info": "/home/ma-user/Ascend/cann-8.5.0/aarch64-linux/ascend_ops_install.info",
+  "ops_install_info_sha256": "e138602edccdf242a2bbff837f583e1380135451ed84271ddba0b48f253ea7a1",
+  "ops_package_name": "Ascend-cann-910b-ops",
+  "ops_version": "8.5.0",
+  "pcie_bus_id": "0000:02:00.0",
+  "physical_chip_name": "910B4",
+  "physical_chip_version": "V1",
+  "physical_soc": "Ascend910B4",
+  "removed_stale_cann_paths": "PATH=/usr/local/Ascend/ascend-toolkit/latest/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/ccec_compiler/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/ccec_compiler/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/ccec_compiler/bin|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/lib64/plugin/opskernel|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/lib64/plugin/nnengine|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe/op_tiling/lib/|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/python/site-packages|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/python/site-packages|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/tools/ms_fmk_transplt/torch_npu_bridge|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/python/site-packages",
+  "schema_version": 2,
+  "simulator_target": null,
+  "toolchain_fingerprint": "d86f504d614595013059deed2460ee7d0fecb752cde0e0156f27494873d0995c"
+}

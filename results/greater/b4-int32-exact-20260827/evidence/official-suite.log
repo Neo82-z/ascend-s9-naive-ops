@@ -1,0 +1,101 @@
+[ok] bash: /usr/bin/bash
+[ok] cmake: /home/ma-user/cmake-3.28.3-linux-aarch64/bin/cmake
+[ok] git: /usr/bin/git
+[ok] python3: /home/ma-user/anaconda3/envs/MindSpore/bin/python3
+[ok] CMake 3.28.3 satisfies >= 3.19
+[ok] AGENTS.md
+[ok] CMakeLists.txt
+[ok] CMakePresets.json
+[ok] operators/greater/CMakeLists.txt
+[ok] operators/greater/op_host/CMakeLists.txt
+[ok] operators/greater/op_kernel/CMakeLists.txt
+[ok] Linux device-build host
+[ok] npu-smi: /usr/local/sbin/npu-smi
+[ok] CANN root: /home/ma-user/Ascend/cann-8.5.0
+[ok] ASC CMake package: /home/ma-user/Ascend/cann-8.5.0/compiler/tikcpp/ascendc_kernel_cmake
+[ok] CANN version: 8.5.0
+[ok] CANN ops: Ascend-cann-910b-ops 8.5.0
+[ok] ASCEND_OPP_PATH: /home/ma-user/Ascend/cann-8.5.0/opp
+doctor checks passed
+重新生成whl
+running build
+running build_ext
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch/utils/cpp_extension.py:497: UserWarning: Attempted to use ninja as the BuildExtension backend but we could not find ninja.. Falling back to using the slow distutils backend.
+  warnings.warn(msg.format('we could not find ninja.'))
+running bdist_wheel
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/setuptools/command/install.py:34: SetuptoolsDeprecationWarning: setup.py install is deprecated. Use build and pip and other standards-based tools.
+  warnings.warn(
+installing to build/bdist.linux-aarch64/wheel
+running install
+running install_lib
+running build_ext
+creating build/bdist.linux-aarch64
+creating build/bdist.linux-aarch64/wheel
+copying build/lib.linux-aarch64-cpython-39/custom_ops_lib.cpython-39-aarch64-linux-gnu.so -> build/bdist.linux-aarch64/wheel
+running install_egg_info
+running egg_info
+creating custom_ops.egg-info
+writing custom_ops.egg-info/PKG-INFO
+writing dependency_links to custom_ops.egg-info/dependency_links.txt
+writing top-level names to custom_ops.egg-info/top_level.txt
+writing manifest file 'custom_ops.egg-info/SOURCES.txt'
+reading manifest file 'custom_ops.egg-info/SOURCES.txt'
+writing manifest file 'custom_ops.egg-info/SOURCES.txt'
+Copying custom_ops.egg-info to build/bdist.linux-aarch64/wheel/custom_ops-1.0-py3.9.egg-info
+running install_scripts
+creating build/bdist.linux-aarch64/wheel/custom_ops-1.0.dist-info/WHEEL
+creating 'dist/custom_ops-1.0-cp39-cp39-linux_aarch64.whl' and adding 'build/bdist.linux-aarch64/wheel' to it
+adding 'custom_ops_lib.cpython-39-aarch64-linux-gnu.so'
+adding 'custom_ops-1.0.dist-info/METADATA'
+adding 'custom_ops-1.0.dist-info/WHEEL'
+adding 'custom_ops-1.0.dist-info/top_level.txt'
+adding 'custom_ops-1.0.dist-info/RECORD'
+removing build/bdist.linux-aarch64/wheel
+Looking in indexes: http://pip.modelarts.private.com:8888/repository/pypi/simple
+Processing ./dist/custom_ops-1.0-cp39-cp39-linux_aarch64.whl
+Installing collected packages: custom-ops
+  Attempting uninstall: custom-ops
+    Found existing installation: custom-ops 1.0
+    Uninstalling custom-ops-1.0:
+      Successfully uninstalled custom-ops-1.0
+Successfully installed custom-ops-1.0
+WARNING: You are using pip version 21.0.1; however, version 26.0.1 is available.
+You should consider upgrading via the '/home/ma-user/anaconda3/envs/MindSpore/bin/python3.9 -m pip install --upgrade pip' command.
+[INFO] Start profiling...
+Fail to import hypothesis in common_utils, tests are not derandomized
+1
+test pass
+case1 verify result pass!
+[INFO] Start export data in PROF_000001_20260827085442746_HNGPHJKRKBAHHHKA.
+Thu 27 Aug 2026 08:54:58 [INFO] [MSVP] [27589] msprof_common.py: Start analyzing data in "/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/submission-case-20260827T005214Z-p21276/Greater/PROF_000001_20260827085442746_HNGPHJKRKBAHHHKA/host" ...
+Thu 27 Aug 2026 08:54:58 [INFO] [MSVP] [27589] msprof_common.py: It may take few minutes, please be patient ...
+Thu 27 Aug 2026 08:54:58 [INFO] [MSVP] [27589] msprof_common.py: Analysis data in "/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/submission-case-20260827T005214Z-p21276/Greater/PROF_000001_20260827085442746_HNGPHJKRKBAHHHKA/host" finished.
+Thu 27 Aug 2026 08:54:58 [INFO] [MSVP] [27589] msprof_common.py: Start analyzing data in "/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/submission-case-20260827T005214Z-p21276/Greater/PROF_000001_20260827085442746_HNGPHJKRKBAHHHKA/device_0" ...
+Thu 27 Aug 2026 08:54:58 [INFO] [MSVP] [27589] msprof_common.py: It may take few minutes, please be patient ...
+Thu 27 Aug 2026 08:54:58 [INFO] [MSVP] [27589] msprof_common.py: Analysis data in "/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/submission-case-20260827T005214Z-p21276/Greater/PROF_000001_20260827085442746_HNGPHJKRKBAHHHKA/device_0" finished.
+Thu 27 Aug 2026 08:54:58 [INFO] [MSVP] [27589] msprof_export.py: All collected data will be exported, path is: /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/submission-case-20260827T005214Z-p21276/Greater/PROF_000001_20260827085442746_HNGPHJKRKBAHHHKA/device_0.
+Thu 27 Aug 2026 08:54:58 [INFO] [MSVP] [27589] msprof_export.py: There is no timeline data to export for "/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/submission-case-20260827T005214Z-p21276/Greater/PROF_000001_20260827085442746_HNGPHJKRKBAHHHKA/host"
+Thu 27 Aug 2026 08:55:00 [INFO] [MSVP] [27782] msprof_export.py: The data in "/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/submission-case-20260827T005214Z-p21276/Greater/PROF_000001_20260827085442746_HNGPHJKRKBAHHHKA/host" has been analyzed. Parsing phase will be skipped.
+Thu 27 Aug 2026 08:55:00 [INFO] [MSVP] [27782] msprof_export.py: The data in "/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/submission-case-20260827T005214Z-p21276/Greater/PROF_000001_20260827085442746_HNGPHJKRKBAHHHKA/device_0" has been analyzed. Parsing phase will be skipped.
+Thu 27 Aug 2026 08:55:00 [INFO] [MSVP] [27782] msprof_export.py: All collected data will be exported, path is: /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/submission-case-20260827T005214Z-p21276/Greater/PROF_000001_20260827085442746_HNGPHJKRKBAHHHKA/device_0.
+Thu 27 Aug 2026 08:55:00 [INFO] [MSVP] [27782] msprof_export.py: There is no summary data to export for "/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/submission-case-20260827T005214Z-p21276/Greater/PROF_000001_20260827085442746_HNGPHJKRKBAHHHKA/host"
+Thu 27 Aug 2026 08:55:00 [INFO] [MSVP] [27782] msprof_export.py: All collected data will be exported, path is: /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/submission-case-20260827T005214Z-p21276/Greater/PROF_000001_20260827085442746_HNGPHJKRKBAHHHKA/device_0.
+Thu 27 Aug 2026 08:55:00 [INFO] [MSVP] [27782] msprof_export.py: There is no summary data to export for "/tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/submission-case-20260827T005214Z-p21276/Greater/PROF_000001_20260827085442746_HNGPHJKRKBAHHHKA/device_0"
+Thu 27 Aug 2026 08:55:00 [INFO] [MSVP] [27782] msprof_common.py: Start exporting summary output_file.
+Thu 27 Aug 2026 08:55:00 [INFO] [MSVP] [27782] msprof_common.py: End exporting summary output_file.The file is stored in the /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/submission-case-20260827T005214Z-p21276/Greater/PROF_000001_20260827085442746_HNGPHJKRKBAHHHKA/mindstudio_profiler_output path.
+[INFO] Export all data in PROF_000001_20260827085442746_HNGPHJKRKBAHHHKA done.
+[INFO] Start query data in PROF_000001_20260827085442746_HNGPHJKRKBAHHHKA.
+Job Info	Device ID	Dir Name	Collection Time           	Model ID	Iteration Number	Top Time Iteration	Rank ID	
+
+NA      	         	host    	2026-08-27 08:54:42.749395	N/A     	N/A             	N/A               	0      	
+
+NA      	0        	device_0	2026-08-27 08:54:43.608169	N/A     	N/A             	N/A               	0      	
+
+[INFO] Query all data in PROF_000001_20260827085442746_HNGPHJKRKBAHHHKA done.
+[INFO] Profiling finished.
+[INFO] Process profiling data complete. Data is saved in /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/build/submission-case-20260827T005214Z-p21276/Greater/PROF_000001_20260827085442746_HNGPHJKRKBAHHHKA
+time_base = 9999999999999 time_use = 3780000
+Operator performance and accuracy have passed
+official_cases=1
+total_us=3.780000
+Official suite evidence: /tmp/codex-b4-package-work/.ascend-s9-greater-submit-48424dc1fc48.m4htl3/repo/profiles/greater/review-input/core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-submission-48424dc1fc48-20260827T005217Z-p21297/official-20260827T005413Z

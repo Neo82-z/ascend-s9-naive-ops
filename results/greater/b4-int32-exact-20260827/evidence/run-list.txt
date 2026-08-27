@@ -1,0 +1,28 @@
+Target directory: makeself-22996-20260827085250
+-r-xr----- ma-user/ma-group 164 2026-08-27 08:52 ./help.info
+-r-xr----- ma-user/ma-group 13315 2026-08-27 08:52 ./install.sh
+-rw-r--r-- ma-user/ma-group   192 2026-08-27 08:52 ./packages/vendors/customize/framework/plugin/npu_supported_ops.json
+-rw-r--r-- ma-user/ma-group  1025 2026-08-27 08:52 ./packages/vendors/customize/op_api/include/aclnn_greater.h
+-rwxr-xr-x ma-user/ma-group 85008 2026-08-27 08:52 ./packages/vendors/customize/op_api/lib/libcust_opapi.so
+-rw-r--r-- ma-user/ma-group  1325 2026-08-27 08:52 ./packages/vendors/customize/op_impl/ai_core/tbe/config/ascend910b/aic-ascend910b-ops-info.json
+-rw-r--r-- ma-user/ma-group 102467 2026-08-27 08:52 ./packages/vendors/customize/op_impl/ai_core/tbe/customize_impl/dynamic/greater.cpp
+-rw-r--r-- ma-user/ma-group  11177 2026-08-27 08:52 ./packages/vendors/customize/op_impl/ai_core/tbe/customize_impl/dynamic/greater.py
+-rw-r--r-- ma-user/ma-group   3206 2026-08-27 08:52 ./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_0be8981c4e1d312ebe09a9b4a1e6ad7e.json
+-rw-r--r-- ma-user/ma-group 100584 2026-08-27 08:52 ./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_0be8981c4e1d312ebe09a9b4a1e6ad7e.o
+-rw-r--r-- ma-user/ma-group   3202 2026-08-27 08:52 ./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_2cec37622a47709f5b48a10a51f94f27.json
+-rw-r--r-- ma-user/ma-group  62952 2026-08-27 08:52 ./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_2cec37622a47709f5b48a10a51f94f27.o
+-rw-r--r-- ma-user/ma-group   3206 2026-08-27 08:52 ./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_56b04f7ea5e989ffce72088a3879e561.json
+-rw-r--r-- ma-user/ma-group 100584 2026-08-27 08:52 ./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_56b04f7ea5e989ffce72088a3879e561.o
+-rw-r--r-- ma-user/ma-group   3216 2026-08-27 08:52 ./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_5b203a765138800d563ddcad37e2e9eb.json
+-rw-r--r-- ma-user/ma-group  58856 2026-08-27 08:52 ./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_5b203a765138800d563ddcad37e2e9eb.o
+-rw-r--r-- ma-user/ma-group   3200 2026-08-27 08:52 ./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_5e6479b8892c5da592846449f2d301e8.json
+-rw-r--r-- ma-user/ma-group  58856 2026-08-27 08:52 ./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_5e6479b8892c5da592846449f2d301e8.o
+-rw-r--r-- ma-user/ma-group   2809 2026-08-27 08:52 ./packages/vendors/customize/op_impl/ai_core/tbe/kernel/config/ascend910b/binary_info_config.json
+-rw-r--r-- ma-user/ma-group   7756 2026-08-27 08:52 ./packages/vendors/customize/op_impl/ai_core/tbe/kernel/config/ascend910b/greater.json
+-rwxr-xr-x ma-user/ma-group 1159400 2026-08-27 08:52 ./packages/vendors/customize/op_impl/ai_core/tbe/op_tiling/lib/linux/aarch64/libcust_opmaster_rt2.0.so
+lrwxrwxrwx ma-user/ma-group       0 2026-08-27 08:52 ./packages/vendors/customize/op_impl/ai_core/tbe/op_tiling/liboptiling.so -> lib/linux/aarch64/libcust_opmaster_rt2.0.so
+-rw-r--r-- ma-user/ma-group     314 2026-08-27 08:52 ./packages/vendors/customize/op_proto/inc/op_proto.h
+-rwxr-xr-x ma-user/ma-group 1173168 2026-08-27 08:52 ./packages/vendors/customize/op_proto/lib/linux/aarch64/libcust_opsproto_rt2.0.so
+-rw-r--r-- ma-user/ma-group      29 2026-08-27 08:52 ./packages/vendors/customize/version.info
+-r-xr----- ma-user/ma-group    2489 2026-08-27 08:52 ./uninstall.sh
+-r-xr----- ma-user/ma-group    4788 2026-08-27 08:52 ./upgrade.sh

@@ -1,0 +1,9 @@
+embedded_kernel=./packages/vendors/customize/op_impl/ai_core/tbe/customize_impl/dynamic/greater.cpp
+embedded_source_count=1
+kernel_json_count=5
+kernel_object_count=5
+repository_kernel_sha256=c4aa925c64ac938b8db04655d589f3dcb4ef3458217957fd2d1e406438cc5aff
+embedded_kernel_sha256=c4aa925c64ac938b8db04655d589f3dcb4ef3458217957fd2d1e406438cc5aff
+comparison=match
+mte3_fast_path=present
+retired_work_unit_markers=absent
