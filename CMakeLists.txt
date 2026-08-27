@@ -3,7 +3,10 @@ cmake_minimum_required(VERSION 3.19)
 project(ascend_s9_naive_ops LANGUAGES C CXX)
 
 set(ASCEND_S9_OPERATOR "greater" CACHE STRING "Operator to configure")
-set_property(CACHE ASCEND_S9_OPERATOR PROPERTY STRINGS greater)
+set_property(
+  CACHE ASCEND_S9_OPERATOR
+  PROPERTY STRINGS greater square_sum_v1
+)
 
 option(
   ASCEND_S9_METADATA_ONLY

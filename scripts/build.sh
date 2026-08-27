@@ -4,19 +4,24 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 operator_name="${1:-greater}"
 
-if [[ "${operator_name}" != "greater" ]]; then
-  echo "unsupported operator: ${operator_name}" >&2
-  exit 2
-fi
+case "${operator_name}" in
+  greater|square_sum_v1)
+    source_stem="${operator_name}"
+    ;;
+  *)
+    echo "unsupported operator: ${operator_name}" >&2
+    exit 2
+    ;;
+esac
 
 "${repo_root}/scripts/doctor.sh" --device
 
 for source_path in \
-  "${repo_root}/operators/${operator_name}/op_host/greater.cpp" \
-  "${repo_root}/operators/${operator_name}/op_host/greater_tiling.h" \
-  "${repo_root}/operators/${operator_name}/op_kernel/greater.cpp"; do
+  "${repo_root}/operators/${operator_name}/op_host/${source_stem}.cpp" \
+  "${repo_root}/operators/${operator_name}/op_host/${source_stem}_tiling.h" \
+  "${repo_root}/operators/${operator_name}/op_kernel/${source_stem}.cpp"; do
   if [[ ! -f "${source_path}" ]]; then
-    echo "Greater v0 is not implemented yet: missing ${source_path}" >&2
+    echo "${operator_name} is not implemented yet: missing ${source_path}" >&2
     exit 1
   fi
 done
