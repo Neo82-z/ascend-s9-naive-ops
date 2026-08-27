@@ -68,7 +68,6 @@ constexpr uint32_t INT32_WIDE_TILE_CANDIDATE = 10752;
 constexpr uint32_t INT32_MAX_REPEAT_ELEMENTS =
     VECTOR_BYTES / sizeof(int32_t);
 constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
-constexpr uint32_t MAX_INT32_FULL_PERIOD_GROUPS = 3;
 // dav-c220 exposes 192 KiB of physical UB, but CANN 8.5 reserves the top
 // 8 KiB for Level-2 helpers at TMP_UB_OFFSET. TPipe allocations must remain
 // below TOTAL_VEC_LOCAL_SIZE (184 KiB), even when GetLocalMemSize reports the
@@ -1171,37 +1170,6 @@ uint64_t EstimateInt32DoubleBufferFlatUbBytes(
         flatInputBytes + flatOutputBytes;
 }
 
-uint64_t EstimateInt32FullPeriodGroupUbBytes(
-    const BroadcastTiling &tiling, uint32_t groupPeriods)
-{
-    // A grouped full-period executor keeps only one period of Vector scratch
-    // live while the VECIN/VECOUT queues hold groupPeriods complete periods.
-    // The changing input and output ping-pong; the compact reused input keeps
-    // one slot containing one row per grouped period.
-    const uint64_t inputRowBytes =
-        static_cast<uint64_t>(tiling.tileElements) * sizeof(int32_t);
-    const uint64_t outputRowBytes =
-        AlignUp(tiling.tileElements, DATA_COPY_ALIGN_BYTES);
-    const uint64_t computeElements =
-        tiling.periodRows * tiling.tileElements;
-    const uint64_t maskBytes = AlignUp(
-        CeilDiv(computeElements, 8), DATA_COPY_ALIGN_BYTES);
-    const uint64_t int32ScratchBytes =
-        computeElements * sizeof(int32_t);
-    const uint64_t halfScratchBytes =
-        computeElements * sizeof(uint16_t);
-    const uint64_t reusedBytes =
-        static_cast<uint64_t>(groupPeriods) * inputRowBytes;
-    const uint64_t changingBytes =
-        2 * static_cast<uint64_t>(groupPeriods) *
-        tiling.periodRows * inputRowBytes;
-    const uint64_t outputBytes =
-        2 * static_cast<uint64_t>(groupPeriods) *
-        tiling.periodRows * outputRowBytes;
-    return reusedBytes + changingBytes + outputBytes + maskBytes +
-        int32ScratchBytes + 2 * halfScratchBytes;
-}
-
 uint32_t ChooseInt32ReusedRowBatchRows(const BroadcastTiling &tiling,
     uint32_t blockDim, uint64_t ubBytes)
 {
@@ -1606,23 +1574,6 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
                 !useStridedMinMax) {
                 return KeyValue(BroadcastKey::INNER_RUN);
             }
-            uint32_t groupPeriods = 1;
-            for (uint32_t candidate = MAX_INT32_FULL_PERIOD_GROUPS;
-                 candidate > 1;
-                 --candidate) {
-                const uint64_t groupedRows =
-                    static_cast<uint64_t>(candidate) * tiling.periodRows;
-                if (rowsPerCore >= 2 * groupedRows &&
-                    groupedRows <= std::numeric_limits<uint32_t>::max() &&
-                    EstimateInt32FullPeriodGroupUbBytes(
-                        tiling, candidate) <=
-                        UsableTpipeUbBytes(target.ubBytes)) {
-                    groupPeriods = candidate;
-                    break;
-                }
-            }
-            tiling.batchRows = static_cast<uint32_t>(
-                static_cast<uint64_t>(groupPeriods) * tiling.periodRows);
             return KeyValue(reuseSelf
                 ? BroadcastKey::INNER_RUN_REUSED_SELF_PIPELINE
                 : BroadcastKey::INNER_RUN_REUSED_OTHER_PIPELINE);

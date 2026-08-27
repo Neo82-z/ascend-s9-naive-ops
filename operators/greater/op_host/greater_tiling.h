@@ -41,10 +41,7 @@ struct BroadcastTiling {
     // INNER_RUN lengths and strides are measured in elements.
     // totalElements = runElements * rowCount; periodRows divides rowCount.
     // A zero row step marks an operand reusable across the current period.
-    // key9 batches never cross a period, segment, or core row range. The
-    // full-period key10/11 specialization may encode several complete adjacent
-    // periods in batchRows; Device still checks physical adjacency before
-    // coalescing their DMA transactions.
+    // A batch never crosses a period, segment, or core row range.
     uint64_t runElements;
     uint64_t rowCount;
     uint64_t periodRows;
