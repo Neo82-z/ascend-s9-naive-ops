@@ -1445,7 +1445,7 @@ private:
         AscendC::LocalTensor<uint8_t> notGreaterMask =
             maskBuffer.Get<uint8_t>();
 
-        AscendC::Max(maximum, selfLocal, otherLocal, computeLength);
+        MaxInt32Aligned<T>(maximum, selfLocal, otherLocal, computeLength);
         AscendC::Compare(notGreaterMask, maximum, otherLocal, AscendC::CMPMODE::EQ, computeLength);
 
         MaterializeInt32NotGreaterMask(
@@ -1467,11 +1467,82 @@ private:
             static_cast<half>(1),
             AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
             computeLength);
-        AscendC::Cast(
-            outputLocal,
-            result,
-            AscendC::RoundMode::CAST_NONE,
-            computeLength);
+        CastInt32BooleanResult<T>(outputLocal, result, computeLength);
+    }
+
+    template <typename ExactT>
+    __aicore__ inline void MaxInt32Aligned(
+        AscendC::LocalTensor<int32_t> destination,
+        AscendC::LocalTensor<int32_t> selfLocal,
+        AscendC::LocalTensor<int32_t> otherLocal,
+        uint32_t computeLength)
+    {
+        if constexpr (AscendC::IsSameType<ExactT, int32_t>::value) {
+            constexpr uint32_t SAFE_NORMAL_MASK_ELEMENTS = 128;
+            if (computeLength % SAFE_NORMAL_MASK_ELEMENTS == 0) {
+                if ASCEND_IS_AIV {
+                    // Two INT32 VMAX repeats cover one normal full mask.  The
+                    // Level-2 count API switches mask mode to count and back
+                    // for every tile; direct repeat lowering emits the same
+                    // VMAX sequence without those scalar writes.  A lone
+                    // 64-element repeat is deliberately left on Level-2: B4
+                    // validation found different mask semantics for that tail.
+                    const uint8_t repeatCount = static_cast<uint8_t>(
+                        computeLength / INT32_MAX_REPEAT_ELEMENTS);
+                    AscendC::BinaryRepeatParams repeatParams;
+                    AscendC::MaxIntrinsicsImpl(
+                        (__ubuf__ int32_t*)destination.GetPhyAddr(),
+                        (__ubuf__ int32_t*)selfLocal.GetPhyAddr(),
+                        (__ubuf__ int32_t*)otherLocal.GetPhyAddr(),
+                        repeatCount,
+                        repeatParams);
+                }
+                return;
+            }
+            AscendC::Max(
+                destination, selfLocal, otherLocal, computeLength);
+        }
+    }
+
+    template <typename ExactT>
+    __aicore__ inline void CastInt32BooleanResult(
+        AscendC::LocalTensor<uint8_t> destination,
+        AscendC::LocalTensor<half> source,
+        uint32_t computeLength)
+    {
+        if constexpr (AscendC::IsSameType<ExactT, int32_t>::value) {
+            constexpr uint32_t CAST_REPEAT_ELEMENTS = 128;
+            if (computeLength % CAST_REPEAT_ELEMENTS == 0) {
+                if ASCEND_IS_AIV {
+                    // One half->uint8 VCONV repeat consumes 128 elements.
+                    // Select restores normal mode with a half-width mask, but
+                    // VCONV interprets the mask using its uint8 destination.
+                    // The Level-0 API resets the full destination mask without
+                    // paying the Level-2 count-mode round trip.  A 64-element
+                    // aligned tail keeps the original Level-2 lowering below.
+                    const uint8_t repeatCount = static_cast<uint8_t>(
+                        computeLength / CAST_REPEAT_ELEMENTS);
+                    const uint64_t fullMask[2] = {
+                        static_cast<uint64_t>(-1),
+                        static_cast<uint64_t>(-1),
+                    };
+                    const AscendC::UnaryRepeatParams repeatParams{1, 1, 4, 8};
+                    AscendC::Cast(
+                        destination,
+                        source,
+                        AscendC::RoundMode::CAST_NONE,
+                        fullMask,
+                        repeatCount,
+                        repeatParams);
+                }
+                return;
+            }
+            AscendC::Cast(
+                destination,
+                source,
+                AscendC::RoundMode::CAST_NONE,
+                computeLength);
+        }
     }
 
     __aicore__ inline void ComputeExactInt32SignDiff(
