@@ -1655,12 +1655,7 @@ class Kernel {
     using Queues = QueueConfiguration<Policy::PIPELINE>;
     static constexpr bool USE_INPUT_MATERIALIZER =
         ComparePolicy<T>::USE_EXACT_INT32_VECTOR && USE_INT32_UB_BROADCAST;
-    static constexpr uint32_t OUTPUT_QUEUE_DEPTH =
-        Policy::PIPELINE != PipelineKind::NONE &&
-        ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
-        USE_INT32_UB_BROADCAST
-        ? SINGLE_BUFFER
-        : Queues::OUTPUT_DEPTH;
+    static constexpr uint32_t OUTPUT_QUEUE_DEPTH = Queues::OUTPUT_DEPTH;
 
 public:
     __aicore__ inline void Init(GM_ADDR self, GM_ADDR other, GM_ADDR output, const BroadcastTiling &tiling)
