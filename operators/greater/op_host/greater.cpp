@@ -1585,14 +1585,10 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
 
         // For a genuine multi-batch period, preserve the key9 batch length
         // when the ping-pong input/output budget fits and otherwise use the
-        // largest legal pipeline batch.  A one-row slot is still a real
-        // pipeline: while Vector consumes row N, MTE2 can fill the second
-        // changing-input slot with row N+1.  Max/EQ made this narrow 192-KiB
-        // tier possible for long INT32 rows, so do not require row batching
-        // in addition to double buffering.
+        // largest legal pipeline batch.
         const uint32_t pipelinedBatchRows = static_cast<uint32_t>(
             std::min<uint64_t>(pipelineCapacity, singleBufferBatchRows));
-        if (pipelinedBatchRows == 0 ||
+        if (pipelinedBatchRows < 2 ||
             CeilDiv(steadyRows, pipelinedBatchRows) < 2) {
             return KeyValue(BroadcastKey::INNER_RUN);
         }
