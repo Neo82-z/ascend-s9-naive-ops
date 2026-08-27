@@ -1130,6 +1130,19 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const BroadcastTiling &tiling,
         4 * maskBytes + 5 * halfRowBytes;
 }
 
+uint64_t EstimateInt32DoubleBufferFlatUbBytes(
+    const BroadcastTiling &tiling, uint32_t batchRows)
+{
+    // The flat INT32 executor already accounts for one changing-input slot
+    // and one output slot in the single-buffer estimate. The INT32 key10/11
+    // specialization ping-pongs only the changing input: keeping VECOUT at
+    // depth one avoids shrinking the row batch merely to overlap MTE3.
+    const uint64_t flatInputBytes =
+        static_cast<uint64_t>(tiling.tileElements) * batchRows * sizeof(int32_t);
+    return EstimateInt32SingleBufferRowBatchUbBytes(tiling, batchRows) +
+        flatInputBytes;
+}
+
 uint32_t ChooseInt32ReusedRowBatchRows(const BroadcastTiling &tiling,
     uint32_t blockDim, uint64_t ubBytes)
 {
@@ -1159,6 +1172,36 @@ uint32_t ChooseInt32ReusedRowBatchRows(const BroadcastTiling &tiling,
         const uint32_t middle = low + (high - low) / 2;
         if (EstimateInt32SingleBufferRowBatchUbBytes(tiling, middle) <=
             ubBytes) {
+            selected = middle;
+            low = middle + 1;
+        } else {
+            high = middle - 1;
+        }
+    }
+    return selected;
+}
+
+uint32_t ChooseInt32PipelinedRowBatchRows(const BroadcastTiling &tiling,
+    uint32_t blockDim, uint64_t ubBytes)
+{
+    if (blockDim == 0 || ubBytes == 0) {
+        return 0;
+    }
+    const uint64_t minRowsPerCore = tiling.rowCount / blockDim;
+    const uint64_t maximumRows = std::min<uint64_t>(
+        std::min<uint64_t>(tiling.periodRows, minRowsPerCore),
+        std::numeric_limits<uint16_t>::max());
+    if (maximumRows == 0 ||
+        EstimateInt32DoubleBufferFlatUbBytes(tiling, 1) > ubBytes) {
+        return 0;
+    }
+
+    uint32_t low = 1;
+    uint32_t high = static_cast<uint32_t>(maximumRows);
+    uint32_t selected = 0;
+    while (low <= high) {
+        const uint32_t middle = low + (high - low) / 2;
+        if (EstimateInt32DoubleBufferFlatUbBytes(tiling, middle) <= ubBytes) {
             selected = middle;
             low = middle + 1;
         } else {
@@ -1434,11 +1477,16 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
     ConfigureScalarInnerRunOutputBatching(tiling, dataType);
     ConfigureInt32ReusedRowBatch(target, tiling, dataType, blockDim);
 
+    const bool useInt32FlatPipeline =
+        dataType == ge::DT_INT32 &&
+        USE_INT32_ROW_BATCH && USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST;
+    const bool useNativeComparePipeline =
+        dataType == ge::DT_FLOAT16 || dataType == ge::DT_FLOAT;
     if (!USE_DOUBLE_BUFFER || blockDim == 0 ||
         tiling.segmentCount != 1 ||
         tiling.selfMode != INNER_RUN_CONTIGUOUS ||
         tiling.otherMode != INNER_RUN_CONTIGUOUS ||
-        (dataType != ge::DT_FLOAT16 && dataType != ge::DT_FLOAT)) {
+        (!useNativeComparePipeline && !useInt32FlatPipeline)) {
         return KeyValue(BroadcastKey::INNER_RUN);
     }
 
@@ -1457,17 +1505,45 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
     // 才进入实验路径；核边界产生的极短 chunk 仍可由 Device 正确处理。
     const uint64_t minRowsPerCore = tiling.rowCount / blockDim;
     if (tiling.periodRows < FAST_PATH_MIN_ROWS ||
-        minRowsPerCore < FAST_PATH_MIN_ROWS ||
-        EstimateInnerRunDoubleBufferUbBytes(tiling, TypeSize(dataType), 1) >
-            FAST_PATH_UB_LIMIT) {
+        minRowsPerCore < FAST_PATH_MIN_ROWS) {
         return KeyValue(BroadcastKey::INNER_RUN);
     }
 
     const uint64_t changingRowStep = reuseSelf
         ? tiling.otherRowStep
         : tiling.selfRowStep;
-    tiling.batchRows = ChoosePipelinedInnerRunBatchRows(
-        tiling, TypeSize(dataType), blockDim, changingRowStep);
+    if (changingRowStep < tiling.runElements) {
+        return KeyValue(BroadcastKey::INNER_RUN);
+    }
+    if (useInt32FlatPipeline) {
+        const uint32_t singleBufferBatchRows = tiling.batchRows;
+        const uint32_t pipelineCapacity = ChooseInt32PipelinedRowBatchRows(
+            tiling, blockDim, target.ubBytes);
+        const uint64_t steadyRows = std::min<uint64_t>(
+            tiling.periodRows, tiling.rowCount / blockDim);
+        // A full-period single batch has no MTE2 steady state to overlap. It
+        // also benefits from key9's single VECOUT slot without pipeline queue
+        // events, so leave it on key9. For a genuine multi-batch period,
+        // preserve the key9 batch length when the ping-pong input budget fits
+        // and otherwise use the largest legal pipeline batch.
+        if (steadyRows < 4 || singleBufferBatchRows == steadyRows) {
+            return KeyValue(BroadcastKey::INNER_RUN);
+        }
+        const uint32_t pipelinedBatchRows = static_cast<uint32_t>(
+            std::min<uint64_t>(pipelineCapacity, singleBufferBatchRows));
+        if (pipelinedBatchRows < 2 ||
+            CeilDiv(steadyRows, pipelinedBatchRows) < 2) {
+            return KeyValue(BroadcastKey::INNER_RUN);
+        }
+        tiling.batchRows = pipelinedBatchRows;
+    } else {
+        if (EstimateInnerRunDoubleBufferUbBytes(
+                tiling, TypeSize(dataType), 1) > FAST_PATH_UB_LIMIT) {
+            return KeyValue(BroadcastKey::INNER_RUN);
+        }
+        tiling.batchRows = ChoosePipelinedInnerRunBatchRows(
+            tiling, TypeSize(dataType), blockDim, changingRowStep);
+    }
 
     return KeyValue(reuseSelf
         ? BroadcastKey::INNER_RUN_REUSED_SELF_PIPELINE

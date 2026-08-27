@@ -1539,6 +1539,12 @@ class Kernel {
     using Queues = QueueConfiguration<Policy::PIPELINE>;
     static constexpr bool USE_INPUT_MATERIALIZER =
         ComparePolicy<T>::USE_EXACT_INT32_VECTOR && USE_INT32_UB_BROADCAST;
+    static constexpr uint32_t OUTPUT_QUEUE_DEPTH =
+        Policy::PIPELINE != PipelineKind::NONE &&
+        ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+        USE_INT32_UB_BROADCAST
+        ? SINGLE_BUFFER
+        : Queues::OUTPUT_DEPTH;
 
 public:
     __aicore__ inline void Init(GM_ADDR self, GM_ADDR other, GM_ADDR output, const BroadcastTiling &tiling)
@@ -2071,12 +2077,25 @@ public:
                 inputTransport.template DeQue<ChangingSide>();
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
-            for (uint32_t row = 0; row < currentRows; ++row) {
+            if constexpr (
+                ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+                USE_INT32_UB_BROADCAST) {
+                AscendC::LocalTensor<T> materializedReused =
+                    materializer.BroadcastRows(
+                        reusedLocal, currentRows, tileElements);
                 ComputeLoadedInputsOrderedTo<ReusedSide>(
-                    reusedLocal,
-                    changingLocal[row * tileElements],
-                    outputLocal[row * tileElements],
-                    computeLength);
+                    materializedReused,
+                    changingLocal,
+                    outputLocal,
+                    currentRows * tileElements);
+            } else {
+                for (uint32_t row = 0; row < currentRows; ++row) {
+                    ComputeLoadedInputsOrderedTo<ReusedSide>(
+                        reusedLocal,
+                        changingLocal[row * tileElements],
+                        outputLocal[row * tileElements],
+                        computeLength);
+                }
             }
             inputTransport.template Free<ChangingSide>(changingLocal);
             outputTransport.EnQue(outputLocal);
@@ -2317,7 +2336,7 @@ private:
         inputTransport;
     CompareCompute<T> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
-    OutputEpilogue<Queues::OUTPUT_DEPTH> outputTransport;
+    OutputEpilogue<OUTPUT_QUEUE_DEPTH> outputTransport;
     AscendC::TBuf<AscendC::TPosition::VECCALC>
         materializedPeriodBuffer;
     uint64_t blockOffset = 0;
@@ -2332,14 +2351,18 @@ template <BroadcastKey Key, typename T>
 __aicore__ inline void RunKey(GM_ADDR self, GM_ADDR other, GM_ADDR output, const BroadcastTiling &tilingData)
 {
     using Policy = KernelPolicy<Key>;
-    // key 10/11 与 14--19 只对拥有原生 FP16/FP32 Compare 路径的 dtype
-    // 生成。Host 也使用相同 gate；编译期条件避免 Bisheng 为其他 dtype
-    // 实例化不支持的 pipeline/Broadcast 叶子。
+    // key 10/11 normally use native FP16/FP32 Compare. Compact INT32 Max/EQ
+    // may also instantiate them when its flat materializer and ping-pong UB
+    // contract are enabled. Other dtype/key combinations remain compile-time
+    // excluded so Bisheng never sees unsupported pipeline/Broadcast leaves.
     if constexpr (
         (!Policy::IS_MATERIALIZED_PERIOD &&
          !Policy::IS_CROSS_SCALAR_PERIOD &&
          Policy::PIPELINE == PipelineKind::NONE) ||
-        ComparePolicy<T>::USE_COMPARE_SCALAR) {
+        ComparePolicy<T>::USE_COMPARE_SCALAR ||
+        (Policy::PIPELINE != PipelineKind::NONE &&
+         ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+         USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST)) {
         Kernel<T, Policy> op;
         op.Init(self, other, output, tilingData);
         op.Run();
