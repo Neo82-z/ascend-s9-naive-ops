@@ -23,6 +23,43 @@ __aicore__ inline uint32_t MaxU32(uint32_t lhs, uint32_t rhs)
 }
 
 template <typename T>
+__aicore__ inline float ScalarToFp32(T value)
+{
+    if constexpr (AscendC::IsSameType<T, bfloat16_t>::value) {
+        // 910B does not lower a Scalar bfloat16_t -> float cast. BF16 stores
+        // exactly the high 16 bits of FP32, so rebuild the FP32 bit pattern
+        // with integer Scalar instructions instead.
+        const uint32_t bits =
+            static_cast<uint32_t>(reinterpret_cast<uint16_t &>(value)) << 16U;
+        return reinterpret_cast<const float &>(bits);
+    } else {
+        return static_cast<float>(value);
+    }
+}
+
+template <typename T>
+__aicore__ inline T Fp32ToScalar(float value)
+{
+    if constexpr (AscendC::IsSameType<T, bfloat16_t>::value) {
+        // Match round-to-nearest-even instead of truncating FP32. Preserve a
+        // NaN payload explicitly so a NaN cannot be rounded into infinity.
+        const uint32_t bits = reinterpret_cast<const uint32_t &>(value);
+        uint16_t bf16Bits = 0;
+        if ((bits & 0x7fffffffU) > 0x7f800000U) {
+            bf16Bits = static_cast<uint16_t>((bits >> 16U) | 0x0040U);
+        } else {
+            const uint32_t roundingBias = 0x00007fffU + ((bits >> 16U) & 1U);
+            bf16Bits = static_cast<uint16_t>((bits + roundingBias) >> 16U);
+        }
+        bfloat16_t result;
+        reinterpret_cast<uint16_t &>(result) = bf16Bits;
+        return result;
+    } else {
+        return static_cast<T>(value);
+    }
+}
+
+template <typename T>
 class KernelSquareSumV1 {
 public:
     __aicore__ inline void Init(
@@ -126,10 +163,10 @@ public:
                 const uint64_t inputOffset =
                     DecodeReductionOffset(baseInputOffset, reduceOffset);
                 const float value =
-                    static_cast<float>(inputGm_.GetValue(inputOffset));
+                    ScalarToFp32(inputGm_.GetValue(inputOffset));
                 sum += value * value;
             }
-            outputGm_.SetValue(outputOffset, static_cast<T>(sum));
+            outputGm_.SetValue(outputOffset, Fp32ToScalar<T>(sum));
         }
     }
 
