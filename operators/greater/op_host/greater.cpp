@@ -1163,15 +1163,8 @@ uint64_t EstimateInt32DoubleBufferFlatUbBytes(
     // compact reused row remain single-buffered.
     const uint64_t flatInputBytes =
         static_cast<uint64_t>(tiling.tileElements) * batchRows * sizeof(int32_t);
-    // The pipeline specialization refills the Select result tensor with zero
-    // immediately before materializing each packed mask.  It therefore does
-    // not retain key9's second half tensor.  Trading one Duplicate for this
-    // half-row is what lets a long row fit two changing-input slots under
-    // CANN 8.5's 184-KiB TPipe ceiling.
-    const uint64_t refillableZeroHalfBytes =
-        static_cast<uint64_t>(tiling.tileElements) * batchRows * sizeof(uint16_t);
     return EstimateInt32SingleBufferRowBatchUbBytes(tiling, batchRows) +
-        flatInputBytes - refillableZeroHalfBytes;
+        flatInputBytes;
 }
 
 uint32_t ChooseInt32ReusedRowBatchRows(const BroadcastTiling &tiling,

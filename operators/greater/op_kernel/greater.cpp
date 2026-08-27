@@ -1216,7 +1216,7 @@ private:
 
 // Vector owner：管理 Compare/Cast/Select 的全部 TBuf，并封装五 dtype 的
 // 数值语义。它不做 GM 寻址，也不拥有输入或输出 queue。
-template <typename T, bool RefillInt32ZeroInResult = false>
+template <typename T>
 class CompareCompute {
     using Policy = ComparePolicy<T>;
     using ComputeType = typename Policy::ComputeType;
@@ -1252,9 +1252,7 @@ public:
             const uint32_t halfBytes = computeElements * sizeof(half);
             if constexpr (USE_INT32_MAX_EQ) {
                 pipe.InitBuffer(int32Scratch0Buffer, int32Bytes);
-                if constexpr (!RefillInt32ZeroInResult) {
-                    pipe.InitBuffer(int32ZeroHalfBuffer, halfBytes);
-                }
+                pipe.InitBuffer(int32ZeroHalfBuffer, halfBytes);
             } else {
                 // Legacy exact comparison needs sign masks and three int32
                 // scratch rows.  Keep it compiled as the default fallback
@@ -1270,12 +1268,7 @@ public:
                 pipe.InitBuffer(int32SameSignResultBuffer, halfBytes);
                 pipe.InitBuffer(int32FinalResultBuffer, halfBytes);
             }
-            if constexpr (!USE_INT32_MAX_EQ || !RefillInt32ZeroInResult) {
-                AscendC::Duplicate(
-                    int32ZeroHalfBuffer.Get<half>(),
-                    static_cast<half>(0),
-                    computeElements);
-            }
+            AscendC::Duplicate(int32ZeroHalfBuffer.Get<half>(), static_cast<half>(0), computeElements);
         }
     }
 
@@ -1464,33 +1457,16 @@ private:
         AscendC::LocalTensor<uint8_t> outputLocal,
         uint32_t computeLength)
     {
+        AscendC::LocalTensor<half> zeroHalf =
+            int32ZeroHalfBuffer.Get<half>();
         AscendC::LocalTensor<half> result = selectBuffer.Get<half>();
-        if constexpr (RefillInt32ZeroInResult) {
-            // key10/11 spend one Vector instruction to make result its own
-            // zero source.  VSEL supports dst/src0 aliasing; every element is
-            // initialized before the instruction reads it.  This removes a
-            // persistent half-row and leaves enough UB for the second MTE2
-            // slot of long-row INT32 pipelines.
-            AscendC::Duplicate(
-                result, static_cast<half>(0), computeLength);
-            AscendC::Select(
-                result,
-                notGreaterMask,
-                result,
-                static_cast<half>(1),
-                AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
-                computeLength);
-        } else {
-            AscendC::LocalTensor<half> zeroHalf =
-                int32ZeroHalfBuffer.Get<half>();
-            AscendC::Select(
-                result,
-                notGreaterMask,
-                zeroHalf,
-                static_cast<half>(1),
-                AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
-                computeLength);
-        }
+        AscendC::Select(
+            result,
+            notGreaterMask,
+            zeroHalf,
+            static_cast<half>(1),
+            AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
+            computeLength);
         AscendC::Cast(
             outputLocal,
             result,
@@ -2660,11 +2636,7 @@ private:
     AscendC::TPipe pipe;
     InputTileIterator<T, Queues::SELF_DEPTH, Queues::OTHER_DEPTH>
         inputTransport;
-    CompareCompute<
-        T,
-        Policy::PIPELINE != PipelineKind::NONE &&
-            ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
-            USE_INT32_MAX_EQ> compute;
+    CompareCompute<T> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     OutputEpilogue<OUTPUT_QUEUE_DEPTH> outputTransport;
     AscendC::TBuf<AscendC::TPosition::VECCALC>
