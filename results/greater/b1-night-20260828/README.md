@@ -68,6 +68,16 @@ control stayed flat (+0.05%). Dynamic `TPipe::InitBuffer` selection is therefore
 not a viable way to recover the 32-byte initialization cost: UB construction
 must remain structurally static. Use `d61d1c6`, not `cafc8b8`, for any B4 test.
 
+`1dd77ea` tested a structurally static alternative: it enlarged the packed-mask
+buffer by 32 bytes and placed the persistent scalar-one block immediately after
+the active mask. It also passed 432/432. B/C/C/B screening confirmed that the
+target reused-self direction can improve (-0.50% at `80x8x9001`, -1.18% at
+`40x30x4097`), but the same UB-layout change regressed unrelated exact paths:
+same-shape +3.36%, scalar +4.59%, reused-other +2.40%/+7.53%. This is evidence
+that a tiny UB address-layout change can alter the generated dependency/bank
+behavior. Do not merge it globally. If the scalar reload is tested on B4, it
+must be isolated behind a compile-time reused-self specialization.
+
 ## Valid but not recommended
 
 - `ccfe336` (Level-0 INT32 EQ repeats): 432/432, but no stable benefit. One
@@ -87,6 +97,9 @@ must remain structurally static. Use `d61d1c6`, not `cafc8b8`, for any B4 test.
   It removed storage without preserving a favorable dependency/overlap graph.
 - `cafc8b8` (runtime-conditional 32-byte TBuf): 432/432 but +13.38% on the
   immediately adjacent reused-self leg; static UB construction is required.
+- `1dd77ea` (persistent scalar folded into packed-mask storage): 432/432 and
+  directionally promising for reused-self, but +2.4% to +7.5% on non-target
+  paths. The global UB-layout mutation is rejected.
 
 ## Invalid measurements discovered during audit
 
@@ -106,6 +119,7 @@ Raw B1 logs were generated under these isolated roots:
 - `/data/codex/greater-b1-eq-level0`
 - `/data/codex/greater-b1-mask-output`
 - `/data/codex/greater-b1-select-one`
+- `/data/codex/greater-b1-select-one-fused`
 - `/data/codex/greater-b1-inplace`
 
 Copies retained locally are under `raw/`. Server paths are included because the

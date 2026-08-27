@@ -16,3 +16,6 @@ f224baa greater: add wide int32 tile boundary probes
 b72fce4 greater: reload int32 select scalar from persistent UB
 d61d1c6 greater: scope reloaded select scalar to reused self
 cafc8b8 greater: allocate reloaded select scalar on demand
+
+# Static mask-tail scalar experiment on top of d61d1c6
+1dd77ea greater: fold select scalar into mask storage
