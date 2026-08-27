@@ -2399,11 +2399,13 @@ public:
             }
             inputTransport.template Free<ChangingSide>(changingLocal);
             outputTransport.EnQue(outputLocal);
-            outputTransport.CopyRows(
+            outputTransport.CopyStridedRows(
                 tile.outputOffset +
                     completedRows * innerRunMetadata.runElements,
                 currentRows,
-                tile.validLength);
+                tile.validLength,
+                tileElements,
+                innerRunMetadata.runElements);
 
             completedRows += currentRows;
             currentRows = nextRows;
