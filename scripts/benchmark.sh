@@ -7,7 +7,7 @@ case_dir=""
 case_number=""
 
 usage() {
-  echo "usage: $0 --op greater --case-dir PATH --case NUMBER" >&2
+  echo "usage: $0 --op {greater|square_sum_v1} --case-dir PATH --case NUMBER" >&2
 }
 
 while [[ $# -gt 0 ]]; do
@@ -31,7 +31,16 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ "${operator_name}" != "greater" || -z "${case_dir}" || -z "${case_number}" ]]; then
+case "${operator_name}" in
+  greater|square_sum_v1)
+    ;;
+  *)
+    usage
+    exit 2
+    ;;
+esac
+
+if [[ -z "${case_dir}" || -z "${case_number}" ]]; then
   usage
   exit 2
 fi

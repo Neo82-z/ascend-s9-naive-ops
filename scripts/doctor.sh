@@ -57,7 +57,10 @@ for required_path in \
   CMakePresets.json \
   operators/greater/CMakeLists.txt \
   operators/greater/op_host/CMakeLists.txt \
-  operators/greater/op_kernel/CMakeLists.txt; do
+  operators/greater/op_kernel/CMakeLists.txt \
+  operators/square_sum_v1/CMakeLists.txt \
+  operators/square_sum_v1/op_host/CMakeLists.txt \
+  operators/square_sum_v1/op_kernel/CMakeLists.txt; do
   if [[ -f "${repo_root}/${required_path}" ]]; then
     pass "${required_path}"
   else

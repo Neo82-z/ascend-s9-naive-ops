@@ -1,4 +1,4 @@
-set(ASCEND_S9_SUPPORTED_OPERATORS greater)
+set(ASCEND_S9_SUPPORTED_OPERATORS greater square_sum_v1)
 
 function(ascend_s9_resolve_operator operator_name output_variable)
   string(TOLOWER "${operator_name}" normalized_operator)

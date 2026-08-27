@@ -6,13 +6,14 @@
 
 - CANN Community Edition 8.5.0
 - Ascend 910B / `ascend910b`
-- 第一个算子：`Greater`
+- 已进入实现的算子：`Greater`、`SquareSumV1`
 - 提交形态：匹配同一 Git commit 的 `op_host`、`op_kernel` 与 `custom_*.run`
 
 ## 目录
 
 ```text
 operators/greater/        Greater 的 host、kernel、测试与结果
+operators/square_sum_v1/  SquareSumV1 的 Host tiling、三类 reduction 路径与模型测试
 cmake/                    稳定的工程级 CMake 辅助逻辑
 scripts/                  环境检查、构建、benchmark、提交暂存
 docs/                     benchmark 与提交流程
