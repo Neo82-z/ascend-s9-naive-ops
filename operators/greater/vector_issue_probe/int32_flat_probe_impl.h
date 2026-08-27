@@ -34,6 +34,7 @@ enum class IssueMode : uint8_t {
     ROW_PADDED_BATCH,
     COMPACT_BATCH,
     GATHER_COMPACT_BATCH,
+    GATHER_LUT_COMPACT_BATCH,
 };
 
 template <IssueMode Mode>
@@ -42,16 +43,22 @@ public:
     __aicore__ inline void Init(
         GM_ADDR reused,
         GM_ADDR changing,
-        GM_ADDR output)
+        GM_ADDR output,
+        GM_ADDR gatherOffsets = nullptr)
     {
         reusedGm.SetGlobalBuffer(reinterpret_cast<__gm__ int32_t *>(reused));
         changingGm.SetGlobalBuffer(
             reinterpret_cast<__gm__ int32_t *>(changing));
         outputGm.SetGlobalBuffer(reinterpret_cast<__gm__ uint8_t *>(output));
+        if constexpr (Mode == IssueMode::GATHER_LUT_COMPACT_BATCH) {
+            gatherOffsetGm.SetGlobalBuffer(
+                reinterpret_cast<__gm__ uint32_t *>(gatherOffsets));
+        }
 
         constexpr bool compactBatch =
             Mode == IssueMode::COMPACT_BATCH ||
-            Mode == IssueMode::GATHER_COMPACT_BATCH;
+            Mode == IssueMode::GATHER_COMPACT_BATCH ||
+            Mode == IssueMode::GATHER_LUT_COMPACT_BATCH;
         constexpr bool logicalBatch =
             Mode == IssueMode::ROW_PADDED_BATCH || compactBatch;
         constexpr uint32_t computeElements =
@@ -122,6 +129,13 @@ public:
                 }
             }
         }
+        if constexpr (Mode == IssueMode::GATHER_LUT_COMPACT_BATCH) {
+            pipe.InitBuffer(
+                gatherOffsetQueue,
+                1,
+                GATHER_PHASE_OFFSET_COUNT *
+                    static_cast<uint32_t>(sizeof(uint32_t)));
+        }
 
         AscendC::Duplicate(
             onesBuffer.Get<half>(), static_cast<half>(1), computeElements);
@@ -147,7 +161,8 @@ private:
         if constexpr (
             Mode == IssueMode::ROW_PADDED_BATCH ||
             Mode == IssueMode::COMPACT_BATCH ||
-            Mode == IssueMode::GATHER_COMPACT_BATCH) {
+            Mode == IssueMode::GATHER_COMPACT_BATCH ||
+            Mode == IssueMode::GATHER_LUT_COMPACT_BATCH) {
             AscendC::DataCopyPadExtParams<int32_t> padParams{
                 false, 0, 0, 0};
             const AscendC::DataCopyExtParams reusedCopy{
@@ -200,12 +215,23 @@ private:
         }
         if constexpr (
             Mode != IssueMode::ROW_PADDED_BATCH &&
-            Mode != IssueMode::COMPACT_BATCH) {
+            Mode != IssueMode::COMPACT_BATCH &&
+            Mode != IssueMode::GATHER_COMPACT_BATCH &&
+            Mode != IssueMode::GATHER_LUT_COMPACT_BATCH) {
             AscendC::DataCopy(changingLocal, changingGm, TOTAL_LENGTH);
         }
 
         reusedQueue.EnQue(reusedLocal);
         changingQueue.EnQue(changingLocal);
+        if constexpr (Mode == IssueMode::GATHER_LUT_COMPACT_BATCH) {
+            AscendC::LocalTensor<uint32_t> offsets =
+                gatherOffsetQueue.AllocTensor<uint32_t>();
+            AscendC::DataCopy(
+                offsets,
+                gatherOffsetGm,
+                GATHER_PHASE_OFFSET_COUNT);
+            gatherOffsetQueue.EnQue(offsets);
+        }
     }
 
     __aicore__ inline void ComputeExactGreater(
@@ -276,12 +302,14 @@ private:
             Mode == IssueMode::UB_BROADCAST_FLAT ||
             Mode == IssueMode::ROW_PADDED_BATCH ||
             Mode == IssueMode::COMPACT_BATCH ||
-            Mode == IssueMode::GATHER_COMPACT_BATCH) {
+            Mode == IssueMode::GATHER_COMPACT_BATCH ||
+            Mode == IssueMode::GATHER_LUT_COMPACT_BATCH) {
             AscendC::LocalTensor<int32_t> materialized =
                 reusedMaterializedBuffer.Get<int32_t>();
             constexpr bool compactBatch =
                 Mode == IssueMode::COMPACT_BATCH ||
-                Mode == IssueMode::GATHER_COMPACT_BATCH;
+                Mode == IssueMode::GATHER_COMPACT_BATCH ||
+                Mode == IssueMode::GATHER_LUT_COMPACT_BATCH;
             constexpr uint32_t broadcastRowLength =
                 compactBatch ? COMPACT_ROW_LENGTH : ROW_LENGTH;
             constexpr uint32_t computeLength =
@@ -294,9 +322,15 @@ private:
                 1,
                 broadcastRowLength,
             };
-            if constexpr (Mode == IssueMode::GATHER_COMPACT_BATCH) {
-                AscendC::LocalTensor<uint32_t> offsets =
-                    gatherOffsetBuffer.Get<uint32_t>();
+            if constexpr (
+                Mode == IssueMode::GATHER_COMPACT_BATCH ||
+                Mode == IssueMode::GATHER_LUT_COMPACT_BATCH) {
+                AscendC::LocalTensor<uint32_t> offsets;
+                if constexpr (Mode == IssueMode::GATHER_COMPACT_BATCH) {
+                    offsets = gatherOffsetBuffer.Get<uint32_t>();
+                } else {
+                    offsets = gatherOffsetQueue.DeQue<uint32_t>();
+                }
                 AscendC::Gather(
                     materialized,
                     reusedLocal,
@@ -313,6 +347,9 @@ private:
                     static_cast<uint64_t>(GATHER_REPEAT_ELEMENTS),
                     static_cast<uint8_t>(GATHER_SECOND_REPEAT_COUNT),
                     static_cast<uint16_t>(GATHER_DESTINATION_REPEAT_STRIDE));
+                if constexpr (Mode == IssueMode::GATHER_LUT_COMPACT_BATCH) {
+                    gatherOffsetQueue.FreeTensor(offsets);
+                }
             } else {
                 AscendC::Broadcast<int32_t, 2, 0>(
                     materialized,
@@ -353,7 +390,8 @@ private:
             AscendC::DataCopyPad(outputGm, outputLocal, copyParams);
         } else if constexpr (
             Mode == IssueMode::COMPACT_BATCH ||
-            Mode == IssueMode::GATHER_COMPACT_BATCH) {
+            Mode == IssueMode::GATHER_COMPACT_BATCH ||
+            Mode == IssueMode::GATHER_LUT_COMPACT_BATCH) {
             const AscendC::DataCopyExtParams copyParams{
                 1,
                 COMPACT_LOGICAL_LENGTH *
@@ -382,9 +420,11 @@ private:
     AscendC::TBuf<AscendC::TPosition::VECCALC> resultBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> reusedMaterializedBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> gatherOffsetBuffer;
+    AscendC::TQue<AscendC::TPosition::VECIN, 1> gatherOffsetQueue;
     AscendC::GlobalTensor<int32_t> reusedGm;
     AscendC::GlobalTensor<int32_t> changingGm;
     AscendC::GlobalTensor<uint8_t> outputGm;
+    AscendC::GlobalTensor<uint32_t> gatherOffsetGm;
 };
 
 template <IssueMode Mode>
@@ -395,6 +435,17 @@ __aicore__ inline void Run(
 {
     Int32FlatProbe<Mode> probe;
     probe.Init(reused, changing, output);
+    probe.Process();
+}
+
+__aicore__ inline void RunWithGatherOffsets(
+    GM_ADDR reused,
+    GM_ADDR changing,
+    GM_ADDR output,
+    GM_ADDR gatherOffsets)
+{
+    Int32FlatProbe<IssueMode::GATHER_LUT_COMPACT_BATCH> probe;
+    probe.Init(reused, changing, output, gatherOffsets);
     probe.Process();
 }
 

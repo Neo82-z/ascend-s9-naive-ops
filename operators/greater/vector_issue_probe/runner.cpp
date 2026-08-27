@@ -22,6 +22,10 @@ constexpr uint32_t kInt32TotalLength =
 constexpr uint32_t kCompactInt32RowLength = 100;
 constexpr uint32_t kCompactInt32TotalLength =
     kInt32RowCount * kCompactInt32RowLength;
+constexpr uint32_t kGatherRepeatElements = 64;
+constexpr uint32_t kGatherPhaseCount = 25;
+constexpr uint32_t kGatherPhaseOffsetCount =
+    kGatherRepeatElements * kGatherPhaseCount;
 
 // Exact IEEE-754 half encodings for the integers -4 through 4.  Restricting
 // the probe to exactly representable finite values keeps the host oracle
@@ -163,7 +167,8 @@ std::string KernelName(const std::string &variant)
         variant != "int32_ub_broadcast_flat" &&
         variant != "int32_row_padded_batch" &&
         variant != "int32_compact_batch" &&
-        variant != "int32_gather_compact_batch") {
+        variant != "int32_gather_compact_batch" &&
+        variant != "int32_gather_lut_compact_batch") {
         throw std::invalid_argument("unknown variant: " + variant);
     }
     return "greater_vector_issue_" + variant;
@@ -173,7 +178,8 @@ ProbeData BuildProbeData(const std::string &variant)
 {
     if (variant == "int32_row_padded_batch" ||
         variant == "int32_compact_batch" ||
-        variant == "int32_gather_compact_batch") {
+        variant == "int32_gather_compact_batch" ||
+        variant == "int32_gather_lut_compact_batch") {
         return BuildCompactInt32Data();
     }
     return variant.rfind("int32_", 0) == 0
@@ -214,6 +220,7 @@ int main(int argc, char **argv)
         void *reusedDevice = nullptr;
         void *changingDevice = nullptr;
         void *outputDevice = nullptr;
+        void *gatherOffsetDevice = nullptr;
         const size_t reusedBytes = data.reused.size();
         const size_t changingBytes = data.changing.size();
         const size_t outputBytes = actual.size() * sizeof(uint8_t);
@@ -231,6 +238,28 @@ int main(int argc, char **argv)
             &changingDevice, changingBytes, ACL_MEM_MALLOC_HUGE_FIRST));
         CHECK_ACL(aclrtMalloc(
             &outputDevice, outputBytes, ACL_MEM_MALLOC_HUGE_FIRST));
+        std::vector<uint32_t> gatherOffsets;
+        if (variant == "int32_gather_lut_compact_batch") {
+            gatherOffsets.resize(kGatherPhaseOffsetCount);
+            for (uint32_t index = 0;
+                 index < kGatherPhaseOffsetCount;
+                 ++index) {
+                gatherOffsets[index] =
+                    index % kCompactInt32RowLength * sizeof(int32_t);
+            }
+            const size_t gatherOffsetBytes =
+                gatherOffsets.size() * sizeof(uint32_t);
+            CHECK_ACL(aclrtMalloc(
+                &gatherOffsetDevice,
+                gatherOffsetBytes,
+                ACL_MEM_MALLOC_HUGE_FIRST));
+            CHECK_ACL(aclrtMemcpy(
+                gatherOffsetDevice,
+                gatherOffsetBytes,
+                gatherOffsets.data(),
+                gatherOffsetBytes,
+                ACL_MEMCPY_HOST_TO_DEVICE));
+        }
         CHECK_ACL(aclrtMemcpy(
             reusedDevice, reusedBytes, reusedHost, reusedBytes,
             ACL_MEMCPY_HOST_TO_DEVICE));
@@ -252,6 +281,13 @@ int main(int argc, char **argv)
             arguments, &changingDevice, sizeof(uintptr_t), &parameter));
         CHECK_ACL(aclrtKernelArgsAppend(
             arguments, &outputDevice, sizeof(uintptr_t), &parameter));
+        if (variant == "int32_gather_lut_compact_batch") {
+            CHECK_ACL(aclrtKernelArgsAppend(
+                arguments,
+                &gatherOffsetDevice,
+                sizeof(uintptr_t),
+                &parameter));
+        }
         CHECK_ACL(aclrtKernelArgsFinalize(arguments));
 
         auto launch = [&]() {
@@ -305,6 +341,9 @@ int main(int argc, char **argv)
         CHECK_ACL(aclrtFree(reusedDevice));
         CHECK_ACL(aclrtFree(changingDevice));
         CHECK_ACL(aclrtFree(outputDevice));
+        if (gatherOffsetDevice != nullptr) {
+            CHECK_ACL(aclrtFree(gatherOffsetDevice));
+        }
         CHECK_ACL(aclrtFreeHost(reusedHost));
         CHECK_ACL(aclrtFreeHost(changingHost));
         CHECK_ACL(aclrtFreeHost(outputHost));

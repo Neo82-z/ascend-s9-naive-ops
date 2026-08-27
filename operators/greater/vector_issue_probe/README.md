@@ -43,6 +43,9 @@ same 3000 output bytes:
   `vgather` byte offsets to materialize the repeated 100-element row. The
   offset phases repeat every 25 Vector repeats, so 1600 UB offsets cover all
   3008 compute elements without relying on the unaligned Broadcast contract.
+- `int32_gather_lut_compact_batch` moves the same 1600 offsets from a
+  precomputed GM lookup table. It isolates two Gather instructions from the
+  Scalar cost of constructing the table inside every kernel launch.
 
 The second variant intentionally probes an unresolved CANN contract: its
 Broadcast inner extent is 400 bytes, not 32-byte aligned. A successful build

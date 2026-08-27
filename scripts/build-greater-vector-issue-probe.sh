@@ -71,6 +71,7 @@ variants=(
   int32_row_padded_batch
   int32_compact_batch
   int32_gather_compact_batch
+  int32_gather_lut_compact_batch
 )
 for variant in "${variants[@]}"; do
   target="greater_vector_issue_${variant}"
