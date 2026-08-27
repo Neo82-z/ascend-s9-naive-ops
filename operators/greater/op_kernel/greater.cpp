@@ -1289,6 +1289,16 @@ public:
         }
     }
 
+    __aicore__ inline void PrepareInt32SelectScalarOne()
+    {
+        if constexpr (Policy::USE_EXACT_INT32_VECTOR && USE_INT32_MAX_EQ) {
+            // TPipe/TBuf setup may touch Vector special-register state.  Prime
+            // tensor-scalar VSEL only after the owning Kernel has initialized
+            // every resource, immediately before entering its mainloop.
+            AscendC::VselIntrinsicsImplPre(static_cast<half>(1));
+        }
+    }
+
     __aicore__ inline void CompareInputs(
         AscendC::LocalTensor<T> selfLocal,
         AscendC::LocalTensor<T> otherLocal,
@@ -1483,29 +1493,41 @@ private:
             // slot of long-row INT32 pipelines.
             AscendC::Duplicate(
                 result, static_cast<half>(0), computeLength);
-            AscendC::Select(
-                result,
-                notGreaterMask,
-                result,
-                static_cast<half>(1),
-                AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
-                computeLength);
+            SelectInt32NotGreaterWithPreloadedOne(
+                result, notGreaterMask, result, computeLength);
         } else {
             AscendC::LocalTensor<half> zeroHalf =
                 int32ZeroHalfBuffer.Get<half>();
-            AscendC::Select(
-                result,
-                notGreaterMask,
-                zeroHalf,
-                static_cast<half>(1),
-                AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
-                computeLength);
+            SelectInt32NotGreaterWithPreloadedOne(
+                result, notGreaterMask, zeroHalf, computeLength);
         }
         AscendC::Cast(
             outputLocal,
             result,
             AscendC::RoundMode::CAST_NONE,
             computeLength);
+    }
+
+    __aicore__ inline void SelectInt32NotGreaterWithPreloadedOne(
+        AscendC::LocalTensor<half> destination,
+        AscendC::LocalTensor<uint8_t> notGreaterMask,
+        AscendC::LocalTensor<half> zeroSource,
+        uint32_t computeLength)
+    {
+        // SelectCal is the C220 Level-0 tensor-scalar VSEL entry.  Unlike the
+        // Level-2 Select overload it does not duplicate scalar one into TMP UB
+        // and reload CMPMASK on every call; Init() established that invariant.
+        AscendC::BinaryRepeatParams repeatParams;
+        AscendC::SetMaskCount();
+        AscendC::AscendCUtils::SetMask<uint8_t>(0, computeLength);
+        AscendC::SelectCal<half, uint8_t>(
+            (__ubuf__ half*)destination.GetPhyAddr(),
+            (__ubuf__ uint8_t*)notGreaterMask.GetPhyAddr(),
+            (__ubuf__ half*)zeroSource.GetPhyAddr(),
+            1,
+            repeatParams);
+        AscendC::ResetMask();
+        AscendC::SetMaskNorm();
     }
 
     __aicore__ inline void ComputeExactInt32SignDiff(
@@ -1748,6 +1770,7 @@ public:
 
     __aicore__ inline void Run()
     {
+        compute.PrepareInt32SelectScalarOne();
         // Policy 是 key 到执行结构的唯一映射。这里等价于 CUTLASS 的
         // kernel mainloop 选择：所有分支均在编译期消除，device 稳态循环
         // 不再识别 tiling key。
