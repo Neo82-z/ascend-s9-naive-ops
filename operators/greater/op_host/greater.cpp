@@ -1508,12 +1508,19 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
     const bool useNativeComparePipeline =
         dataType == ge::DT_FLOAT16 || dataType == ge::DT_FLOAT;
     if (!USE_DOUBLE_BUFFER || blockDim == 0 ||
-        tiling.segmentCount != 1 ||
+        (tiling.segmentCount != 1 && !useInt32FlatPipeline) ||
         tiling.selfMode != INNER_RUN_CONTIGUOUS ||
         tiling.otherMode != INNER_RUN_CONTIGUOUS ||
         (!useNativeComparePipeline && !useInt32FlatPipeline)) {
         return KeyValue(BroadcastKey::INNER_RUN);
     }
+
+    // FP16/FP32 retain the calibrated one-segment contract.  INT32 Max/EQ
+    // already owns a segment-aware executor: each segment keeps the reused
+    // row resident and ping-pongs only the changing rectangle.  Admitting
+    // multi-segment INT32 here lets MTE2 for batch N+1 overlap the current
+    // Max/EQ chain instead of forcing every non-9A run back to serialized
+    // key9 solely because its run crosses a tile boundary.
 
     // 只有一侧在 period 内跨行保持不变时，才能用一个常驻输入 slot
     // 配合另一侧的 ping-pong 输入。两侧都变化会增加 UB；两侧都不变
