@@ -1159,15 +1159,12 @@ uint64_t EstimateInt32DoubleBufferFlatUbBytes(
 {
     // The flat INT32 executor already accounts for one changing-input slot
     // and one output slot in the single-buffer estimate. The INT32 key10/11
-    // specialization ping-pongs both the changing input and VECOUT so MTE3
-    // from the current period can overlap the next period's Vector chain. The
-    // compact reused row remains single-buffered.
+    // specialization ping-pongs only the changing input; VECOUT and the
+    // compact reused row remain single-buffered.
     const uint64_t flatInputBytes =
         static_cast<uint64_t>(tiling.tileElements) * batchRows * sizeof(int32_t);
-    const uint64_t flatOutputBytes =
-        AlignUp(tiling.tileElements, DATA_COPY_ALIGN_BYTES) * batchRows;
     return EstimateInt32SingleBufferRowBatchUbBytes(tiling, batchRows) +
-        flatInputBytes + flatOutputBytes;
+        flatInputBytes;
 }
 
 uint32_t ChooseInt32ReusedRowBatchRows(const BroadcastTiling &tiling,
