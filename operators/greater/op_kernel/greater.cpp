@@ -20,6 +20,14 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
+// dav-c220 binary repeat strides are encoded in 32-byte blocks with an
+// 8-bit field. A reused SELF row can therefore feed strided multi-row Max
+// directly while one padded row occupies at most 255 blocks. The following
+// EQ/Select/Cast stages remain ordinary flat-count operations, avoiding the
+// unsupported multi-repeat INT32 packed-mask layout.
+constexpr uint32_t INT32_MAX_REPEAT_ELEMENTS =
+    VECTOR_ALIGN_BYTES / sizeof(int32_t);
+constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -1290,6 +1298,70 @@ public:
         }
     }
 
+    __aicore__ inline void CompareReusedSelfRows(
+        AscendC::LocalTensor<int32_t> reusedSelf,
+        AscendC::LocalTensor<int32_t> changingOther,
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        uint32_t rowCount,
+        uint32_t rowLength)
+    {
+        AscendC::LocalTensor<int32_t> maximum =
+            int32Scratch0Buffer.Get<int32_t>();
+        const uint32_t rowStrideBlocks =
+            rowLength * static_cast<uint32_t>(sizeof(int32_t)) /
+            UB_ALIGN_BYTES;
+        const AscendC::BinaryRepeatParams repeatParams{
+            1,
+            1,
+            1,
+            static_cast<uint8_t>(rowStrideBlocks),
+            0,
+            static_cast<uint8_t>(rowStrideBlocks),
+        };
+
+        // One VMAX repeat covers 64 INT32 values. Traverse column strips
+        // outside and logical rows inside the repeat instruction: SELF keeps
+        // repeat stride zero, while changing OTHER and maximum advance by one
+        // complete UB row. repeatTime itself is also 8-bit, so very large
+        // period batches are split without changing their flat layout.
+        uint32_t firstRow = 0;
+        while (firstRow < rowCount) {
+            const uint32_t rowsRemaining = rowCount - firstRow;
+            const uint8_t repeatRows = static_cast<uint8_t>(
+                rowsRemaining < MAX_BINARY_REPEAT_STRIDE_BLOCKS
+                    ? rowsRemaining
+                    : MAX_BINARY_REPEAT_STRIDE_BLOCKS);
+            const uint32_t rowOffset = firstRow * rowLength;
+            for (uint32_t columnOffset = 0;
+                 columnOffset < rowLength;
+                 columnOffset += INT32_MAX_REPEAT_ELEMENTS) {
+                AscendC::Max(
+                    maximum[rowOffset + columnOffset],
+                    reusedSelf[columnOffset],
+                    changingOther[rowOffset + columnOffset],
+                    static_cast<uint64_t>(INT32_MAX_REPEAT_ELEMENTS),
+                    repeatRows,
+                    repeatParams);
+            }
+            firstRow += repeatRows;
+        }
+
+        // Hidden Case2 is reused-self: OTHER is already the flat changing
+        // rectangle, so max == OTHER can keep the proven count-based packed
+        // mask ABI. Do not use a multi-repeat INT32 Compare here.
+        AscendC::LocalTensor<uint8_t> notGreaterMask =
+            maskBuffer.Get<uint8_t>();
+        const uint32_t computeLength = rowCount * rowLength;
+        AscendC::Compare(
+            notGreaterMask,
+            maximum,
+            changingOther,
+            AscendC::CMPMODE::EQ,
+            computeLength);
+        MaterializeInt32NotGreaterMask(
+            notGreaterMask, outputLocal, computeLength);
+    }
+
     template <OperandSide ScalarSide>
     __aicore__ inline void CompareScalar(
         AscendC::LocalTensor<T> contiguousLocal,
@@ -1357,6 +1429,15 @@ private:
         AscendC::Max(maximum, selfLocal, otherLocal, computeLength);
         AscendC::Compare(notGreaterMask, maximum, otherLocal, AscendC::CMPMODE::EQ, computeLength);
 
+        MaterializeInt32NotGreaterMask(
+            notGreaterMask, outputLocal, computeLength);
+    }
+
+    __aicore__ inline void MaterializeInt32NotGreaterMask(
+        AscendC::LocalTensor<uint8_t> notGreaterMask,
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        uint32_t computeLength)
+    {
         AscendC::LocalTensor<half> zeroHalf =
             int32ZeroHalfBuffer.Get<half>();
         AscendC::LocalTensor<half> result = selectBuffer.Get<half>();
@@ -1367,7 +1448,11 @@ private:
             static_cast<half>(1),
             AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
             computeLength);
-        AscendC::Cast(outputLocal, result, AscendC::RoundMode::CAST_NONE, computeLength);
+        AscendC::Cast(
+            outputLocal,
+            result,
+            AscendC::RoundMode::CAST_NONE,
+            computeLength);
     }
 
     __aicore__ inline void ComputeExactInt32SignDiff(
@@ -1472,7 +1557,17 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
     if constexpr (ComparePolicy<T>::USE_EXACT_INT32_VECTOR && USE_INT32_UB_BROADCAST) {
         if (batchRows > 1) {
             plan.computeElements *= batchRows;
-            plan.materializedElements = plan.computeElements;
+            const uint32_t rowStrideBlocks =
+                tiling.tileElements * static_cast<uint32_t>(sizeof(int32_t)) /
+                UB_ALIGN_BYTES;
+            const bool useReusedSelfStridedMax =
+                tiling.selfRowStep == 0 &&
+                tiling.otherRowStep != 0 &&
+                tiling.tileElements % INT32_MAX_REPEAT_ELEMENTS == 0 &&
+                rowStrideBlocks <= MAX_BINARY_REPEAT_STRIDE_BLOCKS;
+            if (!useReusedSelfStridedMax) {
+                plan.materializedElements = plan.computeElements;
+            }
         }
     }
 
@@ -1978,10 +2073,36 @@ public:
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
             if constexpr (Materialize == MaterializeKind::REUSED_ROWS) {
-                AscendC::LocalTensor<T> materializedReused =
-                    materializer.BroadcastRows(reusedLocal, currentRows, tileElements);
-                ComputeLoadedInputsOrderedTo<ReusedSide>(
-                    materializedReused, changingLocal, outputLocal, currentRows * tileElements);
+                if constexpr (ReusedSide == OperandSide::SELF) {
+                    const uint32_t rowStrideBlocks =
+                        tileElements * static_cast<uint32_t>(sizeof(int32_t)) /
+                        UB_ALIGN_BYTES;
+                    if (currentRows > 1 &&
+                        tileElements % INT32_MAX_REPEAT_ELEMENTS == 0 &&
+                        rowStrideBlocks <= MAX_BINARY_REPEAT_STRIDE_BLOCKS) {
+                        compute.CompareReusedSelfRows(
+                            reusedLocal,
+                            changingLocal,
+                            outputLocal,
+                            currentRows,
+                            tileElements);
+                    } else {
+                        ComputeLoadedInputsOrderedTo<ReusedSide>(
+                            reusedLocal,
+                            changingLocal,
+                            outputLocal,
+                            rowComputeLength);
+                    }
+                } else {
+                    AscendC::LocalTensor<T> materializedReused =
+                        materializer.BroadcastRows(
+                            reusedLocal, currentRows, tileElements);
+                    ComputeLoadedInputsOrderedTo<ReusedSide>(
+                        materializedReused,
+                        changingLocal,
+                        outputLocal,
+                        currentRows * tileElements);
+                }
             } else {
                 for (uint32_t row = 0; row < currentRows; ++row) {
                     ComputeLoadedInputsOrderedTo<ReusedSide>(
@@ -2080,14 +2201,36 @@ public:
             if constexpr (
                 ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
                 USE_INT32_UB_BROADCAST) {
-                AscendC::LocalTensor<T> materializedReused =
-                    materializer.BroadcastRows(
-                        reusedLocal, currentRows, tileElements);
-                ComputeLoadedInputsOrderedTo<ReusedSide>(
-                    materializedReused,
-                    changingLocal,
-                    outputLocal,
-                    currentRows * tileElements);
+                if constexpr (ReusedSide == OperandSide::SELF) {
+                    const uint32_t rowStrideBlocks =
+                        tileElements * static_cast<uint32_t>(sizeof(int32_t)) /
+                        UB_ALIGN_BYTES;
+                    if (currentRows > 1 &&
+                        tileElements % INT32_MAX_REPEAT_ELEMENTS == 0 &&
+                        rowStrideBlocks <= MAX_BINARY_REPEAT_STRIDE_BLOCKS) {
+                        compute.CompareReusedSelfRows(
+                            reusedLocal,
+                            changingLocal,
+                            outputLocal,
+                            currentRows,
+                            tileElements);
+                    } else {
+                        ComputeLoadedInputsOrderedTo<ReusedSide>(
+                            reusedLocal,
+                            changingLocal,
+                            outputLocal,
+                            computeLength);
+                    }
+                } else {
+                    AscendC::LocalTensor<T> materializedReused =
+                        materializer.BroadcastRows(
+                            reusedLocal, currentRows, tileElements);
+                    ComputeLoadedInputsOrderedTo<ReusedSide>(
+                        materializedReused,
+                        changingLocal,
+                        outputLocal,
+                        currentRows * tileElements);
+                }
             } else {
                 for (uint32_t row = 0; row < currentRows; ++row) {
                     ComputeLoadedInputsOrderedTo<ReusedSide>(

@@ -65,6 +65,9 @@ constexpr uint32_t INT32_FOUR_ROW_TILE_CANDIDATE = 2560;
 constexpr uint32_t INT32_BASE_TILE_CANDIDATE = 4096;
 constexpr uint32_t INT32_TWO_ROW_TILE_CANDIDATE = 4864;
 constexpr uint32_t INT32_WIDE_TILE_CANDIDATE = 10752;
+constexpr uint32_t INT32_MAX_REPEAT_ELEMENTS =
+    VECTOR_BYTES / sizeof(int32_t);
+constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
 constexpr uint32_t FP32_DENSE_TILE = CONFIG_FP32_DENSE_TILE;
 constexpr bool USE_MATERIALIZED_PERIOD = CONFIG_MATERIALIZED_PERIOD != 0;
 constexpr bool USE_CROSS_SCALAR_PERIOD = CONFIG_CROSS_SCALAR_PERIOD != 0;
@@ -1077,13 +1080,13 @@ uint64_t EstimateInnerRunDoubleBufferUbBytes(const BroadcastTiling &tiling,
 uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const BroadcastTiling &tiling, uint32_t batchRows)
 {
     if (USE_INT32_UB_BROADCAST) {
-        // The reused input queue retains one row. A disjoint TBuf broadcasts
-        // it to a flat batch; the changing/output queues remain row-pitched.
-        // Max/EQ owns one int32 maximum, one packed mask and two half tensors
-        // (result and zero). A multi-row flat compute also owns a materialized
-        // copy of the reused row; the single-row executor consumes the queue
-        // tensor directly. Queue depth stays one; compiler UB reports remain
-        // authoritative.
+        // The reused input queue retains one row; changing/output queues stay
+        // row-pitched. Reused OTHER and rows wider than dav-c220's 8-bit
+        // repeat-stride field still need a disjoint materialized TBuf.
+        // Reused SELF within that hardware limit feeds VMAX with repeat stride
+        // zero, so it owns no materialized copy. Max/EQ still owns one flat
+        // int32 maximum, one packed mask and two half tensors (result/zero).
+        // Queue depth stays one; compiler UB reports remain authoritative.
         const uint64_t flatElements =
             static_cast<uint64_t>(tiling.tileElements) * batchRows;
         const uint64_t reusedRowBytes =
@@ -1097,7 +1100,16 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const BroadcastTiling &tiling,
             CeilDiv(flatElements, 8), DATA_COPY_ALIGN_BYTES);
         const uint64_t flatHalfBytes =
             flatElements * sizeof(uint16_t);
-        const uint64_t materializedReusedBytes = batchRows > 1
+        const uint64_t rowStrideBlocks =
+            static_cast<uint64_t>(tiling.tileElements) * sizeof(int32_t) /
+            DATA_COPY_ALIGN_BYTES;
+        const bool useReusedSelfStridedMax =
+            tiling.selfRowStep == 0 &&
+            tiling.otherRowStep != 0 &&
+            tiling.tileElements % INT32_MAX_REPEAT_ELEMENTS == 0 &&
+            rowStrideBlocks <= MAX_BINARY_REPEAT_STRIDE_BLOCKS;
+        const uint64_t materializedReusedBytes =
+            batchRows > 1 && !useReusedSelfStridedMax
             ? flatInputBytes
             : 0;
         return reusedRowBytes + 2 * flatInputBytes +
