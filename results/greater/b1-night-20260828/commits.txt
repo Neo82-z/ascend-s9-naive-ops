@@ -19,3 +19,6 @@ cafc8b8 greater: allocate reloaded select scalar on demand
 
 # Static mask-tail scalar experiment on top of d61d1c6
 1dd77ea greater: fold select scalar into mask storage
+
+# Compile-time reused-SELF single-buffer specialization on top of 2670811
+9a73ca9 greater: specialize single-buffer int32 reuse self

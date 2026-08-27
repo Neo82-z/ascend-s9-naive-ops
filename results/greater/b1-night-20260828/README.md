@@ -42,6 +42,28 @@ The required B4 action is therefore: validate the clean `3b16c0f + 2670811`
 chain with CANN 8.5, package explicitly with `--int32-tile-elements 12160`, and
 submit it independently before combining any lower-confidence change.
 
+## Compile-time reused-SELF single-buffer specialization
+
+`9a73ca9` adds tiling key 20 on top of the recommended wide-tile chain. Host
+selects it only for the INT32 Max/EQ, UB-broadcast-flat, contiguous,
+reused-SELF single-buffer contract after the existing key10/11 pipeline
+selection has declined the shape. Device compilation then removes the generic
+key9 side/mode dispatch and gives only this specialization a persistent
+32-byte scalar-one block plus explicit VSEL lowering. Existing key9, key10 and
+key11 retain their original UB layout and instruction sequence.
+
+The explicit production build succeeded with all required feature switches ON
+and the 12160 tile cap. The full device matrix passed 432/432 on Ascend910B1.
+The B/C/C/B performance run was interrupted by the rental instance shutting
+down after only the first two baseline controls, so there is deliberately no
+B1 performance claim for this commit. Validate it as a separate B4 package;
+do not combine it into the first 12160 submission until that result is known.
+The remote logs, if the persistent volume becomes available again, are:
+
+- `/data/codex/greater-b1-key20/results-b1-key20-prod-build.log`
+- `/data/codex/greater-b1-key20/results-b1-key20-prod-full-correctness.log`
+- `/data/codex/greater-b1-key20/results-b1-key20-prod-vs-wide-bccb.log`
+
 ## Persistent scalar-one experiment
 
 `b72fce4` replaces the Level-2 scalar Select helper with an explicit CMPMASK
