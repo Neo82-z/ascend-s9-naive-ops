@@ -1,0 +1,128 @@
+{
+  "artifacts": {
+    "device_capabilities": "device-capabilities.json",
+    "median_summary": "profile-summary-medians.csv",
+    "profile_identity": "profile-identity.txt",
+    "raw_summary": "profile-summary.csv"
+  },
+  "build_provenance": {
+    "binding_status": "verified",
+    "commit": "9ae3f653697462b99881ccf3ba72e0334a59e958",
+    "device_identity": "build-provenance/device-identity.json",
+    "identity": "build-provenance/build-identity.txt",
+    "installed_file_hashes": "build-provenance/installed-files.sha256",
+    "tooling_commit": "9ae3f653697462b99881ccf3ba72e0334a59e958",
+    "worktree": "clean"
+  },
+  "case_wrapper": {
+    "extension": "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/\u7b97\u5b50\u6311\u6218\u8d5bS9\u8d5b\u9898/case_910b/Greater/build/lib.linux-aarch64-cpython-39/custom_ops_lib.cpython-39-aarch64-linux-gnu.so",
+    "extension_sha256": "488f98b47e5ce4dcb82e17cecdab92a12fdebcebe3952f900a3cce90d92eb495",
+    "source_file_count": 5,
+    "source_fingerprint": "642d9fd8e6b7d98bdb12644373bbbcfb1132eda5a90cd23ff2fc0c1c8385c2f0"
+  },
+  "commit": "9ae3f653697462b99881ccf3ba72e0334a59e958",
+  "environment": {
+    "asc_cmake_dir": "/home/ma-user/Ascend/cann-8.5.0/aarch64-linux/lib64/cmake",
+    "ascend_opp_path": "/home/ma-user/Ascend/cann-8.5.0/opp",
+    "cann_environment": {
+      "ASCEND_AICPU_PATH": "/home/ma-user/Ascend/cann-8.5.0",
+      "ASCEND_HOME_PATH": "/home/ma-user/Ascend/cann-8.5.0",
+      "ASCEND_TOOLKIT_HOME": "/home/ma-user/Ascend/cann-8.5.0"
+    },
+    "cann_install_info": "/home/ma-user/Ascend/cann-8.5.0/aarch64-linux/ascend_toolkit_install.info",
+    "cann_install_info_sha256": "adf17278aa71b22af818a11ce3b6ca089ba82a363687feae92098c9365354429",
+    "cann_root": "/home/ma-user/Ascend/cann-8.5.0",
+    "cann_version": "8.5.0",
+    "captured_at_utc": "2026-08-27T06:33:27+00:00",
+    "ccec_realpath": "/home/ma-user/Ascend/cann-8.5.0/tools/bisheng_compiler/bin/bisheng",
+    "ccec_version": "2026-01-13T09:46:36+08:00 clang version 15.0.5 (clang-5c68a1cb1231 flang-5c68a1cb1231)",
+    "chip_id": 0,
+    "cmake_cache": "/tmp/codex-cross-period-candidate/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-20260827T063126Z-p646516/CMakeCache.txt",
+    "cmake_cache_sha256": "93d3716f36428bc8233acb160c960265d7db2c2d3c48549019bdc7e877260494",
+    "commands": {
+      "board": [
+        "/usr/local/sbin/npu-smi",
+        "info",
+        "-t",
+        "board",
+        "-i",
+        "3",
+        "-c",
+        "0"
+      ],
+      "common": [
+        "/usr/local/sbin/npu-smi",
+        "info",
+        "-t",
+        "common",
+        "-i",
+        "3"
+      ],
+      "info": [
+        "/usr/local/sbin/npu-smi",
+        "info"
+      ],
+      "list": [
+        "/usr/local/sbin/npu-smi",
+        "info",
+        "-l"
+      ]
+    },
+    "compile_target": "ascend910b",
+    "compile_target_source": "/tmp/codex-cross-period-candidate/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-20260827T063126Z-p646516/CMakeCache.txt",
+    "device_id": 3,
+    "device_mapping_status": "single-visible-npu-smi-and-acl-required",
+    "driver_version": "25.5.1",
+    "expected_cann_version": "8.5.0",
+    "expected_compile_target": "ascend910b",
+    "expected_ops_package": "Ascend-cann-910b-ops",
+    "expected_physical_soc": "Ascend910B4",
+    "hardware_fingerprint": "5ae7badb6889426d1492119087fc8c73b8a04a70f7172d6e6f646c253186aa2e",
+    "hostname": "notebook-1abee89e-d018-4553-bdb5-3865a3850868",
+    "msprof_realpath": "/home/ma-user/Ascend/cann-8.5.0/tools/profiler/bin/msprof",
+    "msprof_version": "unavailable(exit=255)",
+    "ops_install_info": "/home/ma-user/Ascend/cann-8.5.0/aarch64-linux/ascend_ops_install.info",
+    "ops_install_info_sha256": "e138602edccdf242a2bbff837f583e1380135451ed84271ddba0b48f253ea7a1",
+    "ops_package_name": "Ascend-cann-910b-ops",
+    "ops_version": "8.5.0",
+    "pcie_bus_id": "0000:02:00.0",
+    "physical_chip_name": "910B4",
+    "physical_chip_version": "V1",
+    "physical_soc": "Ascend910B4",
+    "removed_stale_cann_paths": "PATH=/usr/local/Ascend/ascend-toolkit/latest/bin|PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/ccec_compiler/bin|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/lib64/plugin/opskernel|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/compiler/lib64/plugin/nnengine|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe/op_tiling/lib/|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/tools/ms_fmk_transplt/torch_npu_bridge|PYTHONPATH=/usr/local/Ascend/ascend-toolkit/latest/python/site-packages",
+    "schema_version": 2,
+    "simulator_target": null,
+    "toolchain_fingerprint": "d86f504d614595013059deed2460ee7d0fecb752cde0e0156f27494873d0995c"
+  },
+  "measurement": {
+    "backend": "hardware",
+    "launch_protocol": {
+      "application_greater_launches": 1,
+      "application_warmup_launches": 0,
+      "msprof_launch_count": 1,
+      "msprof_replay_mode": "kernel",
+      "msprof_warmup_launches": 5,
+      "name": "greater-msprof-single-launch-v2",
+      "profiled_launch_is_correctness_checked": true,
+      "range": "none",
+      "scope": "single-launch",
+      "selected_op_count_per_repeat": 1,
+      "selection_status": "verified"
+    },
+    "metric": "PipeUtilization",
+    "repeats": 5
+  },
+  "operator": "Greater",
+  "schema_version": 4,
+  "sha256": {
+    "build_device_identity_sha256": "c9ba03ad72b20c0664c2c1fff196aba80a976faf8413694ab4f9893f8936fe8a",
+    "build_identity_sha256": "aa85fde6f33d0a7e0106714612935349be9d1f03623e98ed839520c526857027",
+    "device_capabilities_sha256": "16f40ea9994c62f2bc0a264da5625bd8684052101b1d4ed65a71cfdeb5a1e53d",
+    "installed_file_hashes_sha256": "710c8e0b796d54a2c036a998859df550fcda959b68437d1e7fb0b0e8a3387ae0",
+    "median_summary_sha256": "c05d56fed3a395cae6fc326b51d688f91cee07fff62b1756ea9af9b3a9a3b1f5",
+    "profile_identity_sha256": "5a053778bbcef29745f41df0e21c49c25c3656c8cecc5ed9b90ab27ff7fdf85d",
+    "raw_summary_sha256": "9eb531846736dd18ab18691a95436da01f2d2e499bc8ed943fd0bb4edd21f474"
+  },
+  "suite": "int32-row-batch",
+  "worktree": "clean"
+}

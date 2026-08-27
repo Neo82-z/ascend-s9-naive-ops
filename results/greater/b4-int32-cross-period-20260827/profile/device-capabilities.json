@@ -1,0 +1,12 @@
+{
+  "captured_at_utc": "2026-08-27T06:33:27+00:00",
+  "device_id": 3,
+  "query_api": "aclGetDeviceCapability",
+  "query_status": {
+    "ai_core_num": 100000,
+    "l2_size_bytes": 100000,
+    "vector_core_num": 100000
+  },
+  "schema_version": 1,
+  "soc": "Ascend910B4"
+}

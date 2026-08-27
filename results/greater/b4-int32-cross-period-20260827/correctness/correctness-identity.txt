@@ -1,0 +1,11 @@
+experiment=core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-20260827T064002Z-p666253
+artifact_root=/tmp/codex-cross-period-final
+commit=e4217fa9ce4847c62e55b5f417fd8f52278c62f5
+case_dir=/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater
+local_opp_root=/tmp/codex-cross-period-final/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-20260827T064002Z-p666253/installed-opp
+custom_opapi=/tmp/codex-cross-period-final/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-20260827T064002Z-p666253/installed-opp/vendors/customize/op_api/lib/libcust_opapi.so
+ASCEND_CUSTOM_OPP_PATH=/tmp/codex-cross-period-final/build/greater-910b-core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-20260827T064002Z-p666253/installed-opp/vendors/customize
+quick=0
+large=1
+case_filters=
+dtype_filters=

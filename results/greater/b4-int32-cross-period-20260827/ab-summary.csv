@@ -1,0 +1,3 @@
+side,original_commit,zero_stride_commit,cross_period_commit,original_task_us,zero_stride_task_us,cross_period_task_us,cross_period_vs_zero_stride_delta_us,cross_period_vs_zero_stride_percent,cross_period_vs_original_delta_us,cross_period_vs_original_percent,tiling_key
+reused-self,be4f42b,4bb6f7e,9ae3f65,123.622475,117.862358,112.982262,-4.880096,-4.141,-10.640213,-8.607,10
+reused-other,be4f42b,3abc90d,9ae3f65,123.262466,119.782394,112.262245,-7.520149,-6.278,-11.000221,-8.924,11

@@ -1,0 +1,46 @@
+已存在whl
+Looking in indexes: http://pip.modelarts.private.com:8888/repository/pypi/simple
+Processing ./dist/custom_ops-1.0-cp39-cp39-linux_aarch64.whl
+Installing collected packages: custom-ops
+  Attempting uninstall: custom-ops
+    Found existing installation: custom-ops 1.0
+    Uninstalling custom-ops-1.0:
+      Successfully uninstalled custom-ops-1.0
+Successfully installed custom-ops-1.0
+WARNING: You are using pip version 21.0.1; however, version 26.0.1 is available.
+You should consider upgrading via the '/home/ma-user/anaconda3/envs/MindSpore/bin/python3.9 -m pip install --upgrade pip' command.
+[INFO] Start profiling...
+Fail to import hypothesis in common_utils, tests are not derandomized
+1
+test pass
+case1 verify result pass!
+[INFO] Start export data in PROF_000001_20260827144604702_BINMHNMGFLFNGDNC.
+Thu 27 Aug 2026 14:46:20 [INFO] [MSVP] [678958] msprof_common.py: Start analyzing data in "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260827144604702_BINMHNMGFLFNGDNC/host" ...
+Thu 27 Aug 2026 14:46:20 [INFO] [MSVP] [678958] msprof_common.py: It may take few minutes, please be patient ...
+Thu 27 Aug 2026 14:46:20 [INFO] [MSVP] [678958] msprof_common.py: Analysis data in "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260827144604702_BINMHNMGFLFNGDNC/host" finished.
+Thu 27 Aug 2026 14:46:20 [INFO] [MSVP] [678958] msprof_common.py: Start analyzing data in "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260827144604702_BINMHNMGFLFNGDNC/device_0" ...
+Thu 27 Aug 2026 14:46:20 [INFO] [MSVP] [678958] msprof_common.py: It may take few minutes, please be patient ...
+Thu 27 Aug 2026 14:46:20 [INFO] [MSVP] [678958] msprof_common.py: Analysis data in "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260827144604702_BINMHNMGFLFNGDNC/device_0" finished.
+Thu 27 Aug 2026 14:46:20 [INFO] [MSVP] [678958] msprof_export.py: All collected data will be exported, path is: /home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260827144604702_BINMHNMGFLFNGDNC/device_0.
+Thu 27 Aug 2026 14:46:20 [INFO] [MSVP] [678958] msprof_export.py: There is no timeline data to export for "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260827144604702_BINMHNMGFLFNGDNC/host"
+Thu 27 Aug 2026 14:46:22 [INFO] [MSVP] [679175] msprof_export.py: The data in "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260827144604702_BINMHNMGFLFNGDNC/host" has been analyzed. Parsing phase will be skipped.
+Thu 27 Aug 2026 14:46:22 [INFO] [MSVP] [679175] msprof_export.py: The data in "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260827144604702_BINMHNMGFLFNGDNC/device_0" has been analyzed. Parsing phase will be skipped.
+Thu 27 Aug 2026 14:46:22 [INFO] [MSVP] [679175] msprof_export.py: All collected data will be exported, path is: /home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260827144604702_BINMHNMGFLFNGDNC/device_0.
+Thu 27 Aug 2026 14:46:22 [INFO] [MSVP] [679175] msprof_export.py: There is no summary data to export for "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260827144604702_BINMHNMGFLFNGDNC/host"
+Thu 27 Aug 2026 14:46:22 [INFO] [MSVP] [679175] msprof_export.py: All collected data will be exported, path is: /home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260827144604702_BINMHNMGFLFNGDNC/device_0.
+Thu 27 Aug 2026 14:46:22 [INFO] [MSVP] [679175] msprof_export.py: There is no summary data to export for "/home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260827144604702_BINMHNMGFLFNGDNC/device_0"
+Thu 27 Aug 2026 14:46:22 [INFO] [MSVP] [679175] msprof_common.py: Start exporting summary output_file.
+Thu 27 Aug 2026 14:46:22 [INFO] [MSVP] [679175] msprof_common.py: End exporting summary output_file.The file is stored in the /home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260827144604702_BINMHNMGFLFNGDNC/mindstudio_profiler_output path.
+[INFO] Export all data in PROF_000001_20260827144604702_BINMHNMGFLFNGDNC done.
+[INFO] Start query data in PROF_000001_20260827144604702_BINMHNMGFLFNGDNC.
+Job Info	Device ID	Dir Name	Collection Time           	Model ID	Iteration Number	Top Time Iteration	Rank ID
+
+NA      	         	host    	2026-08-27 14:46:04.704371	N/A     	N/A             	N/A               	0
+
+NA      	0        	device_0	2026-08-27 14:46:05.497623	N/A     	N/A             	N/A               	0
+
+[INFO] Query all data in PROF_000001_20260827144604702_BINMHNMGFLFNGDNC done.
+[INFO] Profiling finished.
+[INFO] Process profiling data complete. Data is saved in /home/ma-user/work/ascend-s9-naive-ops/third_party/official-s9/算子挑战赛S9赛题/case_910b/Greater/PROF_000001_20260827144604702_BINMHNMGFLFNGDNC
+time_base = 9999999999999 time_use = 3760000
+Operator performance and accuracy have passed
