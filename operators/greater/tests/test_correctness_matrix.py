@@ -287,6 +287,21 @@ LARGE_CASES = (
         (80, 8, 9001),
         (torch.int32,),
     ),
+    # One full 30-row period fits in a single compact INT32 batch. With
+    # double buffering enabled, key10/11 prefetch the next outer period's
+    # changing rectangle while the current zero-stride Min/Max executes.
+    MatrixCase(
+        "int32-cross-period-pipeline-reuse-other-2024x30x100",
+        (2024, 30, 100),
+        (2024, 1, 100),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-cross-period-pipeline-reuse-self-2024x30x100",
+        (2024, 1, 100),
+        (2024, 30, 100),
+        (torch.int32,),
+    ),
     # Reused-SELF zero-repeat-stride regressions. These row lengths select
     # different UB-limited batch sizes and cover both sides of dav-c220's
     # 8-bit repeat-stride boundary (1984 is legal, 2048 must materialize).

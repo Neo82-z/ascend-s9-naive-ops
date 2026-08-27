@@ -1926,6 +1926,25 @@ public:
 
     __aicore__ inline void ProcessInnerRunBroadcast()
     {
+        if constexpr (
+            Policy::PIPELINE != PipelineKind::NONE &&
+            ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+            USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST) {
+            // A full-period INT32 batch has no within-period steady state.
+            // Key10/11 therefore lift prefetch to the work-iterator level and
+            // overlap the next period's changing rectangle with the current
+            // period's zero-stride Min/Max chain.
+            if (innerRunMetadata.segmentCount == 1 &&
+                innerRunMetadata.batchRows == innerRunMetadata.periodRows) {
+                constexpr OperandSide ReusedSide =
+                    Policy::PIPELINE == PipelineKind::REUSED_SELF
+                    ? OperandSide::SELF
+                    : OperandSide::OTHER;
+                ProcessPipelinedInt32FullPeriods<ReusedSide>();
+                return;
+            }
+        }
+
         // Scheduler 独占分核、period 边界和 mixed-radix 游标；
         // mainloop 只消费完整 period work。
         InnerRunWorkIterator workIterator;
@@ -2048,6 +2067,127 @@ public:
             rowOutputOffset += innerRunMetadata.runElements;
         }
         inputTransport.template Free<ReusedSide>(reusedLocal);
+    }
+
+    template <OperandSide ReusedSide>
+    __aicore__ inline void ProcessPipelinedInt32FullPeriods()
+    {
+        // Full-period batches previously stayed on key9 because there is only
+        // one changing-input batch per period. Across outer periods, however,
+        // every core owns a long FIFO of such batches. Keep the compact reused
+        // row single-buffered and use key10/11's depth-2 changing/output queues
+        // to prefetch the next large rectangle before computing the current
+        // one. The Host admits this executor only for direct zero-stride
+        // Min/Max tiles and when at least two period chunks exist per core.
+        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
+        const uint64_t changingRowStep =
+            innerRunMetadata.template RowStep<ChangingSide>();
+        const uint32_t validLength =
+            static_cast<uint32_t>(innerRunMetadata.runElements);
+        const uint32_t computeLength =
+            AlignUp(validLength, ComputeAlignmentElements<T>());
+
+        InnerRunWorkIterator workIterator;
+        workIterator.Init(broadcastMetadata, innerRunMetadata);
+        InnerRunPeriodWork current{};
+        if (!workIterator.Next(
+                broadcastMetadata, innerRunMetadata, current)) {
+            return;
+        }
+
+        uint64_t currentReusedBase =
+            SelectOperandValue<ReusedSide>(
+                current.selfBase, current.otherBase);
+        uint64_t currentChangingBase =
+            SelectOperandValue<ChangingSide>(
+                current.selfBase, current.otherBase);
+        uint32_t currentRows = static_cast<uint32_t>(current.rowCount);
+
+        AscendC::LocalTensor<T> reusedProduced =
+            inputTransport.template AllocInnerRun<ReusedSide>(
+                currentReusedBase,
+                0,
+                validLength,
+                innerRunMetadata.template Mode<ReusedSide>());
+        inputTransport.template EnQue<ReusedSide>(reusedProduced);
+        AscendC::LocalTensor<T> reusedLocal =
+            inputTransport.template DeQue<ReusedSide>();
+
+        AscendC::LocalTensor<T> changingProduced =
+            inputTransport.template AllocInnerRunRows<ChangingSide>(
+                currentChangingBase,
+                0,
+                currentRows,
+                changingRowStep,
+                validLength);
+        inputTransport.template EnQue<ChangingSide>(changingProduced);
+
+        while (true) {
+            InnerRunPeriodWork next{};
+            const bool hasNext = workIterator.Next(
+                broadcastMetadata, innerRunMetadata, next);
+            if (hasNext) {
+                const uint64_t nextChangingBase =
+                    SelectOperandValue<ChangingSide>(
+                        next.selfBase, next.otherBase);
+                const uint32_t nextRows =
+                    static_cast<uint32_t>(next.rowCount);
+                AscendC::LocalTensor<T> nextChangingProduced =
+                    inputTransport.template AllocInnerRunRows<ChangingSide>(
+                        nextChangingBase,
+                        0,
+                        nextRows,
+                        changingRowStep,
+                        validLength);
+                inputTransport.template EnQue<ChangingSide>(
+                    nextChangingProduced);
+            }
+
+            AscendC::LocalTensor<T> changingLocal =
+                inputTransport.template DeQue<ChangingSide>();
+            AscendC::LocalTensor<uint8_t> outputLocal =
+                outputTransport.Alloc();
+            if (currentRows == 1) {
+                ComputeLoadedInputsOrderedTo<ReusedSide>(
+                    reusedLocal,
+                    changingLocal,
+                    outputLocal,
+                    computeLength);
+            } else {
+                compute.template CompareReusedRows<ReusedSide>(
+                    reusedLocal,
+                    changingLocal,
+                    outputLocal,
+                    currentRows,
+                    tileElements);
+            }
+            inputTransport.template Free<ChangingSide>(changingLocal);
+            outputTransport.EnQue(outputLocal);
+            outputTransport.CopyStridedRows(
+                current.outputOffset,
+                currentRows,
+                validLength,
+                tileElements,
+                innerRunMetadata.runElements);
+            inputTransport.template Free<ReusedSide>(reusedLocal);
+
+            if (!hasNext) {
+                break;
+            }
+
+            current = next;
+            currentRows = static_cast<uint32_t>(current.rowCount);
+            currentReusedBase = SelectOperandValue<ReusedSide>(
+                current.selfBase, current.otherBase);
+            reusedProduced =
+                inputTransport.template AllocInnerRun<ReusedSide>(
+                    currentReusedBase,
+                    0,
+                    validLength,
+                    innerRunMetadata.template Mode<ReusedSide>());
+            inputTransport.template EnQue<ReusedSide>(reusedProduced);
+            reusedLocal = inputTransport.template DeQue<ReusedSide>();
+        }
     }
 
     template <OperandSide ReusedSide, MaterializeKind Materialize>

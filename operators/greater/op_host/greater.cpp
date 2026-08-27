@@ -1158,13 +1158,16 @@ uint64_t EstimateInt32DoubleBufferFlatUbBytes(
     const BroadcastTiling &tiling, uint32_t batchRows)
 {
     // The flat INT32 executor already accounts for one changing-input slot
-    // and one output slot in the single-buffer estimate. The INT32 key10/11
-    // specialization ping-pongs only the changing input: keeping VECOUT at
-    // depth one avoids shrinking the row batch merely to overlap MTE3.
+    // and one output slot in the single-buffer estimate. Key10/11 own depth-2
+    // queues for both changing VECIN and VECOUT, so account for the second
+    // slot of each. The compact reused row remains single-buffered.
     const uint64_t flatInputBytes =
         static_cast<uint64_t>(tiling.tileElements) * batchRows * sizeof(int32_t);
+    const uint64_t flatOutputBytes =
+        static_cast<uint64_t>(batchRows) *
+        AlignUp(tiling.tileElements, DATA_COPY_ALIGN_BYTES);
     return EstimateInt32SingleBufferRowBatchUbBytes(tiling, batchRows) +
-        flatInputBytes;
+        flatInputBytes + flatOutputBytes;
 }
 
 uint32_t ChooseInt32ReusedRowBatchRows(const BroadcastTiling &tiling,
@@ -1546,14 +1549,39 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
             tiling, blockDim, UsableTpipeUbBytes(target.ubBytes));
         const uint64_t steadyRows = std::min<uint64_t>(
             tiling.periodRows, tiling.rowCount / blockDim);
-        // A full-period single batch has no MTE2 steady state to overlap. It
-        // also benefits from key9's single VECOUT slot without pipeline queue
-        // events, so leave it on key9. For a genuine multi-batch period,
-        // preserve the key9 batch length when the ping-pong input budget fits
-        // and otherwise use the largest legal pipeline batch.
-        if (steadyRows < 4 || singleBufferBatchRows == steadyRows) {
+        if (steadyRows < 4) {
             return KeyValue(BroadcastKey::INNER_RUN);
         }
+
+        // When one batch covers a complete period, there is no next batch to
+        // prefetch inside that period. If every core owns at least two period
+        // chunks, key10/11 instead pipelines across period boundaries: the
+        // large changing rectangle is prefetched while the current rectangle
+        // executes, and only the compact reused row remains serial. Limit
+        // this mode to zero-stride Min/Max so it never reintroduces the
+        // BroadcastRows materialization that this schedule is intended to
+        // remove.
+        if (singleBufferBatchRows == steadyRows) {
+            const uint64_t rowsPerCore = tiling.rowCount / blockDim;
+            const uint64_t rowStrideBlocks =
+                static_cast<uint64_t>(tiling.tileElements) *
+                sizeof(int32_t) / DATA_COPY_ALIGN_BYTES;
+            const bool useStridedMinMax =
+                tiling.tileElements % INT32_MAX_REPEAT_ELEMENTS == 0 &&
+                rowStrideBlocks <= MAX_BINARY_REPEAT_STRIDE_BLOCKS;
+            if (rowsPerCore <= tiling.periodRows ||
+                pipelineCapacity < singleBufferBatchRows ||
+                !useStridedMinMax) {
+                return KeyValue(BroadcastKey::INNER_RUN);
+            }
+            return KeyValue(reuseSelf
+                ? BroadcastKey::INNER_RUN_REUSED_SELF_PIPELINE
+                : BroadcastKey::INNER_RUN_REUSED_OTHER_PIPELINE);
+        }
+
+        // For a genuine multi-batch period, preserve the key9 batch length
+        // when the ping-pong input/output budget fits and otherwise use the
+        // largest legal pipeline batch.
         const uint32_t pipelinedBatchRows = static_cast<uint32_t>(
             std::min<uint64_t>(pipelineCapacity, singleBufferBatchRows));
         if (pipelinedBatchRows < 2 ||
