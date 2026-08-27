@@ -1015,7 +1015,8 @@ public:
         uint64_t segmentOffset,
         uint32_t rowCount,
         uint64_t rowStep,
-        uint32_t validLength)
+        uint32_t validLength,
+        uint32_t destinationRowElements = 0)
     {
         // key 10/11 的 Host gate 保证连续变化行不重叠，并且 GM byte gap
         // 可由 uint32_t srcStride 表达。每个 GM block 只搬 validLength，
@@ -1026,8 +1027,11 @@ public:
             validLength * static_cast<uint32_t>(sizeof(T));
         const uint32_t paddedBlockBytes =
             AlignUp(blockBytes, UB_ALIGN_BYTES);
+        const uint32_t rowPitchElements = destinationRowElements == 0
+            ? tileElements
+            : destinationRowElements;
         const uint32_t rowPitchBytes =
-            tileElements * static_cast<uint32_t>(sizeof(T));
+            rowPitchElements * static_cast<uint32_t>(sizeof(T));
         const uint32_t sourceGapBytes = static_cast<uint32_t>(
             (rowStep - validLength) * static_cast<uint64_t>(sizeof(T)));
         const uint32_t destinationGapBlocks =
@@ -1304,7 +1308,8 @@ public:
         AscendC::LocalTensor<int32_t> changing,
         AscendC::LocalTensor<uint8_t> outputLocal,
         uint32_t rowCount,
-        uint32_t rowLength)
+        uint32_t rowLength,
+        uint32_t outputRowLength = 0)
     {
         AscendC::LocalTensor<int32_t> extreme =
             int32Scratch0Buffer.Get<int32_t>();
@@ -1342,12 +1347,17 @@ public:
             for (uint32_t columnOffset = 0;
                  columnOffset < rowLength;
                  columnOffset += INT32_MAX_REPEAT_ELEMENTS) {
+                const uint32_t columnsRemaining = rowLength - columnOffset;
+                const uint64_t repeatElements =
+                    columnsRemaining < INT32_MAX_REPEAT_ELEMENTS
+                    ? columnsRemaining
+                    : INT32_MAX_REPEAT_ELEMENTS;
                 if constexpr (ReusedSide == OperandSide::SELF) {
                     AscendC::Max(
                         extreme[rowOffset + columnOffset],
                         reused[columnOffset],
                         changing[rowOffset + columnOffset],
-                        static_cast<uint64_t>(INT32_MAX_REPEAT_ELEMENTS),
+                        repeatElements,
                         repeatRows,
                         repeatParams);
                 } else {
@@ -1355,7 +1365,7 @@ public:
                         extreme[rowOffset + columnOffset],
                         changing[rowOffset + columnOffset],
                         reused[columnOffset],
-                        static_cast<uint64_t>(INT32_MAX_REPEAT_ELEMENTS),
+                        repeatElements,
                         repeatRows,
                         repeatParams);
                 }
@@ -1370,15 +1380,82 @@ public:
         // the reused row. Do not use a multi-repeat INT32 Compare here.
         AscendC::LocalTensor<uint8_t> notGreaterMask =
             maskBuffer.Get<uint8_t>();
-        const uint32_t computeLength = rowCount * rowLength;
+        const uint32_t logicalComputeLength = rowCount * rowLength;
+        const uint32_t computeLength = AlignUp(
+            logicalComputeLength, INT32_MAX_REPEAT_ELEMENTS);
         AscendC::Compare(
             notGreaterMask,
             extreme,
             changing,
             AscendC::CMPMODE::EQ,
             computeLength);
-        MaterializeInt32NotGreaterMask(
-            notGreaterMask, outputLocal, computeLength);
+        AscendC::LocalTensor<half> zeroHalf =
+            int32ZeroHalfBuffer.Get<half>();
+        AscendC::LocalTensor<half> result = selectBuffer.Get<half>();
+        AscendC::Select(
+            result,
+            notGreaterMask,
+            zeroHalf,
+            static_cast<half>(1),
+            AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
+            computeLength);
+
+        const uint32_t outputPitch = outputRowLength == 0
+            ? rowLength
+            : outputRowLength;
+        if (outputPitch == rowLength) {
+            AscendC::Cast(
+                outputLocal,
+                result,
+                AscendC::RoundMode::CAST_NONE,
+                computeLength);
+            return;
+        }
+
+        // INT32 and half rows only require a 32B-aligned UB start.  Bool rows
+        // have an independent 32B pitch for MTE3.  Keep the compact half
+        // matrix flat through Max/EQ/Select, then scatter rows during Cast;
+        // this avoids computing tileElements-padding lanes without restoring
+        // the removed BroadcastRows materialization.
+        const uint8_t destinationRepeatStride = static_cast<uint8_t>(
+            outputPitch * static_cast<uint32_t>(sizeof(uint8_t)) /
+            UB_ALIGN_BYTES);
+        const uint8_t sourceRepeatStride = static_cast<uint8_t>(
+            rowLength * static_cast<uint32_t>(sizeof(half)) /
+            UB_ALIGN_BYTES);
+        const AscendC::UnaryRepeatParams castParams{
+            1,
+            1,
+            destinationRepeatStride,
+            sourceRepeatStride,
+        };
+        constexpr uint32_t CAST_REPEAT_ELEMENTS =
+            VECTOR_ALIGN_BYTES / sizeof(half);
+        uint32_t firstCastRow = 0;
+        while (firstCastRow < rowCount) {
+            const uint32_t rowsRemaining = rowCount - firstCastRow;
+            const uint8_t repeatRows = static_cast<uint8_t>(
+                rowsRemaining < MAX_BINARY_REPEAT_STRIDE_BLOCKS
+                    ? rowsRemaining
+                    : MAX_BINARY_REPEAT_STRIDE_BLOCKS);
+            for (uint32_t columnOffset = 0;
+                 columnOffset < rowLength;
+                 columnOffset += CAST_REPEAT_ELEMENTS) {
+                const uint32_t columnsRemaining = rowLength - columnOffset;
+                const uint64_t repeatElements =
+                    columnsRemaining < CAST_REPEAT_ELEMENTS
+                    ? columnsRemaining
+                    : CAST_REPEAT_ELEMENTS;
+                AscendC::Cast<uint8_t, half, true>(
+                    outputLocal[firstCastRow * outputPitch + columnOffset],
+                    result[firstCastRow * rowLength + columnOffset],
+                    AscendC::RoundMode::CAST_NONE,
+                    repeatElements,
+                    repeatRows,
+                    castParams);
+            }
+            firstCastRow += repeatRows;
+        }
     }
 
     template <OperandSide ScalarSide>
@@ -2213,6 +2290,37 @@ public:
             inputTransport.template DeQue<ReusedSide>();
 
         const uint32_t rowComputeLength = AlignUp(tile.validLength, ComputeAlignmentElements<T>());
+        // tileElements follows the 256B Vector count alignment.  A logical
+        // INT32 row, however, only needs 32B-aligned starts for both int32 and
+        // the intermediate half tensor.  For a one-segment run such as 100
+        // elements this changes the compute pitch from 128 to 112, while the
+        // bool output keeps its own 128-byte MTE3 pitch.
+        const uint32_t compactComputeRowElements =
+            AlignUp(tile.validLength, UB_ALIGN_BYTES / sizeof(half));
+        const uint32_t compactOutputRowElements =
+            AlignUp(tile.validLength, UB_ALIGN_BYTES / sizeof(uint8_t));
+        const uint32_t compactInt32StrideBlocks =
+            compactComputeRowElements * static_cast<uint32_t>(sizeof(int32_t)) /
+            UB_ALIGN_BYTES;
+        const uint32_t compactHalfStrideBlocks =
+            compactComputeRowElements * static_cast<uint32_t>(sizeof(half)) /
+            UB_ALIGN_BYTES;
+        const uint32_t compactOutputStrideBlocks =
+            compactOutputRowElements * static_cast<uint32_t>(sizeof(uint8_t)) /
+            UB_ALIGN_BYTES;
+        const bool useCompactRowPitch =
+            tile.segmentOffset == 0 &&
+            innerRunMetadata.segmentCount == 1 &&
+            compactComputeRowElements < tileElements &&
+            compactInt32StrideBlocks <= MAX_BINARY_REPEAT_STRIDE_BLOCKS &&
+            compactHalfStrideBlocks <= MAX_BINARY_REPEAT_STRIDE_BLOCKS &&
+            compactOutputStrideBlocks <= MAX_BINARY_REPEAT_STRIDE_BLOCKS;
+        const uint32_t inputRowPitch = useCompactRowPitch
+            ? compactComputeRowElements
+            : tileElements;
+        const uint32_t outputRowPitch = useCompactRowPitch
+            ? compactOutputRowElements
+            : tileElements;
         uint64_t completedRows = 0;
         while (completedRows < tile.rowCount) {
             const uint64_t remainingRows = tile.rowCount - completedRows;
@@ -2227,7 +2335,8 @@ public:
                     tile.segmentOffset,
                     currentRows,
                     changingRowStep,
-                    tile.validLength);
+                    tile.validLength,
+                    inputRowPitch);
             inputTransport.template EnQue<ChangingSide>(changingProduced);
             AscendC::LocalTensor<T> changingLocal =
                 inputTransport.template DeQue<ChangingSide>();
@@ -2235,23 +2344,32 @@ public:
                 outputTransport.Alloc();
             if constexpr (Materialize == MaterializeKind::REUSED_ROWS) {
                 const uint32_t rowStrideBlocks =
-                    tileElements * static_cast<uint32_t>(sizeof(int32_t)) /
+                    inputRowPitch * static_cast<uint32_t>(sizeof(int32_t)) /
                     UB_ALIGN_BYTES;
-                if (currentRows == 1) {
+                if (useCompactRowPitch) {
+                    compute.template CompareReusedRows<ReusedSide>(
+                        reusedLocal,
+                        changingLocal,
+                        outputLocal,
+                        currentRows,
+                        inputRowPitch,
+                        outputRowPitch);
+                } else if (currentRows == 1) {
                     ComputeLoadedInputsOrderedTo<ReusedSide>(
                         reusedLocal,
                         changingLocal,
                         outputLocal,
                         rowComputeLength);
                 } else if (
-                    tileElements % INT32_MAX_REPEAT_ELEMENTS == 0 &&
+                    inputRowPitch % INT32_MAX_REPEAT_ELEMENTS == 0 &&
                     rowStrideBlocks <= MAX_BINARY_REPEAT_STRIDE_BLOCKS) {
                     compute.template CompareReusedRows<ReusedSide>(
                         reusedLocal,
                         changingLocal,
                         outputLocal,
                         currentRows,
-                        tileElements);
+                        inputRowPitch,
+                        outputRowPitch);
                 } else {
                     AscendC::LocalTensor<T> materializedReused =
                         materializer.BroadcastRows(
@@ -2278,7 +2396,7 @@ public:
                     completedRows * innerRunMetadata.runElements,
                 currentRows,
                 tile.validLength,
-                tileElements,
+                outputRowPitch,
                 innerRunMetadata.runElements);
 
             changingBase +=
