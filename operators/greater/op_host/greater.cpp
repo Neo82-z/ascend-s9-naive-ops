@@ -1091,11 +1091,11 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const BroadcastTiling &tiling,
 {
     if (USE_INT32_UB_BROADCAST) {
         // The reused input queue retains one row; changing/output queues stay
-        // row-pitched. Reused OTHER and rows wider than dav-c220's 8-bit
-        // repeat-stride field still need a disjoint materialized TBuf.
-        // Reused SELF within that hardware limit feeds VMAX with repeat stride
-        // zero, so it owns no materialized copy. Max/EQ still owns one flat
-        // int32 maximum, one packed mask and two half tensors (result/zero).
+        // row-pitched. Rows wider than dav-c220's 8-bit repeat-stride field
+        // still need a disjoint materialized TBuf. Within that limit, reused
+        // SELF feeds VMAX and reused OTHER feeds VMIN with repeat stride zero,
+        // so neither owns a materialized copy. Min/Max+EQ still owns one flat
+        // int32 scratch, one packed mask and two half tensors (result/zero).
         // Queue depth stays one; compiler UB reports remain authoritative.
         const uint64_t flatElements =
             static_cast<uint64_t>(tiling.tileElements) * batchRows;
@@ -1113,13 +1113,15 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const BroadcastTiling &tiling,
         const uint64_t rowStrideBlocks =
             static_cast<uint64_t>(tiling.tileElements) * sizeof(int32_t) /
             DATA_COPY_ALIGN_BYTES;
-        const bool useReusedSelfStridedMax =
-            tiling.selfRowStep == 0 &&
-            tiling.otherRowStep != 0 &&
+        const bool oneSideReused =
+            (tiling.selfRowStep == 0 && tiling.otherRowStep != 0) ||
+            (tiling.otherRowStep == 0 && tiling.selfRowStep != 0);
+        const bool useStridedMinMax =
+            oneSideReused &&
             tiling.tileElements % INT32_MAX_REPEAT_ELEMENTS == 0 &&
             rowStrideBlocks <= MAX_BINARY_REPEAT_STRIDE_BLOCKS;
         const uint64_t materializedReusedBytes =
-            batchRows > 1 && !useReusedSelfStridedMax
+            batchRows > 1 && !useStridedMinMax
             ? flatInputBytes
             : 0;
         return reusedRowBytes + 2 * flatInputBytes +
