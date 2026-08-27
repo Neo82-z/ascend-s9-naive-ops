@@ -1575,7 +1575,7 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
                 rowStrideBlocks <= MAX_BINARY_REPEAT_STRIDE_BLOCKS;
             if (rowsPerCore <= tiling.periodRows ||
                 pipelineCapacity < singleBufferBatchRows ||
-                !useStridedMinMax) {
+                (!useStridedMinMax && tiling.segmentCount == 1)) {
                 return KeyValue(BroadcastKey::INNER_RUN);
             }
             return KeyValue(reuseSelf
