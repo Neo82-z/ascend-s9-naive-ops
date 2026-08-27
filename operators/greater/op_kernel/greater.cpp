@@ -28,6 +28,7 @@ constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
 constexpr uint32_t INT32_MAX_REPEAT_ELEMENTS =
     VECTOR_ALIGN_BYTES / sizeof(int32_t);
 constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
+constexpr uint32_t MAX_INT32_FULL_PERIOD_GROUPS = 3;
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -455,6 +456,70 @@ struct InnerRunWorkIterator {
 private:
     uint64_t nextRow = 0;
     uint64_t endRow = 0;
+    InnerRunBroadcastCursor cursor;
+};
+
+struct InnerRunPeriodGroupWork {
+    uint64_t selfBase = 0;
+    uint64_t otherBase = 0;
+    uint64_t outputOffset = 0;
+    uint32_t periodCount = 0;
+};
+
+// The generic row iterator divides an equal number of rows among cores, so a
+// core can start and end in the middle of a period. The grouped INT32 executor
+// instead owns whole periods. This removes boundary fragments and lets a
+// single two-dimensional DMA span several physically adjacent periods.
+struct InnerRunFullPeriodIterator {
+    __aicore__ inline void Init(
+        const BroadcastMetadata &broadcast,
+        const InnerRunMetadata &innerRun)
+    {
+        const uint64_t periodCount =
+            innerRun.rowCount / innerRun.periodRows;
+        const uint64_t blockIndex =
+            static_cast<uint64_t>(AscendC::GetBlockIdx());
+        const uint64_t blockCount =
+            static_cast<uint64_t>(AscendC::GetBlockNum());
+        const uint64_t periodsPerBlock = periodCount / blockCount;
+        const uint64_t extraPeriods = periodCount % blockCount;
+        nextPeriod = blockIndex * periodsPerBlock +
+            (blockIndex < extraPeriods ? blockIndex : extraPeriods);
+        endPeriod = nextPeriod + periodsPerBlock +
+            static_cast<uint64_t>(blockIndex < extraPeriods);
+        cursor.Init(
+            nextPeriod * innerRun.periodRows * innerRun.runElements,
+            broadcast);
+    }
+
+    __aicore__ inline bool Peek(
+        const InnerRunMetadata &innerRun,
+        InnerRunPeriodWork &work) const
+    {
+        if (nextPeriod >= endPeriod) {
+            return false;
+        }
+        work.selfBase = cursor.selfOffset;
+        work.otherBase = cursor.otherOffset;
+        work.outputOffset = cursor.outputOffset;
+        work.rowCount = innerRun.periodRows;
+        return true;
+    }
+
+    __aicore__ inline void Advance(
+        const BroadcastMetadata &broadcast,
+        const InnerRunMetadata &innerRun)
+    {
+        ++nextPeriod;
+        if (nextPeriod < endPeriod) {
+            cursor.AdvanceRows(
+                innerRun.periodRows, broadcast, innerRun);
+        }
+    }
+
+private:
+    uint64_t nextPeriod = 0;
+    uint64_t endPeriod = 0;
     InnerRunBroadcastCursor cursor;
 };
 
@@ -1573,9 +1638,18 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
             batchRows = tiling.batchRows;
         }
     }
+    const bool groupedInt32FullPeriods =
+        Policy::PIPELINE != PipelineKind::NONE &&
+        ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+        USE_INT32_UB_BROADCAST &&
+        tiling.periodRows > 0 &&
+        batchRows >= tiling.periodRows &&
+        batchRows % tiling.periodRows == 0;
     if constexpr (ComparePolicy<T>::USE_EXACT_INT32_VECTOR && USE_INT32_UB_BROADCAST) {
         if (batchRows > 1) {
-            plan.computeElements *= batchRows;
+            plan.computeElements *= groupedInt32FullPeriods
+                ? static_cast<uint32_t>(tiling.periodRows)
+                : batchRows;
             const uint32_t rowStrideBlocks =
                 tiling.tileElements * static_cast<uint32_t>(sizeof(int32_t)) /
                 UB_ALIGN_BYTES;
@@ -1622,8 +1696,16 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
 
     if constexpr (Policy::PIPELINE == PipelineKind::REUSED_SELF) {
         plan.otherBatchRows = batchRows;
+        if (groupedInt32FullPeriods) {
+            plan.selfBatchRows = static_cast<uint32_t>(
+                batchRows / tiling.periodRows);
+        }
     } else if constexpr (Policy::PIPELINE == PipelineKind::REUSED_OTHER) {
         plan.selfBatchRows = batchRows;
+        if (groupedInt32FullPeriods) {
+            plan.otherBatchRows = static_cast<uint32_t>(
+                batchRows / tiling.periodRows);
+        }
     }
     if constexpr (
         Policy::METADATA == MetadataKind::INNER_RUN &&
@@ -1930,7 +2012,9 @@ public:
             // overlap the next period's changing rectangle with the current
             // period's zero-stride Min/Max chain.
             if (innerRunMetadata.segmentCount == 1 &&
-                innerRunMetadata.batchRows == innerRunMetadata.periodRows) {
+                innerRunMetadata.periodRows > 0 &&
+                innerRunMetadata.batchRows >= innerRunMetadata.periodRows &&
+                innerRunMetadata.batchRows % innerRunMetadata.periodRows == 0) {
                 constexpr OperandSide ReusedSide =
                     Policy::PIPELINE == PipelineKind::REUSED_SELF
                     ? OperandSide::SELF
@@ -2065,28 +2149,83 @@ public:
     }
 
     template <OperandSide ReusedSide>
+    __aicore__ inline bool NextContiguousInt32PeriodGroup(
+        InnerRunFullPeriodIterator &workIterator,
+        uint32_t groupCapacity,
+        InnerRunPeriodGroupWork &group)
+    {
+        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
+        InnerRunPeriodWork candidate{};
+        if (!workIterator.Peek(innerRunMetadata, candidate)) {
+            return false;
+        }
+
+        group.selfBase = candidate.selfBase;
+        group.otherBase = candidate.otherBase;
+        group.outputOffset = candidate.outputOffset;
+        group.periodCount = 1;
+        workIterator.Advance(broadcastMetadata, innerRunMetadata);
+
+        const uint64_t firstReusedBase =
+            SelectOperandValue<ReusedSide>(
+                group.selfBase, group.otherBase);
+        const uint64_t firstChangingBase =
+            SelectOperandValue<ChangingSide>(
+                group.selfBase, group.otherBase);
+        const uint64_t changingRowStep =
+            innerRunMetadata.template RowStep<ChangingSide>();
+        while (group.periodCount < groupCapacity &&
+               workIterator.Peek(innerRunMetadata, candidate)) {
+            const uint64_t expectedPeriods = group.periodCount;
+            const uint64_t expectedReusedBase = firstReusedBase +
+                expectedPeriods * innerRunMetadata.runElements;
+            const uint64_t expectedChangingBase = firstChangingBase +
+                expectedPeriods * innerRunMetadata.periodRows *
+                changingRowStep;
+            const uint64_t expectedOutputOffset = group.outputOffset +
+                expectedPeriods * innerRunMetadata.periodRows *
+                innerRunMetadata.runElements;
+            if (SelectOperandValue<ReusedSide>(
+                    candidate.selfBase, candidate.otherBase) !=
+                    expectedReusedBase ||
+                SelectOperandValue<ChangingSide>(
+                    candidate.selfBase, candidate.otherBase) !=
+                    expectedChangingBase ||
+                candidate.outputOffset != expectedOutputOffset) {
+                break;
+            }
+            ++group.periodCount;
+            workIterator.Advance(broadcastMetadata, innerRunMetadata);
+        }
+        return true;
+    }
+
+    template <OperandSide ReusedSide>
     __aicore__ inline void ProcessPipelinedInt32FullPeriods()
     {
-        // Full-period batches previously stayed on key9 because there is only
-        // one changing-input batch per period. Across outer periods, however,
-        // every core owns a long FIFO of such batches. Keep the compact reused
-        // row single-buffered and use key10/11's depth-2 changing/output queues
-        // to prefetch the next large rectangle before computing the current
-        // one. The Host admits this executor only for direct zero-stride
-        // Min/Max tiles and when at least two period chunks exist per core.
+        // Group physically adjacent outer periods into one VECIN/VECOUT slot.
+        // The changing rectangle and final bool output use one 2D DMA per
+        // group, while the compact reused input uses one row per period. Only
+        // one period of Max/EQ scratch is live and reused across the group.
         constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
         const uint64_t changingRowStep =
             innerRunMetadata.template RowStep<ChangingSide>();
         const uint32_t validLength =
             static_cast<uint32_t>(innerRunMetadata.runElements);
-        const uint32_t computeLength =
-            AlignUp(validLength, ComputeAlignmentElements<T>());
+        const uint32_t periodRows =
+            static_cast<uint32_t>(innerRunMetadata.periodRows);
+        const uint32_t requestedGroupCapacity = static_cast<uint32_t>(
+            innerRunMetadata.batchRows / innerRunMetadata.periodRows);
+        const uint32_t groupCapacity = requestedGroupCapacity <
+            MAX_INT32_FULL_PERIOD_GROUPS
+            ? requestedGroupCapacity
+            : MAX_INT32_FULL_PERIOD_GROUPS;
 
-        InnerRunWorkIterator workIterator;
+        InnerRunFullPeriodIterator workIterator;
         workIterator.Init(broadcastMetadata, innerRunMetadata);
-        InnerRunPeriodWork current{};
-        if (!workIterator.Next(
-                broadcastMetadata, innerRunMetadata, current)) {
+        InnerRunPeriodGroupWork current{};
+        if (!NextContiguousInt32PeriodGroup<ReusedSide>(
+                workIterator, groupCapacity, current)) {
             return;
         }
 
@@ -2096,14 +2235,15 @@ public:
         uint64_t currentChangingBase =
             SelectOperandValue<ChangingSide>(
                 current.selfBase, current.otherBase);
-        uint32_t currentRows = static_cast<uint32_t>(current.rowCount);
+        uint32_t currentRows = current.periodCount * periodRows;
 
         AscendC::LocalTensor<T> reusedProduced =
-            inputTransport.template AllocInnerRun<ReusedSide>(
+            inputTransport.template AllocInnerRunRows<ReusedSide>(
                 currentReusedBase,
                 0,
-                validLength,
-                innerRunMetadata.template Mode<ReusedSide>());
+                current.periodCount,
+                innerRunMetadata.runElements,
+                validLength);
         inputTransport.template EnQue<ReusedSide>(reusedProduced);
         AscendC::LocalTensor<T> reusedLocal =
             inputTransport.template DeQue<ReusedSide>();
@@ -2118,20 +2258,19 @@ public:
         inputTransport.template EnQue<ChangingSide>(changingProduced);
 
         while (true) {
-            InnerRunPeriodWork next{};
-            const bool hasNext = workIterator.Next(
-                broadcastMetadata, innerRunMetadata, next);
+            InnerRunPeriodGroupWork next{};
+            const bool hasNext =
+                NextContiguousInt32PeriodGroup<ReusedSide>(
+                    workIterator, groupCapacity, next);
             if (hasNext) {
                 const uint64_t nextChangingBase =
                     SelectOperandValue<ChangingSide>(
                         next.selfBase, next.otherBase);
-                const uint32_t nextRows =
-                    static_cast<uint32_t>(next.rowCount);
                 AscendC::LocalTensor<T> nextChangingProduced =
                     inputTransport.template AllocInnerRunRows<ChangingSide>(
                         nextChangingBase,
                         0,
-                        nextRows,
+                        next.periodCount * periodRows,
                         changingRowStep,
                         validLength);
                 inputTransport.template EnQue<ChangingSide>(
@@ -2142,18 +2281,18 @@ public:
                 inputTransport.template DeQue<ChangingSide>();
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
-            if (currentRows == 1) {
-                ComputeLoadedInputsOrderedTo<ReusedSide>(
-                    reusedLocal,
-                    changingLocal,
-                    outputLocal,
-                    computeLength);
-            } else {
+            for (uint32_t period = 0;
+                 period < current.periodCount;
+                 ++period) {
+                const uint32_t changingOffset =
+                    period * periodRows * tileElements;
+                const uint32_t outputOffset = changingOffset;
+                const uint32_t reusedOffset = period * tileElements;
                 compute.template CompareReusedRows<ReusedSide>(
-                    reusedLocal,
-                    changingLocal,
-                    outputLocal,
-                    currentRows,
+                    reusedLocal[reusedOffset],
+                    changingLocal[changingOffset],
+                    outputLocal[outputOffset],
+                    periodRows,
                     tileElements);
             }
             inputTransport.template Free<ChangingSide>(changingLocal);
@@ -2171,15 +2310,16 @@ public:
             }
 
             current = next;
-            currentRows = static_cast<uint32_t>(current.rowCount);
+            currentRows = current.periodCount * periodRows;
             currentReusedBase = SelectOperandValue<ReusedSide>(
                 current.selfBase, current.otherBase);
             reusedProduced =
-                inputTransport.template AllocInnerRun<ReusedSide>(
+                inputTransport.template AllocInnerRunRows<ReusedSide>(
                     currentReusedBase,
                     0,
-                    validLength,
-                    innerRunMetadata.template Mode<ReusedSide>());
+                    current.periodCount,
+                    innerRunMetadata.runElements,
+                    validLength);
             inputTransport.template EnQue<ReusedSide>(reusedProduced);
             reusedLocal = inputTransport.template DeQue<ReusedSide>();
         }
