@@ -49,7 +49,11 @@ if [[ ! -x "${runner}" ]]; then
 fi
 
 if [[ "${suite}" == "compact-batch" ]]; then
-  variants=(int32_row_padded_batch int32_compact_batch)
+  variants=(
+    int32_row_padded_batch
+    int32_compact_batch
+    int32_gather_compact_batch
+  )
 else
   variants=(
     row_loop
@@ -60,6 +64,7 @@ else
     int32_ub_broadcast_flat
     int32_row_padded_batch
     int32_compact_batch
+    int32_gather_compact_batch
   )
 fi
 for variant in "${variants[@]}"; do

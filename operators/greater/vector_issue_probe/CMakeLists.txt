@@ -40,6 +40,7 @@ set(
   int32_ub_broadcast_flat
   int32_row_padded_batch
   int32_compact_batch
+  int32_gather_compact_batch
 )
 foreach(probe_variant IN LISTS vector_issue_variants)
   set(probe_target "greater_vector_issue_${probe_variant}")

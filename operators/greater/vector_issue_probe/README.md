@@ -39,6 +39,10 @@ same 3000 output bytes:
   row to 128 elements and executing the six-stage chain over 3840 elements;
 - `int32_compact_batch` keeps the period contiguous, broadcasts a `30 x 100`
   rectangle and aligns only the complete period to 3008 Vector elements.
+- `int32_gather_compact_batch` keeps the same compact transfer but uses
+  `vgather` byte offsets to materialize the repeated 100-element row. The
+  offset phases repeat every 25 Vector repeats, so 1600 UB offsets cover all
+  3008 compute elements without relying on the unaligned Broadcast contract.
 
 The second variant intentionally probes an unresolved CANN contract: its
 Broadcast inner extent is 400 bytes, not 32-byte aligned. A successful build

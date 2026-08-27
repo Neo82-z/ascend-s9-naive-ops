@@ -162,7 +162,8 @@ std::string KernelName(const std::string &variant)
         variant != "int32_flat_materialized" &&
         variant != "int32_ub_broadcast_flat" &&
         variant != "int32_row_padded_batch" &&
-        variant != "int32_compact_batch") {
+        variant != "int32_compact_batch" &&
+        variant != "int32_gather_compact_batch") {
         throw std::invalid_argument("unknown variant: " + variant);
     }
     return "greater_vector_issue_" + variant;
@@ -171,7 +172,8 @@ std::string KernelName(const std::string &variant)
 ProbeData BuildProbeData(const std::string &variant)
 {
     if (variant == "int32_row_padded_batch" ||
-        variant == "int32_compact_batch") {
+        variant == "int32_compact_batch" ||
+        variant == "int32_gather_compact_batch") {
         return BuildCompactInt32Data();
     }
     return variant.rfind("int32_", 0) == 0

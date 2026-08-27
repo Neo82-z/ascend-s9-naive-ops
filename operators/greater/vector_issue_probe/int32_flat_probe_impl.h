@@ -18,6 +18,14 @@ constexpr uint32_t COMPACT_COMPUTE_LENGTH =
     (COMPACT_LOGICAL_LENGTH + VECTOR_ALIGNMENT_ELEMENTS - 1) /
     VECTOR_ALIGNMENT_ELEMENTS * VECTOR_ALIGNMENT_ELEMENTS;
 constexpr uint32_t ALIGN_BYTES = 32;
+constexpr uint32_t GATHER_REPEAT_ELEMENTS = 64;
+constexpr uint32_t GATHER_PHASE_COUNT = 25;
+constexpr uint32_t GATHER_PHASE_OFFSET_COUNT =
+    GATHER_PHASE_COUNT * GATHER_REPEAT_ELEMENTS;
+constexpr uint32_t GATHER_SECOND_REPEAT_COUNT =
+    COMPACT_COMPUTE_LENGTH / GATHER_REPEAT_ELEMENTS - GATHER_PHASE_COUNT;
+constexpr uint32_t GATHER_DESTINATION_REPEAT_STRIDE =
+    GATHER_REPEAT_ELEMENTS * sizeof(int32_t) / ALIGN_BYTES;
 
 enum class IssueMode : uint8_t {
     ROW_LOOP,
@@ -25,6 +33,7 @@ enum class IssueMode : uint8_t {
     UB_BROADCAST_FLAT,
     ROW_PADDED_BATCH,
     COMPACT_BATCH,
+    GATHER_COMPACT_BATCH,
 };
 
 template <IssueMode Mode>
@@ -40,7 +49,9 @@ public:
             reinterpret_cast<__gm__ int32_t *>(changing));
         outputGm.SetGlobalBuffer(reinterpret_cast<__gm__ uint8_t *>(output));
 
-        constexpr bool compactBatch = Mode == IssueMode::COMPACT_BATCH;
+        constexpr bool compactBatch =
+            Mode == IssueMode::COMPACT_BATCH ||
+            Mode == IssueMode::GATHER_COMPACT_BATCH;
         constexpr bool logicalBatch =
             Mode == IssueMode::ROW_PADDED_BATCH || compactBatch;
         constexpr uint32_t computeElements =
@@ -85,6 +96,32 @@ public:
                 reusedMaterializedBuffer,
                 computeElements * static_cast<uint32_t>(sizeof(int32_t)));
         }
+        if constexpr (Mode == IssueMode::GATHER_COMPACT_BATCH) {
+            // A 64-element Gather repeat advances the compact logical column
+            // by 64. For a 100-element row, the starting phase cycles after
+            // 100 / gcd(100, 64) = 25 repeats. Store those 25 phases once and
+            // reuse the first 22 for the remaining 1408 elements.
+            pipe.InitBuffer(
+                gatherOffsetBuffer,
+                GATHER_PHASE_OFFSET_COUNT *
+                    static_cast<uint32_t>(sizeof(uint32_t)));
+            AscendC::LocalTensor<uint32_t> offsets =
+                gatherOffsetBuffer.Get<uint32_t>();
+            for (uint32_t repeat = 0;
+                 repeat < GATHER_PHASE_COUNT;
+                 ++repeat) {
+                for (uint32_t lane = 0;
+                     lane < GATHER_REPEAT_ELEMENTS;
+                     ++lane) {
+                    const uint32_t flatIndex =
+                        repeat * GATHER_REPEAT_ELEMENTS + lane;
+                    const uint32_t sourceColumn = flatIndex % COMPACT_ROW_LENGTH;
+                    offsets.SetValue(
+                        flatIndex,
+                        sourceColumn * static_cast<uint32_t>(sizeof(int32_t)));
+                }
+            }
+        }
 
         AscendC::Duplicate(
             onesBuffer.Get<half>(), static_cast<half>(1), computeElements);
@@ -109,7 +146,8 @@ private:
 
         if constexpr (
             Mode == IssueMode::ROW_PADDED_BATCH ||
-            Mode == IssueMode::COMPACT_BATCH) {
+            Mode == IssueMode::COMPACT_BATCH ||
+            Mode == IssueMode::GATHER_COMPACT_BATCH) {
             AscendC::DataCopyPadExtParams<int32_t> padParams{
                 false, 0, 0, 0};
             const AscendC::DataCopyExtParams reusedCopy{
@@ -237,11 +275,13 @@ private:
         } else if constexpr (
             Mode == IssueMode::UB_BROADCAST_FLAT ||
             Mode == IssueMode::ROW_PADDED_BATCH ||
-            Mode == IssueMode::COMPACT_BATCH) {
+            Mode == IssueMode::COMPACT_BATCH ||
+            Mode == IssueMode::GATHER_COMPACT_BATCH) {
             AscendC::LocalTensor<int32_t> materialized =
                 reusedMaterializedBuffer.Get<int32_t>();
             constexpr bool compactBatch =
-                Mode == IssueMode::COMPACT_BATCH;
+                Mode == IssueMode::COMPACT_BATCH ||
+                Mode == IssueMode::GATHER_COMPACT_BATCH;
             constexpr uint32_t broadcastRowLength =
                 compactBatch ? COMPACT_ROW_LENGTH : ROW_LENGTH;
             constexpr uint32_t computeLength =
@@ -254,11 +294,32 @@ private:
                 1,
                 broadcastRowLength,
             };
-            AscendC::Broadcast<int32_t, 2, 0>(
-                materialized,
-                reusedLocal,
-                destinationShape,
-                sourceShape);
+            if constexpr (Mode == IssueMode::GATHER_COMPACT_BATCH) {
+                AscendC::LocalTensor<uint32_t> offsets =
+                    gatherOffsetBuffer.Get<uint32_t>();
+                AscendC::Gather(
+                    materialized,
+                    reusedLocal,
+                    offsets,
+                    0,
+                    static_cast<uint64_t>(GATHER_REPEAT_ELEMENTS),
+                    static_cast<uint8_t>(GATHER_PHASE_COUNT),
+                    static_cast<uint16_t>(GATHER_DESTINATION_REPEAT_STRIDE));
+                AscendC::Gather(
+                    materialized[GATHER_PHASE_OFFSET_COUNT],
+                    reusedLocal,
+                    offsets,
+                    0,
+                    static_cast<uint64_t>(GATHER_REPEAT_ELEMENTS),
+                    static_cast<uint8_t>(GATHER_SECOND_REPEAT_COUNT),
+                    static_cast<uint16_t>(GATHER_DESTINATION_REPEAT_STRIDE));
+            } else {
+                AscendC::Broadcast<int32_t, 2, 0>(
+                    materialized,
+                    reusedLocal,
+                    destinationShape,
+                    sourceShape);
+            }
             ComputeExactGreater(
                 materialized, changingLocal, outputLocal, computeLength);
         } else {
@@ -290,7 +351,9 @@ private:
                 0,
             };
             AscendC::DataCopyPad(outputGm, outputLocal, copyParams);
-        } else if constexpr (Mode == IssueMode::COMPACT_BATCH) {
+        } else if constexpr (
+            Mode == IssueMode::COMPACT_BATCH ||
+            Mode == IssueMode::GATHER_COMPACT_BATCH) {
             const AscendC::DataCopyExtParams copyParams{
                 1,
                 COMPACT_LOGICAL_LENGTH *
@@ -318,6 +381,7 @@ private:
     AscendC::TBuf<AscendC::TPosition::VECCALC> temporaryBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> resultBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> reusedMaterializedBuffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> gatherOffsetBuffer;
     AscendC::GlobalTensor<int32_t> reusedGm;
     AscendC::GlobalTensor<int32_t> changingGm;
     AscendC::GlobalTensor<uint8_t> outputGm;
