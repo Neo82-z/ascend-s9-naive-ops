@@ -1,0 +1,22 @@
+CANN release: 8.5.0
+Target architecture: dav-c220 / __NPU_ARCH__ == 2201
+
+Observed CANN header constants:
+  TOTAL_VEC_LOCAL_SIZE = 184 * 1024
+  TOTAL_UB_SIZE         = 192 * 1024
+  TMP_UB_OFFSET         = 184 * 1024
+
+Interpretation used by this change:
+  - The physical UB is 192 KiB.
+  - TPipe-owned explicit buffers must fit below 184 KiB.
+  - The top 8 KiB is available to Level-2 helper implementations through
+    GetTemporaryBufferAddr(TMP_UB_OFFSET, ...).
+
+Observed repeat-stride ABI:
+  - BinaryRepeatParams encodes operand repeat strides in uint8_t fields.
+  - Strides are counted in 32-byte blocks.
+  - Maximum representable row pitch is therefore 255 * 32 bytes.
+  - For aligned INT32 rows, 1984 elements use 248 blocks and are legal;
+    2048 elements use 256 blocks and require materialization fallback.
+
+The repository implements both limits in the Host planner and Kernel guard.
