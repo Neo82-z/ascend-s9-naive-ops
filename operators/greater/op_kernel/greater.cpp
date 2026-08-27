@@ -1346,6 +1346,12 @@ public:
             firstRow += repeatRows;
         }
 
+        // The following flat VCMP reads every strided VMAX destination. CANN
+        // 8.5 auto-sync does not conservatively cover that non-affine union:
+        // without one Vector barrier, run=512 reproducibly exposed one stale
+        // 64-element strip (logical row 15, columns 320..383).
+        AscendC::PipeBarrier<PIPE_V>();
+
         // Hidden Case2 is reused-self: OTHER is already the flat changing
         // rectangle, so max == OTHER can keep the proven count-based packed
         // mask ABI. Do not use a multi-repeat INT32 Compare here.
