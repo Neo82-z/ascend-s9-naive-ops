@@ -30,6 +30,10 @@ enum class BroadcastKey : uint64_t {
     // core; the other side contributes one compact scalar per row.
     CROSS_PERIOD_SELF_SCALAR = 18,
     CROSS_PERIOD_OTHER_SCALAR = 19,
+    // INT32 key9-compatible single-buffer executor with a compile-time
+    // reused-SELF contract. Keeping it separate prevents its UB layout and
+    // scalar-one VSEL lowering from perturbing unrelated key9 work.
+    INNER_RUN_REUSED_SELF_SINGLE_BUFFER = 20,
 };
 
 struct BroadcastTiling {

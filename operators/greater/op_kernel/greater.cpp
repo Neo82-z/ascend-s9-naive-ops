@@ -90,7 +90,8 @@ enum class MainloopKind : uint8_t {
 
 template <MetadataKind Metadata, MainloopKind Mainloop,
     LoaderKind Loader = LoaderKind::CONTIGUOUS, OperandSide Side = OperandSide::SELF,
-    PipelineKind Pipeline = PipelineKind::NONE, bool PaddedRows = false>
+    PipelineKind Pipeline = PipelineKind::NONE, bool PaddedRows = false,
+    bool ReusedSelfSingleBuffer = false>
 struct PolicySpec {
     static constexpr MetadataKind METADATA = Metadata;
     static constexpr MainloopKind MAINLOOP = Mainloop;
@@ -100,6 +101,7 @@ struct PolicySpec {
     static constexpr bool IS_MATERIALIZED_PERIOD = Mainloop == MainloopKind::MATERIALIZED_PERIOD;
     static constexpr bool IS_PADDED_MATERIALIZED_PERIOD = PaddedRows;
     static constexpr bool IS_CROSS_SCALAR_PERIOD = Mainloop == MainloopKind::CROSS_SCALAR_PERIOD;
+    static constexpr bool IS_REUSED_SELF_SINGLE_BUFFER = ReusedSelfSingleBuffer;
 };
 
 template <BroadcastKey Key>
@@ -135,6 +137,10 @@ template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_SELF_PIPELINE>
 template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_OTHER_PIPELINE>
     : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
         LoaderKind::CONTIGUOUS, OperandSide::OTHER, PipelineKind::REUSED_OTHER> {};
+template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_SELF_SINGLE_BUFFER>
+    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
+        LoaderKind::CONTIGUOUS, OperandSide::SELF, PipelineKind::NONE,
+        false, true> {};
 template <> struct KernelPolicy<BroadcastKey::MATERIALIZED_PERIOD_SELF>
     : PolicySpec<MetadataKind::MATERIALIZED_PERIOD, MainloopKind::MATERIALIZED_PERIOD> {};
 template <> struct KernelPolicy<BroadcastKey::MATERIALIZED_PERIOD_OTHER>
@@ -1216,7 +1222,7 @@ private:
 
 // Vector owner：管理 Compare/Cast/Select 的全部 TBuf，并封装五 dtype 的
 // 数值语义。它不做 GM 寻址，也不拥有输入或输出 queue。
-template <typename T>
+template <typename T, bool ReloadInt32SelectOne = false>
 class CompareCompute {
     using Policy = ComparePolicy<T>;
     using ComputeType = typename Policy::ComputeType;
@@ -1255,6 +1261,9 @@ public:
             if constexpr (USE_INT32_MAX_EQ) {
                 pipe.InitBuffer(int32Scratch0Buffer, int32Bytes);
                 pipe.InitBuffer(int32ZeroHalfBuffer, halfBytes);
+                if constexpr (ReloadInt32SelectOne) {
+                    pipe.InitBuffer(int32SelectOneBuffer, UB_ALIGN_BYTES);
+                }
             } else {
                 // Legacy exact comparison needs sign masks and three int32
                 // scratch rows.  Keep it compiled as the default fallback
@@ -1271,6 +1280,12 @@ public:
                 pipe.InitBuffer(int32FinalResultBuffer, halfBytes);
             }
             AscendC::Duplicate(int32ZeroHalfBuffer.Get<half>(), static_cast<half>(0), computeElements);
+            if constexpr (USE_INT32_MAX_EQ && ReloadInt32SelectOne) {
+                AscendC::Duplicate(
+                    int32SelectOneBuffer.Get<half>(),
+                    static_cast<half>(1),
+                    UB_ALIGN_BYTES / sizeof(half));
+            }
         }
     }
 
@@ -1469,14 +1484,47 @@ private:
         // before the next comparison reuses the extrema storage.
         AscendC::LocalTensor<half> result =
             int32Scratch0Buffer.Get<half>();
-        AscendC::Select(
-            result,
-            notGreaterMask,
-            zeroHalf,
-            static_cast<half>(1),
-            AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
-            computeLength);
+        if constexpr (ReloadInt32SelectOne) {
+            SelectInt32NotGreaterWithReloadedOne(
+                result, notGreaterMask, zeroHalf, computeLength);
+        } else {
+            AscendC::Select(
+                result,
+                notGreaterMask,
+                zeroHalf,
+                static_cast<half>(1),
+                AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
+                computeLength);
+        }
         CastInt32BooleanResult<T>(outputLocal, result, computeLength);
+    }
+
+    __aicore__ inline void SelectInt32NotGreaterWithReloadedOne(
+        AscendC::LocalTensor<half> destination,
+        AscendC::LocalTensor<uint8_t> notGreaterMask,
+        AscendC::LocalTensor<half> zeroSource,
+        uint32_t computeLength)
+    {
+        if ASCEND_IS_AIV {
+            // CMPMASK is mutable Vector state. Reload scalar one immediately
+            // before VSEL, but compile this sequence only into key20 so its
+            // UB block and instruction layout cannot perturb key9.
+            set_cmpmask((__ubuf__ half*)
+                int32SelectOneBuffer.Get<half>().GetPhyAddr());
+            AscendC::PipeBarrier<PIPE_V>();
+
+            AscendC::BinaryRepeatParams repeatParams;
+            AscendC::SetMaskCount();
+            AscendC::AscendCUtils::SetMask<uint8_t>(0, computeLength);
+            AscendC::SelectCal<half, uint8_t>(
+                (__ubuf__ half*)destination.GetPhyAddr(),
+                (__ubuf__ uint8_t*)notGreaterMask.GetPhyAddr(),
+                (__ubuf__ half*)zeroSource.GetPhyAddr(),
+                1,
+                repeatParams);
+            AscendC::ResetMask();
+            AscendC::SetMaskNorm();
+        }
     }
 
     template <typename ExactT>
@@ -1636,6 +1684,7 @@ private:
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32Scratch1Buffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32Scratch2Buffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32ZeroHalfBuffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> int32SelectOneBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32SameSignResultBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32FinalResultBuffer;
 };
@@ -2062,7 +2111,13 @@ public:
 
         // key 10/11 的 Host 契约已经把 pipeline side 固定为唯一复用侧。
         // 编译期直接进入对应 executor，避免为两个特化实例化无关 fallback。
-        if constexpr (Policy::PIPELINE != PipelineKind::NONE) {
+        if constexpr (Policy::IS_REUSED_SELF_SINGLE_BUFFER) {
+            if (tile.rowCount > 1) {
+                ProcessReusedInnerRunSegmentByPolicy<OperandSide::SELF>(tile);
+            } else {
+                ProcessPerRowInnerRunSegment(tile);
+            }
+        } else if constexpr (Policy::PIPELINE != PipelineKind::NONE) {
             constexpr OperandSide ReusedSide =
                 Policy::PIPELINE == PipelineKind::REUSED_SELF
                 ? OperandSide::SELF
@@ -2714,7 +2769,7 @@ private:
     AscendC::TPipe pipe;
     InputTileIterator<T, Queues::SELF_DEPTH, Queues::OTHER_DEPTH>
         inputTransport;
-    CompareCompute<T> compute;
+    CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     OutputEpilogue<OUTPUT_QUEUE_DEPTH> outputTransport;
     AscendC::TBuf<AscendC::TPosition::VECCALC>
@@ -2795,6 +2850,7 @@ extern "C" __global__ __aicore__ void greater(
     DISPATCH_KEY(17, PADDED_MATERIALIZED_PERIOD_OTHER)
     DISPATCH_KEY(18, CROSS_PERIOD_SELF_SCALAR)
     DISPATCH_KEY(19, CROSS_PERIOD_OTHER_SCALAR)
+    DISPATCH_KEY(20, INNER_RUN_REUSED_SELF_SINGLE_BUFFER)
 
 #undef DISPATCH_KEY
 }
