@@ -2083,7 +2083,13 @@ public:
                     const uint32_t rowStrideBlocks =
                         tileElements * static_cast<uint32_t>(sizeof(int32_t)) /
                         UB_ALIGN_BYTES;
-                    if (currentRows > 1 &&
+                    if (currentRows == 1) {
+                        ComputeLoadedInputsOrderedTo<ReusedSide>(
+                            reusedLocal,
+                            changingLocal,
+                            outputLocal,
+                            rowComputeLength);
+                    } else if (
                         tileElements % INT32_MAX_REPEAT_ELEMENTS == 0 &&
                         rowStrideBlocks <= MAX_BINARY_REPEAT_STRIDE_BLOCKS) {
                         compute.CompareReusedSelfRows(
@@ -2093,11 +2099,14 @@ public:
                             currentRows,
                             tileElements);
                     } else {
+                        AscendC::LocalTensor<T> materializedReused =
+                            materializer.BroadcastRows(
+                                reusedLocal, currentRows, tileElements);
                         ComputeLoadedInputsOrderedTo<ReusedSide>(
-                            reusedLocal,
+                            materializedReused,
                             changingLocal,
                             outputLocal,
-                            rowComputeLength);
+                            currentRows * tileElements);
                     }
                 } else {
                     AscendC::LocalTensor<T> materializedReused =
@@ -2211,7 +2220,13 @@ public:
                     const uint32_t rowStrideBlocks =
                         tileElements * static_cast<uint32_t>(sizeof(int32_t)) /
                         UB_ALIGN_BYTES;
-                    if (currentRows > 1 &&
+                    if (currentRows == 1) {
+                        ComputeLoadedInputsOrderedTo<ReusedSide>(
+                            reusedLocal,
+                            changingLocal,
+                            outputLocal,
+                            computeLength);
+                    } else if (
                         tileElements % INT32_MAX_REPEAT_ELEMENTS == 0 &&
                         rowStrideBlocks <= MAX_BINARY_REPEAT_STRIDE_BLOCKS) {
                         compute.CompareReusedSelfRows(
@@ -2221,11 +2236,14 @@ public:
                             currentRows,
                             tileElements);
                     } else {
+                        AscendC::LocalTensor<T> materializedReused =
+                            materializer.BroadcastRows(
+                                reusedLocal, currentRows, tileElements);
                         ComputeLoadedInputsOrderedTo<ReusedSide>(
-                            reusedLocal,
+                            materializedReused,
                             changingLocal,
                             outputLocal,
-                            computeLength);
+                            currentRows * tileElements);
                     }
                 } else {
                     AscendC::LocalTensor<T> materializedReused =
