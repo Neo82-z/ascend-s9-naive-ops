@@ -489,6 +489,7 @@ extern "C" __global__ __aicore__ void square_sum_v1(
     GM_ADDR tiling)
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
+    REGISTER_TILING_DEFAULT(SquareSumV1Tiling);
     GET_TILING_DATA(tilingData, tiling);
     device::KernelSquareSumV1<DTYPE_INPUT> op;
     op.Init(input, output, tilingData);
