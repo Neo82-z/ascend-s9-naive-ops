@@ -1190,8 +1190,6 @@ uint64_t EstimateInt32FullPeriodGroupUbBytes(
         computeElements * sizeof(int32_t);
     const uint64_t halfScratchBytes =
         computeElements * sizeof(uint16_t);
-    const uint64_t materializedReusedBytes =
-        computeElements * sizeof(int32_t);
     const uint64_t reusedBytes =
         static_cast<uint64_t>(groupPeriods) * inputRowBytes;
     const uint64_t changingBytes =
@@ -1201,8 +1199,7 @@ uint64_t EstimateInt32FullPeriodGroupUbBytes(
         2 * static_cast<uint64_t>(groupPeriods) *
         tiling.periodRows * outputRowBytes;
     return reusedBytes + changingBytes + outputBytes + maskBytes +
-        int32ScratchBytes + 2 * halfScratchBytes +
-        materializedReusedBytes;
+        int32ScratchBytes + 2 * halfScratchBytes;
 }
 
 uint32_t ChooseInt32ReusedRowBatchRows(const BroadcastTiling &tiling,
@@ -1606,7 +1603,6 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
                 rowStrideBlocks <= MAX_BINARY_REPEAT_STRIDE_BLOCKS;
             if (rowsPerCore <= tiling.periodRows ||
                 pipelineCapacity < singleBufferBatchRows ||
-                changingRowStep != tiling.runElements ||
                 !useStridedMinMax) {
                 return KeyValue(BroadcastKey::INNER_RUN);
             }
