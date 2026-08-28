@@ -1258,30 +1258,12 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
         GreatestCommonDivisor(runElements, COMPACT_GATHER_REPEAT_ELEMENTS);
     const uint32_t gatherIndexCount =
         phaseCount * COMPACT_GATHER_REPEAT_ELEMENTS;
-    // Gather repeatTime is uint8. The former phaseCount<=27 policy was a
-    // proxy-specific headroom rule; the exact UB model can admit substantially
-    // more non-9A runs after the compact Max result aliases materialized SELF.
-    if (phaseCount == 0 || phaseCount > 255) {
+    if (phaseCount == 0 || phaseCount > 27 ||
+        EstimateInt32CompactGatherUbBytes(
+            tiling, tiling.batchRows, gatherIndexCount) >
+            UsableTpipeUbBytes(target.ubBytes)) {
         return false;
     }
-    const uint64_t usableUbBytes = UsableTpipeUbBytes(target.ubBytes);
-    uint32_t low = 2;
-    uint32_t high = tiling.batchRows;
-    uint32_t selectedBatchRows = 0;
-    while (low <= high) {
-        const uint32_t middle = low + (high - low) / 2;
-        if (EstimateInt32CompactGatherUbBytes(
-                tiling, middle, gatherIndexCount) <= usableUbBytes) {
-            selectedBatchRows = middle;
-            low = middle + 1;
-        } else {
-            high = middle - 1;
-        }
-    }
-    if (selectedBatchRows < 2) {
-        return false;
-    }
-    tiling.batchRows = selectedBatchRows;
     tiling.gatherIndexCount = gatherIndexCount;
     return true;
 }
