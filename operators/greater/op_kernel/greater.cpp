@@ -1438,7 +1438,11 @@ public:
                 if constexpr (!InPlaceInt32Max) {
                     pipe.InitBuffer(int32Scratch0Buffer, int32Bytes);
                 }
-                pipe.InitBuffer(int32ZeroHalfBuffer, halfBytes);
+                if constexpr (InPlaceInt32Max) {
+                    pipe.InitBuffer(int32ZeroHalfBuffer, 2 * UB_ALIGN_BYTES);
+                } else {
+                    pipe.InitBuffer(int32ZeroHalfBuffer, halfBytes);
+                }
                 if constexpr (ReloadInt32SelectOne) {
                     pipe.InitBuffer(int32SelectOneBuffer, UB_ALIGN_BYTES);
                 }
@@ -1457,7 +1461,21 @@ public:
                 pipe.InitBuffer(int32SameSignResultBuffer, halfBytes);
                 pipe.InitBuffer(int32FinalResultBuffer, halfBytes);
             }
-            AscendC::Duplicate(int32ZeroHalfBuffer.Get<half>(), static_cast<half>(0), computeElements);
+            if constexpr (USE_INT32_MAX_EQ && InPlaceInt32Max) {
+                AscendC::LocalTensor<uint8_t> byteConstants =
+                    int32ZeroHalfBuffer.Get<uint8_t>();
+                AscendC::Duplicate(
+                    byteConstants, static_cast<uint8_t>(0), UB_ALIGN_BYTES);
+                AscendC::Duplicate(
+                    byteConstants[UB_ALIGN_BYTES],
+                    static_cast<uint8_t>(1),
+                    UB_ALIGN_BYTES);
+            } else {
+                AscendC::Duplicate(
+                    int32ZeroHalfBuffer.Get<half>(),
+                    static_cast<half>(0),
+                    computeElements);
+            }
             if constexpr (USE_INT32_MAX_EQ && ReloadInt32SelectOne) {
                 AscendC::Duplicate(
                     int32SelectOneBuffer.Get<half>(),
@@ -1648,14 +1666,37 @@ private:
         AscendC::Compare(notGreaterMask, maximum, otherLocal, AscendC::CMPMODE::EQ, computeLength);
 
         if constexpr (InPlaceInt32Max) {
-            MaterializeInt32NotGreaterMaskTo(
-                notGreaterMask,
-                outputLocal,
-                maximum.template ReinterpretCast<half>(),
-                computeLength);
+            MaterializeInt32NotGreaterMaskToByte(
+                notGreaterMask, outputLocal, computeLength);
         } else {
             MaterializeInt32NotGreaterMask(
                 notGreaterMask, outputLocal, computeLength);
+        }
+    }
+
+    __aicore__ inline void MaterializeInt32NotGreaterMaskToByte(
+        AscendC::LocalTensor<uint8_t> notGreaterMask,
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        uint32_t computeLength)
+    {
+        if ASCEND_IS_AIV {
+            AscendC::LocalTensor<uint8_t> byteConstants =
+                int32ZeroHalfBuffer.Get<uint8_t>();
+            set_cmpmask((__ubuf__ uint8_t*)
+                byteConstants[UB_ALIGN_BYTES].GetPhyAddr());
+            AscendC::PipeBarrier<PIPE_V>();
+
+            AscendC::BinaryRepeatParams repeatParams;
+            AscendC::SetMaskCount();
+            AscendC::AscendCUtils::SetMask<uint8_t>(0, computeLength);
+            AscendC::SelectCal<uint8_t, uint8_t>(
+                (__ubuf__ uint8_t*)outputLocal.GetPhyAddr(),
+                (__ubuf__ uint8_t*)notGreaterMask.GetPhyAddr(),
+                (__ubuf__ uint8_t*)byteConstants.GetPhyAddr(),
+                1,
+                repeatParams);
+            AscendC::ResetMask();
+            AscendC::SetMaskNorm();
         }
     }
 
