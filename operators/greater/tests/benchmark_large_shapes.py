@@ -338,6 +338,30 @@ CASES = {
             "inner-run(int32,reuse-self;cross-period-resident)",
         ),
         BenchmarkCase(
+            "int32-resident-reuse-self-32x64x30x512",
+            (32, 1, 1, 512),
+            (1, 64, 30, 512),
+            "inner-run(int32,reuse-self;cross-period-resident-aligned)",
+        ),
+        BenchmarkCase(
+            "int32-resident-reuse-other-32x64x30x512",
+            (1, 64, 30, 512),
+            (32, 1, 1, 512),
+            "inner-run(int32,reuse-other;cross-period-resident-aligned)",
+        ),
+        BenchmarkCase(
+            "int32-resident-reuse-self-32x64x30x1024",
+            (32, 1, 1, 1024),
+            (1, 64, 30, 1024),
+            "inner-run(int32,reuse-self;cross-period-resident-aligned)",
+        ),
+        BenchmarkCase(
+            "int32-resident-reuse-other-32x64x30x1024",
+            (1, 64, 30, 1024),
+            (32, 1, 1, 1024),
+            "inner-run(int32,reuse-other;cross-period-resident-aligned)",
+        ),
+        BenchmarkCase(
             "same-6d-1m2",
             (2, 3, 4, 5, 100, 100),
             (2, 3, 4, 5, 100, 100),
