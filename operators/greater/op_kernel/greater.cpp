@@ -91,7 +91,8 @@ enum class MainloopKind : uint8_t {
 template <MetadataKind Metadata, MainloopKind Mainloop,
     LoaderKind Loader = LoaderKind::CONTIGUOUS, OperandSide Side = OperandSide::SELF,
     PipelineKind Pipeline = PipelineKind::NONE, bool PaddedRows = false,
-    bool ReusedSelfSingleBuffer = false, bool CompactGather = false>
+    bool ReusedSelfSingleBuffer = false, bool CompactGather = false,
+    bool ResidentReuse = false>
 struct PolicySpec {
     static constexpr MetadataKind METADATA = Metadata;
     static constexpr MainloopKind MAINLOOP = Mainloop;
@@ -103,6 +104,7 @@ struct PolicySpec {
     static constexpr bool IS_CROSS_SCALAR_PERIOD = Mainloop == MainloopKind::CROSS_SCALAR_PERIOD;
     static constexpr bool IS_REUSED_SELF_SINGLE_BUFFER = ReusedSelfSingleBuffer;
     static constexpr bool IS_COMPACT_GATHER = CompactGather;
+    static constexpr bool IS_RESIDENT_REUSE = ResidentReuse;
 };
 
 template <BroadcastKey Key>
@@ -146,6 +148,10 @@ template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_SELF_COMPACT_GATH
     : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
         LoaderKind::CONTIGUOUS, OperandSide::SELF, PipelineKind::REUSED_SELF,
         false, false, true> {};
+template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_GATHER>
+    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
+        LoaderKind::CONTIGUOUS, OperandSide::SELF, PipelineKind::REUSED_SELF,
+        false, false, true, true> {};
 template <> struct KernelPolicy<BroadcastKey::MATERIALIZED_PERIOD_SELF>
     : PolicySpec<MetadataKind::MATERIALIZED_PERIOD, MainloopKind::MATERIALIZED_PERIOD> {};
 template <> struct KernelPolicy<BroadcastKey::MATERIALIZED_PERIOD_OTHER>
@@ -2358,7 +2364,8 @@ public:
                 current.otherBase, currentRows, rowLength);
         inputTransport.template EnQue<OperandSide::OTHER>(changingProduced);
 
-        while (true) {
+        AscendC::LocalTensor<T> residentReusedLocal;
+        if constexpr (Policy::IS_RESIDENT_REUSE) {
             AscendC::LocalTensor<T> reusedProduced =
                 inputTransport.template AllocInnerRun<OperandSide::SELF>(
                     current.selfBase,
@@ -2366,8 +2373,25 @@ public:
                     rowLength,
                     INNER_RUN_CONTIGUOUS);
             inputTransport.template EnQue<OperandSide::SELF>(reusedProduced);
-            AscendC::LocalTensor<T> reusedLocal =
+            residentReusedLocal =
                 inputTransport.template DeQue<OperandSide::SELF>();
+        }
+
+        while (true) {
+            AscendC::LocalTensor<T> reusedLocal;
+            if constexpr (Policy::IS_RESIDENT_REUSE) {
+                reusedLocal = residentReusedLocal;
+            } else {
+                AscendC::LocalTensor<T> reusedProduced =
+                    inputTransport.template AllocInnerRun<OperandSide::SELF>(
+                        current.selfBase,
+                        0,
+                        rowLength,
+                        INNER_RUN_CONTIGUOUS);
+                inputTransport.template EnQue<OperandSide::SELF>(reusedProduced);
+                reusedLocal =
+                    inputTransport.template DeQue<OperandSide::SELF>();
+            }
             AscendC::LocalTensor<T> changingLocal =
                 inputTransport.template DeQue<OperandSide::OTHER>();
 
@@ -2400,10 +2424,33 @@ public:
                 changingLocal);
             outputTransport.EnQue(outputLocal);
             outputTransport.Copy(current.outputOffset, logicalElements);
-            inputTransport.template Free<OperandSide::SELF>(reusedLocal);
+
+            if constexpr (!Policy::IS_RESIDENT_REUSE) {
+                inputTransport.template Free<OperandSide::SELF>(reusedLocal);
+            }
 
             if (!hasNext) {
+                if constexpr (Policy::IS_RESIDENT_REUSE) {
+                    inputTransport.template Free<OperandSide::SELF>(
+                        residentReusedLocal);
+                }
                 break;
+            }
+            if constexpr (Policy::IS_RESIDENT_REUSE) {
+                if (next.selfBase != current.selfBase) {
+                    inputTransport.template Free<OperandSide::SELF>(
+                        residentReusedLocal);
+                    AscendC::LocalTensor<T> nextReusedProduced =
+                        inputTransport.template AllocInnerRun<OperandSide::SELF>(
+                            next.selfBase,
+                            0,
+                            rowLength,
+                            INNER_RUN_CONTIGUOUS);
+                    inputTransport.template EnQue<OperandSide::SELF>(
+                        nextReusedProduced);
+                    residentReusedLocal =
+                        inputTransport.template DeQue<OperandSide::SELF>();
+                }
             }
             current = next;
         }
@@ -3218,6 +3265,7 @@ extern "C" __global__ __aicore__ void greater(
     DISPATCH_KEY(19, CROSS_PERIOD_OTHER_SCALAR)
     DISPATCH_KEY(20, INNER_RUN_REUSED_SELF_SINGLE_BUFFER)
     DISPATCH_KEY(21, INNER_RUN_REUSED_SELF_COMPACT_GATHER)
+    DISPATCH_KEY(22, INNER_RUN_REUSED_SELF_RESIDENT_GATHER)
 
 #undef DISPATCH_KEY
 }
