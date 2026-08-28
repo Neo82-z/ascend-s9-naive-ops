@@ -1296,11 +1296,25 @@ public:
         AscendC::LocalTensor<T> row,
         AscendC::LocalTensor<uint32_t> offsets,
         uint32_t computeElements,
-        uint32_t phaseCount)
+        uint32_t phaseCount,
+        uint32_t offsetCount)
     {
         AscendC::LocalTensor<T> output = buffer.Get<T>();
         const uint32_t totalRepeats =
             computeElements / COMPACT_GATHER_REPEAT_ELEMENTS;
+        if (offsetCount >= computeElements) {
+            AscendC::Gather(
+                output,
+                row,
+                offsets,
+                0,
+                static_cast<uint64_t>(COMPACT_GATHER_REPEAT_ELEMENTS),
+                static_cast<uint8_t>(totalRepeats),
+                static_cast<uint16_t>(
+                    COMPACT_GATHER_REPEAT_ELEMENTS * sizeof(T) /
+                    UB_ALIGN_BYTES));
+            return output;
+        }
         uint32_t completedRepeats = 0;
         while (completedRepeats < totalRepeats) {
             const uint32_t remaining = totalRepeats - completedRepeats;
@@ -1349,8 +1363,14 @@ public:
     {
         AscendC::LocalTensor<int32_t> offsets =
             offsetBuffer.Get<int32_t>();
-        const uint32_t phaseCount =
-            indexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
+        uint32_t phaseCount = 1;
+        uint32_t phaseValue =
+            COMPACT_GATHER_REPEAT_ELEMENTS % runElements;
+        while (phaseValue != 0) {
+            phaseValue =
+                (phaseValue + COMPACT_GATHER_REPEAT_ELEMENTS) % runElements;
+            ++phaseCount;
+        }
         const AscendC::UnaryRepeatParams repeatParams{1, 1, 8, 8};
         for (uint32_t repeat = 0; repeat < phaseCount; ++repeat) {
             AscendC::LocalTensor<int32_t> phase =
@@ -1381,6 +1401,25 @@ public:
                 phase,
                 static_cast<int32_t>(sizeof(int32_t)),
                 COMPACT_GATHER_REPEAT_ELEMENTS);
+        }
+        const uint32_t totalRepeats =
+            indexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
+        if (totalRepeats > phaseCount) {
+            AscendC::PipeBarrier<PIPE_V>();
+            uint32_t completedRepeats = phaseCount;
+            while (completedRepeats < totalRepeats) {
+                const uint32_t copyRepeats =
+                    totalRepeats - completedRepeats < phaseCount
+                    ? totalRepeats - completedRepeats
+                    : phaseCount;
+                AscendC::Adds(
+                    offsets[
+                        completedRepeats * COMPACT_GATHER_REPEAT_ELEMENTS],
+                    offsets,
+                    static_cast<int32_t>(0),
+                    copyRepeats * COMPACT_GATHER_REPEAT_ELEMENTS);
+                completedRepeats += copyRepeats;
+            }
         }
     }
 
@@ -2289,7 +2328,7 @@ public:
                 AscendC::LocalTensor<T> materializedReused =
                     materializer.GatherRows(
                         reusedLocal, offsets, computeElements,
-                        lookupPhaseCount);
+                        lookupPhaseCount, compactGatherIndexCount);
                 AscendC::LocalTensor<uint8_t> outputLocal =
                     outputTransport.Alloc();
                 ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
@@ -2363,7 +2402,8 @@ public:
                     reusedLocal,
                     offsets,
                     computeElements,
-                    lookupPhaseCount);
+                    lookupPhaseCount,
+                    compactGatherIndexCount);
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
             ComputeLoadedInputsOrderedTo<OperandSide::SELF>(

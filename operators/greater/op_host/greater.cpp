@@ -1257,15 +1257,25 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
     const uint32_t runElements = static_cast<uint32_t>(tiling.runElements);
     const uint32_t phaseCount = runElements /
         GreatestCommonDivisor(runElements, COMPACT_GATHER_REPEAT_ELEMENTS);
-    const uint32_t gatherIndexCount =
+    const uint32_t phaseIndexCount =
         phaseCount * COMPACT_GATHER_REPEAT_ELEMENTS;
     if (phaseCount == 0 || phaseCount > 27 ||
         EstimateInt32CompactGatherUbBytes(
-            tiling, tiling.batchRows, gatherIndexCount) >
+            tiling, tiling.batchRows, phaseIndexCount) >
             UsableTpipeUbBytes(target.ubBytes)) {
         return false;
     }
-    tiling.gatherIndexCount = gatherIndexCount;
+    const uint32_t fullIndexCount = static_cast<uint32_t>(AlignUp(
+        static_cast<uint64_t>(tiling.batchRows) * runElements,
+        COMPACT_GATHER_REPEAT_ELEMENTS));
+    if (fullIndexCount / COMPACT_GATHER_REPEAT_ELEMENTS <= 255 &&
+        EstimateInt32CompactGatherUbBytes(
+            tiling, tiling.batchRows, fullIndexCount) <=
+            UsableTpipeUbBytes(target.ubBytes)) {
+        tiling.gatherIndexCount = fullIndexCount;
+    } else {
+        tiling.gatherIndexCount = phaseIndexCount;
+    }
     return true;
 }
 
