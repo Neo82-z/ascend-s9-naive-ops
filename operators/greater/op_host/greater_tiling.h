@@ -43,6 +43,13 @@ enum class BroadcastKey : uint64_t {
     // adjacent periods and reloads it only when the mixed-radix cursor changes
     // its GM base.
     INNER_RUN_REUSED_SELF_RESIDENT_GATHER = 22,
+    // Aligned zero-stride variants whose enclosing outer axis keeps the
+    // reused GM row unchanged.  The resident single-buffer pair preserves
+    // key20/key9 queue geometry; the pipeline pair preserves key10/key11.
+    INNER_RUN_REUSED_SELF_RESIDENT_SINGLE_BUFFER = 23,
+    INNER_RUN_REUSED_OTHER_RESIDENT_SINGLE_BUFFER = 24,
+    INNER_RUN_REUSED_SELF_RESIDENT_PIPELINE = 25,
+    INNER_RUN_REUSED_OTHER_RESIDENT_PIPELINE = 26,
 };
 
 struct BroadcastTiling {

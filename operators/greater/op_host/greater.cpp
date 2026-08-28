@@ -1276,10 +1276,10 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
     return true;
 }
 
-bool HasAdjacentSelfPeriodReuse(const BroadcastTiling &tiling)
+bool HasAdjacentPeriodReuse(
+    const BroadcastTiling &tiling, bool reuseSelf)
 {
-    if (tiling.periodAxis == 0 || tiling.periodAxis >= tiling.rank ||
-        tiling.batchRows != tiling.periodRows) {
+    if (tiling.periodAxis == 0 || tiling.periodAxis >= tiling.rank) {
         return false;
     }
     // A completed period increments the nearest non-trivial axis above the
@@ -1291,9 +1291,17 @@ bool HasAdjacentSelfPeriodReuse(const BroadcastTiling &tiling)
         if (tiling.outputShape[index] <= 1) {
             continue;
         }
-        return tiling.selfStride[index] == 0;
+        return reuseSelf
+            ? tiling.selfStride[index] == 0
+            : tiling.otherStride[index] == 0;
     }
     return false;
+}
+
+bool HasAdjacentSelfPeriodReuse(const BroadcastTiling &tiling)
+{
+    return tiling.batchRows == tiling.periodRows &&
+        HasAdjacentPeriodReuse(tiling, true);
 }
 
 uint32_t ChooseInt32ReusedRowBatchRows(const BroadcastTiling &tiling,
@@ -1640,6 +1648,10 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
         tiling.otherRowStep != 0;
     const bool reuseOther = tiling.otherRowStep == 0 &&
         tiling.selfRowStep != 0;
+    const bool residentSelf = reuseSelf &&
+        HasAdjacentPeriodReuse(tiling, true);
+    const bool residentOther = reuseOther &&
+        HasAdjacentPeriodReuse(tiling, false);
     const bool useInt32FlatPipeline =
         dataType == ge::DT_INT32 &&
         USE_INT32_ROW_BATCH && USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST;
@@ -1649,13 +1661,24 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
     // single-buffer path, not another shape probe. Host has already proved
     // the contiguous one-side-reused INT32 contract and room for at least two
     // logical rows. Paths qualifying for key10/11 below keep the pipeline.
-    const uint64_t singleBufferFallbackKey =
-        useInt32FlatPipeline && reuseSelf && tiling.batchRows > 1 &&
+    const bool strictSingleBufferReused =
+        useInt32FlatPipeline && (reuseSelf || reuseOther) &&
+        tiling.segmentCount == 1 && tiling.batchRows > 1 &&
         tiling.selfMode == INNER_RUN_CONTIGUOUS &&
         tiling.otherMode == INNER_RUN_CONTIGUOUS &&
-        tiling.otherRowStep >= tiling.runElements
+        (reuseSelf ? tiling.otherRowStep : tiling.selfRowStep) >=
+            tiling.runElements;
+    uint64_t singleBufferFallbackKey =
+        strictSingleBufferReused && reuseSelf
         ? KeyValue(BroadcastKey::INNER_RUN_REUSED_SELF_SINGLE_BUFFER)
         : KeyValue(BroadcastKey::INNER_RUN);
+    if (strictSingleBufferReused && residentSelf) {
+        singleBufferFallbackKey = KeyValue(
+            BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_SINGLE_BUFFER);
+    } else if (strictSingleBufferReused && residentOther) {
+        singleBufferFallbackKey = KeyValue(
+            BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_SINGLE_BUFFER);
+    }
     if (!USE_DOUBLE_BUFFER || blockDim == 0 ||
         tiling.segmentCount != 1 ||
         tiling.selfMode != INNER_RUN_CONTIGUOUS ||
@@ -1740,6 +1763,14 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
             tiling, TypeSize(dataType), blockDim, changingRowStep);
     }
 
+    if (residentSelf) {
+        return KeyValue(
+            BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_PIPELINE);
+    }
+    if (residentOther) {
+        return KeyValue(
+            BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_PIPELINE);
+    }
     return KeyValue(reuseSelf
         ? BroadcastKey::INNER_RUN_REUSED_SELF_PIPELINE
         : BroadcastKey::INNER_RUN_REUSED_OTHER_PIPELINE);

@@ -152,6 +152,22 @@ template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_GAT
     : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
         LoaderKind::CONTIGUOUS, OperandSide::SELF, PipelineKind::REUSED_SELF,
         false, false, true, true> {};
+template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_SINGLE_BUFFER>
+    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
+        LoaderKind::CONTIGUOUS, OperandSide::SELF, PipelineKind::NONE,
+        false, true, false, true> {};
+template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_SINGLE_BUFFER>
+    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
+        LoaderKind::CONTIGUOUS, OperandSide::OTHER, PipelineKind::NONE,
+        false, false, false, true> {};
+template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_PIPELINE>
+    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
+        LoaderKind::CONTIGUOUS, OperandSide::SELF, PipelineKind::REUSED_SELF,
+        false, false, false, true> {};
+template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_PIPELINE>
+    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
+        LoaderKind::CONTIGUOUS, OperandSide::OTHER, PipelineKind::REUSED_OTHER,
+        false, false, false, true> {};
 template <> struct KernelPolicy<BroadcastKey::MATERIALIZED_PERIOD_SELF>
     : PolicySpec<MetadataKind::MATERIALIZED_PERIOD, MainloopKind::MATERIALIZED_PERIOD> {};
 template <> struct KernelPolicy<BroadcastKey::MATERIALIZED_PERIOD_OTHER>
@@ -2064,6 +2080,9 @@ public:
         // 不再识别 tiling key。
         if constexpr (Policy::IS_COMPACT_GATHER) {
             ProcessCompactGatherInnerRun();
+        } else if constexpr (Policy::IS_RESIDENT_REUSE) {
+            this->template ProcessResidentReusedInnerRunPeriods<
+                Policy::SIDE>();
         } else if constexpr (Policy::MAINLOOP == MainloopKind::DENSE_TILES) {
             this->template ProcessDenseTiles<
                 Policy::LOADER, Policy::SIDE>();
@@ -2456,6 +2475,80 @@ public:
         }
     }
 
+    template <OperandSide ReusedSide>
+    __aicore__ inline void ProcessResidentReusedInnerRunPeriods()
+    {
+        // Change only the lifetime of the zero-stride operand. The changing
+        // input, compute and output schedules stay identical to the existing
+        // single-buffer or pipeline executor. Runtime base comparison handles
+        // mixed-radix carries without assuming every outer axis broadcasts.
+        InnerRunWorkIterator workIterator;
+        workIterator.Init(broadcastMetadata, innerRunMetadata);
+        InnerRunPeriodWork current{};
+        if (!workIterator.Next(
+                broadcastMetadata, innerRunMetadata, current)) {
+            return;
+        }
+
+        const uint32_t validLength =
+            static_cast<uint32_t>(innerRunMetadata.runElements);
+        uint64_t residentBase = SelectOperandValue<ReusedSide>(
+            current.selfBase, current.otherBase);
+        AscendC::LocalTensor<T> reusedProduced =
+            inputTransport.template AllocInnerRun<ReusedSide>(
+                residentBase,
+                0,
+                validLength,
+                innerRunMetadata.template Mode<ReusedSide>());
+        inputTransport.template EnQue<ReusedSide>(reusedProduced);
+        AscendC::LocalTensor<T> residentLocal =
+            inputTransport.template DeQue<ReusedSide>();
+
+        while (true) {
+            InnerRunTileWork tile{};
+            tile.selfBase = current.selfBase;
+            tile.otherBase = current.otherBase;
+            tile.rowCount = current.rowCount;
+            tile.segmentOffset = 0;
+            tile.validLength = validLength;
+            tile.outputOffset = current.outputOffset;
+
+            if constexpr (Policy::PIPELINE != PipelineKind::NONE) {
+                ProcessPipelinedReusedInnerRunTilesWithLocal<ReusedSide>(
+                    tile, residentLocal);
+            } else {
+                ProcessSingleBufferedReusedRowsWithLocal<
+                    ReusedSide, MaterializeKind::REUSED_ROWS>(
+                        tile, residentLocal);
+            }
+
+            InnerRunPeriodWork next{};
+            const bool hasNext = workIterator.Next(
+                broadcastMetadata, innerRunMetadata, next);
+            if (!hasNext) {
+                break;
+            }
+
+            const uint64_t nextBase = SelectOperandValue<ReusedSide>(
+                next.selfBase, next.otherBase);
+            if (nextBase != residentBase) {
+                inputTransport.template Free<ReusedSide>(residentLocal);
+                reusedProduced =
+                    inputTransport.template AllocInnerRun<ReusedSide>(
+                        nextBase,
+                        0,
+                        validLength,
+                        innerRunMetadata.template Mode<ReusedSide>());
+                inputTransport.template EnQue<ReusedSide>(reusedProduced);
+                residentLocal =
+                    inputTransport.template DeQue<ReusedSide>();
+                residentBase = nextBase;
+            }
+            current = next;
+        }
+        inputTransport.template Free<ReusedSide>(residentLocal);
+    }
+
     __aicore__ inline void ProcessInnerRunBroadcast()
     {
         if constexpr (
@@ -2731,15 +2824,8 @@ public:
     template <OperandSide ReusedSide, MaterializeKind Materialize>
     __aicore__ inline void ProcessSingleBufferedReusedRows(const InnerRunTileWork &tile)
     {
-        // One queue slot contains batchRows logical rows while queue depth
-        // remains one. Loader and store geometry are shared; Materialize only
-        // selects whether Compute sees one row at a time or one flat matrix.
-        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
-        const uint64_t reusedBase = SelectOperandValue<ReusedSide>(tile.selfBase, tile.otherBase);
-        uint64_t changingBase = SelectOperandValue<ChangingSide>(tile.selfBase, tile.otherBase);
-        const uint64_t changingRowStep =
-            innerRunMetadata.template RowStep<ChangingSide>();
-
+        const uint64_t reusedBase = SelectOperandValue<ReusedSide>(
+            tile.selfBase, tile.otherBase);
         AscendC::LocalTensor<T> reusedProduced =
             inputTransport.template AllocInnerRun<ReusedSide>(
                 reusedBase,
@@ -2749,6 +2835,23 @@ public:
         inputTransport.template EnQue<ReusedSide>(reusedProduced);
         AscendC::LocalTensor<T> reusedLocal =
             inputTransport.template DeQue<ReusedSide>();
+        ProcessSingleBufferedReusedRowsWithLocal<ReusedSide, Materialize>(
+            tile, reusedLocal);
+        inputTransport.template Free<ReusedSide>(reusedLocal);
+    }
+
+    template <OperandSide ReusedSide, MaterializeKind Materialize>
+    __aicore__ inline void ProcessSingleBufferedReusedRowsWithLocal(
+        const InnerRunTileWork &tile,
+        AscendC::LocalTensor<T> reusedLocal)
+    {
+        // One queue slot contains batchRows logical rows while queue depth
+        // remains one. Loader and store geometry are shared; Materialize only
+        // selects whether Compute sees one row at a time or one flat matrix.
+        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
+        uint64_t changingBase = SelectOperandValue<ChangingSide>(tile.selfBase, tile.otherBase);
+        const uint64_t changingRowStep =
+            innerRunMetadata.template RowStep<ChangingSide>();
 
         const uint32_t rowComputeLength = AlignUp(tile.validLength, ComputeAlignmentElements<T>());
         uint64_t completedRows = 0;
@@ -2823,11 +2926,31 @@ public:
                 static_cast<uint64_t>(currentRows) * changingRowStep;
             completedRows += currentRows;
         }
-        inputTransport.template Free<ReusedSide>(reusedLocal);
     }
 
     template <OperandSide ReusedSide>
     __aicore__ inline void ProcessPipelinedReusedInnerRunTiles(const InnerRunTileWork &tile)
+    {
+        const uint64_t reusedBase = SelectOperandValue<ReusedSide>(
+            tile.selfBase, tile.otherBase);
+        AscendC::LocalTensor<T> reusedProduced =
+            inputTransport.template AllocInnerRun<ReusedSide>(
+                reusedBase,
+                tile.segmentOffset,
+                tile.validLength,
+                innerRunMetadata.template Mode<ReusedSide>());
+        inputTransport.template EnQue<ReusedSide>(reusedProduced);
+        AscendC::LocalTensor<T> reusedLocal =
+            inputTransport.template DeQue<ReusedSide>();
+        ProcessPipelinedReusedInnerRunTilesWithLocal<ReusedSide>(
+            tile, reusedLocal);
+        inputTransport.template Free<ReusedSide>(reusedLocal);
+    }
+
+    template <OperandSide ReusedSide>
+    __aicore__ inline void ProcessPipelinedReusedInnerRunTilesWithLocal(
+        const InnerRunTileWork &tile,
+        AscendC::LocalTensor<T> reusedLocal)
     {
         // 这是 key 10/11 唯一的 INNER_RUN executor。一个 tile 包含
         // 当前 period chunk 内最多 batchRows 个
@@ -2838,20 +2961,9 @@ public:
         // batchRows=1 和不整除尾部也走同一生命周期，不再保留
         // 另一套 row executor。
         constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
-        const uint64_t reusedBase = SelectOperandValue<ReusedSide>(tile.selfBase, tile.otherBase);
         uint64_t changingBase = SelectOperandValue<ChangingSide>(tile.selfBase, tile.otherBase);
         const uint64_t changingRowStep =
             innerRunMetadata.template RowStep<ChangingSide>();
-
-        AscendC::LocalTensor<T> reusedProduced =
-            inputTransport.template AllocInnerRun<ReusedSide>(
-                reusedBase,
-                tile.segmentOffset,
-                tile.validLength,
-                innerRunMetadata.template Mode<ReusedSide>());
-        inputTransport.template EnQue<ReusedSide>(reusedProduced);
-        AscendC::LocalTensor<T> reusedLocal =
-            inputTransport.template DeQue<ReusedSide>();
 
         uint64_t completedRows = 0;
         uint32_t currentRows = static_cast<uint32_t>(
@@ -2946,7 +3058,6 @@ public:
             completedRows += currentRows;
             currentRows = nextRows;
         }
-        inputTransport.template Free<ReusedSide>(reusedLocal);
     }
 
     __aicore__ inline void ProcessPerRowInnerRunSegment(const InnerRunTileWork &tile)
@@ -3202,10 +3313,16 @@ __aicore__ inline void RunKey(
         (!Policy::IS_MATERIALIZED_PERIOD &&
          !Policy::IS_CROSS_SCALAR_PERIOD &&
          !Policy::IS_COMPACT_GATHER &&
+         !Policy::IS_RESIDENT_REUSE &&
          Policy::PIPELINE == PipelineKind::NONE) ||
         (!Policy::IS_COMPACT_GATHER &&
+         !Policy::IS_RESIDENT_REUSE &&
          ComparePolicy<T>::USE_COMPARE_SCALAR) ||
         (Policy::IS_COMPACT_GATHER &&
+         ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+         USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST) ||
+        (Policy::IS_RESIDENT_REUSE &&
+         !Policy::IS_COMPACT_GATHER &&
          ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
          USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST) ||
         (Policy::PIPELINE != PipelineKind::NONE &&
@@ -3266,6 +3383,10 @@ extern "C" __global__ __aicore__ void greater(
     DISPATCH_KEY(20, INNER_RUN_REUSED_SELF_SINGLE_BUFFER)
     DISPATCH_KEY(21, INNER_RUN_REUSED_SELF_COMPACT_GATHER)
     DISPATCH_KEY(22, INNER_RUN_REUSED_SELF_RESIDENT_GATHER)
+    DISPATCH_KEY(23, INNER_RUN_REUSED_SELF_RESIDENT_SINGLE_BUFFER)
+    DISPATCH_KEY(24, INNER_RUN_REUSED_OTHER_RESIDENT_SINGLE_BUFFER)
+    DISPATCH_KEY(25, INNER_RUN_REUSED_SELF_RESIDENT_PIPELINE)
+    DISPATCH_KEY(26, INNER_RUN_REUSED_OTHER_RESIDENT_PIPELINE)
 
 #undef DISPATCH_KEY
 }
