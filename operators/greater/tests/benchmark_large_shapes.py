@@ -302,6 +302,18 @@ CASES = {
             "inner-run(int32,reuse-self;joint-tile-batch-calibration)",
         ),
         BenchmarkCase(
+            "int32-compact-gather-reuse-self-run300",
+            (2024, 1, 300),
+            (2024, 30, 300),
+            "inner-run(int32,reuse-self;compact-gather-75-phases)",
+        ),
+        BenchmarkCase(
+            "int32-compact-gather-reuse-self-run500",
+            (256, 1, 500),
+            (256, 30, 500),
+            "inner-run(int32,reuse-self;compact-gather-125-phases)",
+        ),
+        BenchmarkCase(
             "same-6d-1m2",
             (2, 3, 4, 5, 100, 100),
             (2, 3, 4, 5, 100, 100),
