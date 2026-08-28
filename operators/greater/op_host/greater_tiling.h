@@ -38,11 +38,6 @@ enum class BroadcastKey : uint64_t {
     // bool output stay packed while a once-per-kernel UB phase table drives
     // Gather expansion of the reused row.
     INNER_RUN_REUSED_SELF_COMPACT_GATHER = 21,
-    // Compact-gather variant for layouts whose immediately enclosing outer
-    // axis also broadcasts SELF.  The Device retains the reused row across
-    // adjacent periods and reloads it only when the mixed-radix cursor changes
-    // its GM base.
-    INNER_RUN_REUSED_SELF_RESIDENT_GATHER = 22,
 };
 
 struct BroadcastTiling {
