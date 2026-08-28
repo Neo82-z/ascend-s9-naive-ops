@@ -2256,7 +2256,11 @@ public:
             // after this FreeTensor. Close the cross-pipe lifetime before
             // allowing the refill; otherwise the last Gather repeat can see
             // the next period's reused row.
-            AscendC::PipeBarrier<PIPE_ALL>();
+            const AscendC::TEventID refillEvent =
+                pipe.AllocEventID<AscendC::HardEvent::V_MTE2>();
+            AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(refillEvent);
+            AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(refillEvent);
+            pipe.ReleaseEventID<AscendC::HardEvent::V_MTE2>(refillEvent);
             inputTransport.template Free<OperandSide::SELF>(reusedLocal);
         }
     }
