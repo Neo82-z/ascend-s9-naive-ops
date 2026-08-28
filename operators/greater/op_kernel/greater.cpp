@@ -721,6 +721,24 @@ public:
         // 则使用 runElements，避免把下一逻辑行的尾 segment 紧贴写出。
         AscendC::LocalTensor<uint8_t> outputLocal =
             outputQueue.template DeQue<uint8_t>();
+        if (
+            sourceRowPitch == validLength &&
+            destinationRowPitch == validLength) {
+            // 当 VECOUT 与 GM 的相邻行都紧邻时，二维描述中的每个 block
+            // 实际上属于同一段物理连续数据。折叠成单 block，避免硬件仍把
+            // 它拆成 rowCount 个短 MTE3 事务。
+            AscendC::DataCopyExtParams contiguousCopyParams{
+                1,
+                rowCount * validLength,
+                0,
+                0,
+                0,
+            };
+            AscendC::DataCopyPad(
+                outputGm[offset], outputLocal, contiguousCopyParams);
+            outputQueue.FreeTensor(outputLocal);
+            return;
+        }
         const uint32_t paddedRowBytes =
             AlignUp(validLength, UB_ALIGN_BYTES);
         const uint32_t sourceGapBlocks =
@@ -1088,6 +1106,22 @@ public:
             AlignUp(blockBytes, UB_ALIGN_BYTES);
         const uint32_t rowPitchBytes =
             tileElements * static_cast<uint32_t>(sizeof(T));
+        if (
+            rowStep == validLength &&
+            rowPitchBytes == paddedBlockBytes) {
+            // GM 行与 UB row slot 均物理连续时，把二维短 block 折叠为
+            // 单个连续 MTE2 block。计算布局保持不变，因此这里只改变
+            // transport geometry，不引入 gather/repack。
+            const AscendC::DataCopyExtParams contiguousCopyParams =
+                OneBlockCopyParams(rowCount * validLength);
+            AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
+            AscendC::DataCopyPad(
+                local,
+                Global<Side>()[runBase + segmentOffset],
+                contiguousCopyParams,
+                padParams);
+            return local;
+        }
         const uint32_t sourceGapBytes = static_cast<uint32_t>(
             (rowStep - validLength) * static_cast<uint64_t>(sizeof(T)));
         const uint32_t destinationGapBlocks =
