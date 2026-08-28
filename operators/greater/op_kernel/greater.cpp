@@ -1462,14 +1462,16 @@ public:
                 pipe.InitBuffer(int32FinalResultBuffer, halfBytes);
             }
             if constexpr (USE_INT32_MAX_EQ && InPlaceInt32Max) {
-                AscendC::LocalTensor<uint8_t> byteConstants =
-                    int32ZeroHalfBuffer.Get<uint8_t>();
+                AscendC::LocalTensor<uint32_t> byteConstants =
+                    int32ZeroHalfBuffer.Get<uint32_t>();
                 AscendC::Duplicate(
-                    byteConstants, static_cast<uint8_t>(0), UB_ALIGN_BYTES);
+                    byteConstants,
+                    static_cast<uint32_t>(0),
+                    UB_ALIGN_BYTES / sizeof(uint32_t));
                 AscendC::Duplicate(
-                    byteConstants[UB_ALIGN_BYTES],
-                    static_cast<uint8_t>(1),
-                    UB_ALIGN_BYTES);
+                    byteConstants[UB_ALIGN_BYTES / sizeof(uint32_t)],
+                    static_cast<uint32_t>(0x01010101U),
+                    UB_ALIGN_BYTES / sizeof(uint32_t));
             } else {
                 AscendC::Duplicate(
                     int32ZeroHalfBuffer.Get<half>(),
