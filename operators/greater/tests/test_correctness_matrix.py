@@ -376,6 +376,33 @@ LARGE_CASES = (
         (1, 64, 30, 100),
         (torch.int32,),
     ),
+    # Cross-outer loop interchange keeps one changing period resident and
+    # streams the 32 reused rows.  Cover both operand orders and both direct
+    # strided-Max row pitches selected by the production planner.
+    MatrixCase(
+        "int32-cross-outer-reuse-self-run512",
+        (32, 1, 1, 512),
+        (1, 64, 30, 512),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-cross-outer-reuse-other-run512",
+        (1, 64, 30, 512),
+        (32, 1, 1, 512),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-cross-outer-reuse-self-run1024",
+        (32, 1, 1, 1024),
+        (1, 64, 30, 1024),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-cross-outer-reuse-other-run1024",
+        (1, 64, 30, 1024),
+        (32, 1, 1, 1024),
+        (torch.int32,),
+    ),
     MatrixCase(
         "int32-cross-period-resident-reuse-self-multisegment",
         (4, 1, 1, 13000),

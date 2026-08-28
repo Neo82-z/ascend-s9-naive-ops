@@ -28,6 +28,9 @@ constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
 constexpr uint32_t INT32_MAX_REPEAT_ELEMENTS =
     VECTOR_ALIGN_BYTES / sizeof(int32_t);
 constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
+// Prime relative to the common 30/32/64 outer extents.  It changes only the
+// order in which each core visits reused rows; output ownership is unchanged.
+constexpr uint32_t CROSS_OUTER_PHASE_STRIDE = 7;
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -278,6 +281,13 @@ struct InnerRunTileWork {
     uint32_t validLength;
 };
 
+struct CrossOuterReusePlan {
+    uint64_t outerCount = 0;
+    uint64_t uniquePeriodCount = 0;
+    uint64_t reusedOuterStride = 0;
+    uint64_t outerOutputStride = 0;
+};
+
 struct ScalarBatchWork {
     uint64_t scalarOffset;
     uint64_t outputOffset;
@@ -498,6 +508,14 @@ struct CompactGatherPeriodWorkIterator {
     {
         const uint64_t periodCount =
             innerRun.rowCount / innerRun.periodRows;
+        InitWithPeriodCount(broadcast, innerRun, periodCount);
+    }
+
+    __aicore__ inline void InitWithPeriodCount(
+        const BroadcastMetadata &broadcast,
+        const InnerRunMetadata &innerRun,
+        uint64_t periodCount)
+    {
         const uint64_t blockIndex =
             static_cast<uint64_t>(AscendC::GetBlockIdx());
         const uint64_t blockCount =
@@ -2081,6 +2099,17 @@ public:
         if constexpr (Policy::IS_COMPACT_GATHER) {
             ProcessCompactGatherInnerRun();
         } else if constexpr (Policy::IS_RESIDENT_REUSE) {
+            if constexpr (
+                ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+                USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST) {
+                CrossOuterReusePlan crossOuterPlan{};
+                if (BuildCrossOuterReusePlan<Policy::SIDE>(
+                        crossOuterPlan)) {
+                    ProcessCrossOuterReusedPeriods<Policy::SIDE>(
+                        crossOuterPlan);
+                    return;
+                }
+            }
             this->template ProcessResidentReusedInnerRunPeriods<
                 Policy::SIDE>();
         } else if constexpr (Policy::MAINLOOP == MainloopKind::DENSE_TILES) {
@@ -2472,6 +2501,223 @@ public:
                 }
             }
             current = next;
+        }
+    }
+
+    template <OperandSide ReusedSide>
+    __aicore__ inline bool BuildCrossOuterReusePlan(
+        CrossOuterReusePlan &plan) const
+    {
+        if (innerRunMetadata.segmentCount != 1 ||
+            innerRunMetadata.batchRows < 2 ||
+            innerRunMetadata.periodAxis == 0 ||
+            innerRunMetadata.periodAxis >= broadcastMetadata.rank) {
+            return false;
+        }
+
+        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
+        uint32_t crossAxis = MAX_BROADCAST_DIMS;
+        for (uint32_t dimension = 0;
+             dimension < innerRunMetadata.periodAxis;
+             ++dimension) {
+            if (broadcastMetadata.outputShape[dimension] <= 1) {
+                continue;
+            }
+            const uint64_t reusedStride =
+                SelectOperandValue<ReusedSide>(
+                    broadcastMetadata.selfStride[dimension],
+                    broadcastMetadata.otherStride[dimension]);
+            const uint64_t changingStride =
+                SelectOperandValue<ChangingSide>(
+                    broadcastMetadata.selfStride[dimension],
+                    broadcastMetadata.otherStride[dimension]);
+            if (reusedStride != 0 && changingStride == 0) {
+                if (crossAxis != MAX_BROADCAST_DIMS) {
+                    return false;
+                }
+                crossAxis = dimension;
+            }
+        }
+        if (crossAxis == MAX_BROADCAST_DIMS) {
+            return false;
+        }
+
+        // Keep the first implementation to one outer Cartesian axis.  All
+        // dimensions before it must be degenerate, while the reused operand
+        // must stay invariant throughout the inner period grid.
+        for (uint32_t dimension = 0; dimension < crossAxis; ++dimension) {
+            if (broadcastMetadata.outputShape[dimension] > 1) {
+                return false;
+            }
+        }
+        for (uint32_t dimension = crossAxis + 1;
+             dimension < innerRunMetadata.periodAxis;
+             ++dimension) {
+            if (broadcastMetadata.outputShape[dimension] <= 1) {
+                continue;
+            }
+            const uint64_t reusedStride =
+                SelectOperandValue<ReusedSide>(
+                    broadcastMetadata.selfStride[dimension],
+                    broadcastMetadata.otherStride[dimension]);
+            if (reusedStride != 0) {
+                return false;
+            }
+        }
+
+        const uint64_t outerCount =
+            broadcastMetadata.outputShape[crossAxis];
+        if (outerCount < 2 || innerRunMetadata.rowCount % outerCount != 0) {
+            return false;
+        }
+        const uint64_t rowsPerOuter =
+            innerRunMetadata.rowCount / outerCount;
+        if (rowsPerOuter % innerRunMetadata.periodRows != 0) {
+            return false;
+        }
+        const uint64_t uniquePeriodCount =
+            rowsPerOuter / innerRunMetadata.periodRows;
+        if (uniquePeriodCount <
+            static_cast<uint64_t>(AscendC::GetBlockNum())) {
+            return false;
+        }
+
+        plan.outerCount = outerCount;
+        plan.uniquePeriodCount = uniquePeriodCount;
+        plan.reusedOuterStride = SelectOperandValue<ReusedSide>(
+            broadcastMetadata.selfStride[crossAxis],
+            broadcastMetadata.otherStride[crossAxis]);
+        plan.outerOutputStride =
+            rowsPerOuter * innerRunMetadata.runElements;
+        return plan.reusedOuterStride != 0;
+    }
+
+    template <OperandSide ReusedSide>
+    __aicore__ inline void ProcessCrossOuterReusedPeriods(
+        const CrossOuterReusePlan &plan)
+    {
+        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
+        const uint32_t validLength =
+            static_cast<uint32_t>(innerRunMetadata.runElements);
+        const uint64_t changingRowStep =
+            innerRunMetadata.template RowStep<ChangingSide>();
+        const uint64_t blockIndex =
+            static_cast<uint64_t>(AscendC::GetBlockIdx());
+        const uint64_t outerPhase =
+            (blockIndex * CROSS_OUTER_PHASE_STRIDE) % plan.outerCount;
+
+        CompactGatherPeriodWorkIterator workIterator;
+        workIterator.InitWithPeriodCount(
+            broadcastMetadata,
+            innerRunMetadata,
+            plan.uniquePeriodCount);
+        InnerRunPeriodWork period{};
+        while (workIterator.Next(
+                broadcastMetadata, innerRunMetadata, period)) {
+            const uint64_t periodReusedBase =
+                SelectOperandValue<ReusedSide>(
+                    period.selfBase, period.otherBase);
+            const uint64_t periodChangingBase =
+                SelectOperandValue<ChangingSide>(
+                    period.selfBase, period.otherBase);
+
+            uint64_t completedRows = 0;
+            while (completedRows < innerRunMetadata.periodRows) {
+                const uint64_t remainingRows =
+                    innerRunMetadata.periodRows - completedRows;
+                const uint32_t currentRows = static_cast<uint32_t>(
+                    remainingRows < innerRunMetadata.batchRows
+                    ? remainingRows
+                    : innerRunMetadata.batchRows);
+                AscendC::LocalTensor<T> changingProduced =
+                    inputTransport.template AllocInnerRunRows<ChangingSide>(
+                        periodChangingBase + completedRows * changingRowStep,
+                        0,
+                        currentRows,
+                        changingRowStep,
+                        validLength);
+                inputTransport.template EnQue<ChangingSide>(
+                    changingProduced);
+                AscendC::LocalTensor<T> changingLocal =
+                    inputTransport.template DeQue<ChangingSide>();
+
+                uint64_t outerIndex = outerPhase;
+                uint64_t reusedBase = periodReusedBase +
+                    outerIndex * plan.reusedOuterStride;
+                uint64_t outputOffset = period.outputOffset +
+                    outerIndex * plan.outerOutputStride +
+                    completedRows * innerRunMetadata.runElements;
+                for (uint64_t outerWork = 0;
+                     outerWork < plan.outerCount;
+                     ++outerWork) {
+                    AscendC::LocalTensor<T> reusedProduced =
+                        inputTransport.template AllocInnerRun<ReusedSide>(
+                            reusedBase,
+                            0,
+                            validLength,
+                            innerRunMetadata.template Mode<ReusedSide>());
+                    inputTransport.template EnQue<ReusedSide>(
+                        reusedProduced);
+                    AscendC::LocalTensor<T> reusedLocal =
+                        inputTransport.template DeQue<ReusedSide>();
+                    AscendC::LocalTensor<uint8_t> outputLocal =
+                        outputTransport.Alloc();
+                    if (currentRows == 1) {
+                        ComputeLoadedInputsOrderedTo<ReusedSide>(
+                            reusedLocal,
+                            changingLocal,
+                            outputLocal,
+                            tileElements);
+                    } else {
+                        const uint32_t rowStrideBlocks =
+                            tileElements *
+                            static_cast<uint32_t>(sizeof(int32_t)) /
+                            UB_ALIGN_BYTES;
+                        if (tileElements % INT32_MAX_REPEAT_ELEMENTS == 0 &&
+                            rowStrideBlocks <=
+                                MAX_BINARY_REPEAT_STRIDE_BLOCKS) {
+                            compute.template CompareReusedRows<ReusedSide>(
+                                reusedLocal,
+                                changingLocal,
+                                outputLocal,
+                                currentRows,
+                                tileElements);
+                        } else {
+                            AscendC::LocalTensor<T> materializedReused =
+                                materializer.BroadcastRows(
+                                    reusedLocal,
+                                    currentRows,
+                                    tileElements);
+                            ComputeLoadedInputsOrderedTo<ReusedSide>(
+                                materializedReused,
+                                changingLocal,
+                                outputLocal,
+                                currentRows * tileElements);
+                        }
+                    }
+                    inputTransport.template Free<ReusedSide>(reusedLocal);
+                    outputTransport.EnQue(outputLocal);
+                    outputTransport.CopyStridedRows(
+                        outputOffset,
+                        currentRows,
+                        validLength,
+                        tileElements,
+                        innerRunMetadata.runElements);
+
+                    ++outerIndex;
+                    if (outerIndex == plan.outerCount) {
+                        outerIndex = 0;
+                        reusedBase = periodReusedBase;
+                        outputOffset = period.outputOffset +
+                            completedRows * innerRunMetadata.runElements;
+                    } else {
+                        reusedBase += plan.reusedOuterStride;
+                        outputOffset += plan.outerOutputStride;
+                    }
+                }
+                inputTransport.template Free<ChangingSide>(changingLocal);
+                completedRows += currentRows;
+            }
         }
     }
 
