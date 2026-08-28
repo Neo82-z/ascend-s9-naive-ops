@@ -1264,24 +1264,14 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
     if (phaseCount == 0 || phaseCount > 255) {
         return false;
     }
-    const uint64_t usableUbBytes = UsableTpipeUbBytes(target.ubBytes);
-    uint32_t low = 2;
-    uint32_t high = tiling.batchRows;
-    uint32_t selectedBatchRows = 0;
-    while (low <= high) {
-        const uint32_t middle = low + (high - low) / 2;
-        if (EstimateInt32CompactGatherUbBytes(
-                tiling, middle, gatherIndexCount) <= usableUbBytes) {
-            selectedBatchRows = middle;
-            low = middle + 1;
-        } else {
-            high = middle - 1;
-        }
-    }
-    if (selectedBatchRows < 2) {
+    // Compact gather must earn its place without reducing the row batch chosen
+    // by the row-pitched planner. A smaller batch adds period/queue work and,
+    // for wide runs, can cost more than packed transport saves.
+    if (EstimateInt32CompactGatherUbBytes(
+            tiling, tiling.batchRows, gatherIndexCount) >
+        UsableTpipeUbBytes(target.ubBytes)) {
         return false;
     }
-    tiling.batchRows = selectedBatchRows;
     tiling.gatherIndexCount = gatherIndexCount;
     return true;
 }
