@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 
 #include "greater_tiling.h"
@@ -120,7 +119,6 @@ struct LayoutIR {
 struct TargetInfo {
     uint32_t hardwareAiv = FALLBACK_BLOCK_DIM;
     uint64_t ubBytes = 0;
-    uint64_t tilingDataBytes = 0;
 };
 
 // The only physical Device contract produced by lowering LayoutIR.
@@ -218,10 +216,6 @@ TargetInfo GetTargetInfo(gert::TilingContext *context)
         std::max<uint32_t>(platform.GetCoreNumAiv(), FALLBACK_BLOCK_DIM);
     platform.GetCoreMemSize(
         platform_ascendc::CoreMemType::UB, target.ubBytes);
-    const auto *rawTiling = context->GetRawTilingData();
-    if (rawTiling != nullptr) {
-        target.tilingDataBytes = rawTiling->GetCapacity();
-    }
     return target;
 }
 
@@ -1215,9 +1209,7 @@ uint64_t EstimateInt32CompactGatherUbBytes(
     const uint64_t halfScratchBytes = computeElements * sizeof(uint16_t);
     const uint64_t materializedBytes = computeElements * sizeof(int32_t);
     const uint64_t lookupBytes =
-        AlignUp(gatherIndexCount, DATA_COPY_ALIGN_BYTES) +
-        static_cast<uint64_t>(gatherIndexCount) *
-            (sizeof(uint16_t) + sizeof(uint32_t));
+        static_cast<uint64_t>(gatherIndexCount) * sizeof(uint32_t);
     return reusedQueueBytes + changingQueueBytes + outputQueueBytes +
         maskBytes + int32ScratchBytes + halfScratchBytes +
         materializedBytes + lookupBytes + DATA_COPY_ALIGN_BYTES;
@@ -1247,11 +1239,7 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
         GreatestCommonDivisor(runElements, COMPACT_GATHER_REPEAT_ELEMENTS);
     const uint32_t gatherIndexCount =
         phaseCount * COMPACT_GATHER_REPEAT_ELEMENTS;
-    const uint64_t requiredTilingBytes =
-        static_cast<uint64_t>(COMPACT_GATHER_INDEX_OFFSET_BYTES) +
-        gatherIndexCount;
     if (phaseCount == 0 || phaseCount > 27 ||
-        requiredTilingBytes > target.tilingDataBytes ||
         EstimateInt32CompactGatherUbBytes(
             tiling, tiling.batchRows, gatherIndexCount) >
             UsableTpipeUbBytes(target.ubBytes)) {
@@ -1824,25 +1812,11 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
 
 void EmitPlan(gert::TilingContext *context, const LoweredPlan &plan)
 {
-    // Most keys serialize only the fixed metadata. Compact Gather appends a
-    // byte-sized phase table at a 32-byte boundary, keeping the normal path's
-    // tiling payload unchanged and the specialized payload within capacity.
-    auto *rawTiling = context->GetRawTilingData();
-    uint8_t *data = static_cast<uint8_t *>(rawTiling->GetData());
-    std::memcpy(data, &plan.tiling, sizeof(plan.tiling));
-    size_t dataSize = sizeof(plan.tiling);
-    if (plan.tiling.gatherIndexCount != 0) {
-        std::memset(
-            data + sizeof(plan.tiling), 0,
-            COMPACT_GATHER_INDEX_OFFSET_BYTES - sizeof(plan.tiling));
-        uint8_t *indices = data + COMPACT_GATHER_INDEX_OFFSET_BYTES;
-        for (uint32_t i = 0; i < plan.tiling.gatherIndexCount; ++i) {
-            indices[i] = static_cast<uint8_t>(i % plan.tiling.runElements);
-        }
-        dataSize = COMPACT_GATHER_INDEX_OFFSET_BYTES +
-            plan.tiling.gatherIndexCount;
-    }
-    rawTiling->SetDataSize(dataSize);
+    // Keep runtime tiling payload fixed-size. A previous 1.9 KiB appended LUT
+    // introduced a roughly 10 ms launch-side penalty on B4 even when the
+    // kernel did not read it; key21 therefore generates offsets once in UB.
+    BroadcastTiling *tiling = context->GetTilingData<BroadcastTiling>();
+    *tiling = plan.tiling;
     context->SetTilingKey(plan.tilingKey);
     context->SetBlockDim(plan.blockDim);
     size_t *workspaceSizes = context->GetWorkspaceSizes(1);

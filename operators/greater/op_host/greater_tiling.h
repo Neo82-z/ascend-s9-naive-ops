@@ -35,8 +35,8 @@ enum class BroadcastKey : uint64_t {
     // scalar-one VSEL lowering from perturbing unrelated key9 work.
     INNER_RUN_REUSED_SELF_SINGLE_BUFFER = 20,
     // A compact single-segment reused-SELF executor. The changing rows and
-    // bool output stay packed while a byte-sized, tiling-supplied phase table
-    // drives Gather expansion of the reused row in UB.
+    // bool output stay packed while a once-per-kernel UB phase table drives
+    // Gather expansion of the reused row.
     INNER_RUN_REUSED_SELF_COMPACT_GATHER = 21,
 };
 
@@ -75,9 +75,5 @@ struct BroadcastTiling {
 };
 
 constexpr uint32_t COMPACT_GATHER_REPEAT_ELEMENTS = 64;
-constexpr uint32_t COMPACT_GATHER_TILING_ALIGNMENT = 32;
-constexpr uint32_t COMPACT_GATHER_INDEX_OFFSET_BYTES =
-    (sizeof(BroadcastTiling) + COMPACT_GATHER_TILING_ALIGNMENT - 1U) /
-    COMPACT_GATHER_TILING_ALIGNMENT * COMPACT_GATHER_TILING_ALIGNMENT;
 
 #endif  // BINARY_BROADCAST_TILING_H
