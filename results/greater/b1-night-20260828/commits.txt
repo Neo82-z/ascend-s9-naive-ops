@@ -1,0 +1,24 @@
+validated_base=d64734a greater: lower aligned int32 max and cast repeats
+
+# Independent screening branches
+27bddef greater: batch long-row int32 transport
+3e46ed7 greater: lower aligned int32 select repeats
+d6c5e53 greater: pipeline int32 reuse in place
+ccfe336 greater: lower aligned int32 eq repeats
+0bcc01b greater: reuse output queue for int32 compare mask
+
+# Recommended wide-tile chain
+3b16c0f greater: reuse int32 extrema for select result
+2670811 greater: spend released int32 half row on wider tiles
+f224baa greater: add wide int32 tile boundary probes
+
+# Persistent-one chain, screened independently on top of 2670811
+b72fce4 greater: reload int32 select scalar from persistent UB
+d61d1c6 greater: scope reloaded select scalar to reused self
+cafc8b8 greater: allocate reloaded select scalar on demand
+
+# Static mask-tail scalar experiment on top of d61d1c6
+1dd77ea greater: fold select scalar into mask storage
+
+# Compile-time reused-SELF single-buffer specialization on top of 2670811
+9a73ca9 greater: specialize single-buffer int32 reuse self

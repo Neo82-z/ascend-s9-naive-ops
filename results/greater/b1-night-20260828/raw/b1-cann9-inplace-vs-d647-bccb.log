@@ -1,0 +1,144 @@
+AB_TAG=baseline OPP=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod SHAPE=int32-multiseg-reuse-self-80x2x20001
+custom_opapi=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-self-80x2x20001 case=int32-multiseg-reuse-self-80x2x20001 self_shape=(80, 1, 20001) other_shape=(80, 2, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-self;multi-segment-small-period) output_elements=3200160 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=572.664011 task_event_median_us=572.5800096988678 task_event_mad_us=5.979984998703003 accuracy=pass
+task_event_samples_us=[577.3000121116638,591.7800068855286,572.0800161361694,585.919976234436,564.7600293159485,576.0599970817566,552.4600148200989,573.0800032615662,567.2600269317627,565.9400224685669]
+AB_TAG=baseline OPP=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod SHAPE=int32-multiseg-reuse-other-80x2x20001
+custom_opapi=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-other-80x2x20001 case=int32-multiseg-reuse-other-80x2x20001 self_shape=(80, 2, 20001) other_shape=(80, 1, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-other;multi-segment-small-period) output_elements=3200160 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=602.397996 task_event_median_us=600.6700098514557 task_event_mad_us=31.169980764389038 accuracy=pass
+task_event_samples_us=[674.4999885559082,636.3599896430969,634.1599822044373,608.7200045585632,600.8800268173218,560.479998588562,571.8200206756592,555.4599761962891,600.4599928855896,581.1399817466736]
+AB_TAG=baseline OPP=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod SHAPE=int32-multiseg-reuse-self-80x8x20001
+custom_opapi=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-self-80x8x20001 case=int32-multiseg-reuse-self-80x8x20001 self_shape=(80, 1, 20001) other_shape=(80, 8, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-self;multi-segment-medium-period) output_elements=12800640 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=1095.144010 task_event_median_us=1097.599983215332 task_event_mad_us=6.749987602233887 accuracy=pass
+task_event_samples_us=[1063.7600421905518,1110.4799509048462,1080.1399946212769,1096.6600179672241,1093.000054359436,1096.0999727249146,1106.8600416183472,1106.5000295639038,1098.53994846344,1099.4000434875488]
+AB_TAG=baseline OPP=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod SHAPE=int32-multiseg-reuse-other-80x8x20001
+custom_opapi=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-other-80x8x20001 case=int32-multiseg-reuse-other-80x8x20001 self_shape=(80, 8, 20001) other_shape=(80, 1, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-other;multi-segment-medium-period) output_elements=12800640 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=1082.414007 task_event_median_us=1084.74999666214 task_event_mad_us=1.6900300979614258 accuracy=pass
+task_event_samples_us=[1052.2600412368774,1096.4000225067139,1097.3399877548218,1085.4400396347046,1084.0599536895752,1086.4200592041016,1070.2999830245972,1083.240032196045,1085.6399536132812,1083.0399990081787]
+AB_TAG=baseline OPP=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod SHAPE=int32-multiseg-reuse-self-40x30x20001
+custom_opapi=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-self-40x30x20001 case=int32-multiseg-reuse-self-40x30x20001 self_shape=(40, 1, 20001) other_shape=(40, 30, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-self;multi-segment-large-period) output_elements=24001200 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=1687.818015 task_event_median_us=1690.4500126838684 task_event_mad_us=6.319999694824219 accuracy=pass
+task_event_samples_us=[1655.8599472045898,1697.7800130844116,1676.1800050735474,1691.0799741744995,1684.980034828186,1689.8200511932373,1697.6200342178345,1694.9800252914429,1689.7000074386597,1700.1800537109375]
+AB_TAG=baseline OPP=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod SHAPE=int32-multiseg-reuse-other-40x30x20001
+custom_opapi=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-other-40x30x20001 case=int32-multiseg-reuse-other-40x30x20001 self_shape=(40, 30, 20001) other_shape=(40, 1, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-other;multi-segment-large-period) output_elements=24001200 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=1665.286005 task_event_median_us=1664.3900275230408 task_event_mad_us=3.300011157989502 accuracy=pass
+task_event_samples_us=[1635.9000205993652,1674.9199628829956,1661.8200540542603,1660.3599786758423,1675.8400201797485,1661.9800329208374,1687.3799562454224,1665.8799648284912,1664.1600131988525,1664.620041847229]
+AB_TAG=candidate OPP=/data/codex/greater-b1-inplace/.local-opp-inplace SHAPE=int32-multiseg-reuse-self-80x2x20001
+custom_opapi=/data/codex/greater-b1-inplace/.local-opp-inplace/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-self-80x2x20001 case=int32-multiseg-reuse-self-80x2x20001 self_shape=(80, 1, 20001) other_shape=(80, 2, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-self;multi-segment-small-period) output_elements=3200160 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=978.894001 task_event_median_us=982.5299978256226 task_event_mad_us=3.470003604888916 accuracy=pass
+task_event_samples_us=[946.5600252151489,983.8200211524963,991.1199808120728,978.5199761390686,982.2400212287903,988.0800247192383,969.6800112724304,982.8199744224548,980.6399941444397,985.4599833488464]
+AB_TAG=candidate OPP=/data/codex/greater-b1-inplace/.local-opp-inplace SHAPE=int32-multiseg-reuse-other-80x2x20001
+custom_opapi=/data/codex/greater-b1-inplace/.local-opp-inplace/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-other-80x2x20001 case=int32-multiseg-reuse-other-80x2x20001 self_shape=(80, 2, 20001) other_shape=(80, 1, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-other;multi-segment-small-period) output_elements=3200160 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=979.160005 task_event_median_us=980.3799986839294 task_event_mad_us=2.2599995136260986 accuracy=pass
+task_event_samples_us=[943.9200162887573,980.7400107383728,988.3800148963928,980.8800220489502,979.2400002479553,982.0600152015686,970.3999757766724,980.0199866294861,1008.4199905395508,977.5400161743164]
+AB_TAG=candidate OPP=/data/codex/greater-b1-inplace/.local-opp-inplace SHAPE=int32-multiseg-reuse-self-80x8x20001
+custom_opapi=/data/codex/greater-b1-inplace/.local-opp-inplace/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-self-80x8x20001 case=int32-multiseg-reuse-self-80x8x20001 self_shape=(80, 1, 20001) other_shape=(80, 8, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-self;multi-segment-medium-period) output_elements=12800640 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=2616.327977 task_event_median_us=2616.4199113845825 task_event_mad_us=5.03993034362793 accuracy=pass
+task_event_samples_us=[2580.620050430298,2637.4199390411377,2608.839988708496,2615.959882736206,2613.919973373413,2614.720106124878,2624.459981918335,2633.419990539551,2617.039918899536,2616.879940032959]
+AB_TAG=candidate OPP=/data/codex/greater-b1-inplace/.local-opp-inplace SHAPE=int32-multiseg-reuse-other-80x8x20001
+custom_opapi=/data/codex/greater-b1-inplace/.local-opp-inplace/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-other-80x8x20001 case=int32-multiseg-reuse-other-80x8x20001 self_shape=(80, 8, 20001) other_shape=(80, 1, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-other;multi-segment-medium-period) output_elements=12800640 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=2617.194033 task_event_median_us=2620.400071144104 task_event_mad_us=3.8499832153320312 accuracy=pass
+task_event_samples_us=[2582.3400020599365,2625.040054321289,2635.699987411499,2613.5799884796143,2621.6800212860107,2623.460054397583,2611.7401123046875,2617.5999641418457,2619.640111923218,2621.1600303649902]
+AB_TAG=candidate OPP=/data/codex/greater-b1-inplace/.local-opp-inplace SHAPE=int32-multiseg-reuse-self-40x30x20001
+custom_opapi=/data/codex/greater-b1-inplace/.local-opp-inplace/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-self-40x30x20001 case=int32-multiseg-reuse-self-40x30x20001 self_shape=(40, 1, 20001) other_shape=(40, 30, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-self;multi-segment-large-period) output_elements=24001200 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=4407.015944 task_event_median_us=4409.719944000244 task_event_mad_us=3.020048141479492 accuracy=pass
+task_event_samples_us=[4379.879951477051,4409.780025482178,4417.679786682129,4412.499904632568,4408.080101013184,4412.980079650879,4398.119926452637,4413.6199951171875,4407.859802246094,4409.659862518311]
+AB_TAG=candidate OPP=/data/codex/greater-b1-inplace/.local-opp-inplace SHAPE=int32-multiseg-reuse-other-40x30x20001
+custom_opapi=/data/codex/greater-b1-inplace/.local-opp-inplace/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-other-40x30x20001 case=int32-multiseg-reuse-other-40x30x20001 self_shape=(40, 30, 20001) other_shape=(40, 1, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-other;multi-segment-large-period) output_elements=24001200 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=4414.264011 task_event_median_us=4417.850017547607 task_event_mad_us=2.8200149536132812 accuracy=pass
+task_event_samples_us=[4380.559921264648,4415.019989013672,4424.459934234619,4415.040016174316,4417.140007019043,4420.720100402832,4419.260025024414,4418.560028076172,4413.320064544678,4418.560028076172]
+AB_TAG=candidate OPP=/data/codex/greater-b1-inplace/.local-opp-inplace SHAPE=int32-multiseg-reuse-self-80x2x20001
+custom_opapi=/data/codex/greater-b1-inplace/.local-opp-inplace/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-self-80x2x20001 case=int32-multiseg-reuse-self-80x2x20001 self_shape=(80, 1, 20001) other_shape=(80, 2, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-self;multi-segment-small-period) output_elements=3200160 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=980.848008 task_event_median_us=983.4200143814087 task_event_mad_us=2.7399957180023193 accuracy=pass
+task_event_samples_us=[963.7200236320496,985.6399893760681,966.8800234794617,980.1599979400635,982.6599955558777,983.6000204086304,990.4400110244751,984.9200248718262,983.240008354187,987.2199892997742]
+AB_TAG=candidate OPP=/data/codex/greater-b1-inplace/.local-opp-inplace SHAPE=int32-multiseg-reuse-other-80x2x20001
+custom_opapi=/data/codex/greater-b1-inplace/.local-opp-inplace/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-other-80x2x20001 case=int32-multiseg-reuse-other-80x2x20001 self_shape=(80, 2, 20001) other_shape=(80, 1, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-other;multi-segment-small-period) output_elements=3200160 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=981.801993 task_event_median_us=982.9599857330322 task_event_mad_us=4.680007696151733 accuracy=pass
+task_event_samples_us=[948.3799934387207,995.3399896621704,994.4999814033508,991.7600154876709,981.1800122261047,976.9399762153625,979.6199798583984,984.3800067901611,983.9199781417847,981.9999933242798]
+AB_TAG=candidate OPP=/data/codex/greater-b1-inplace/.local-opp-inplace SHAPE=int32-multiseg-reuse-self-80x8x20001
+custom_opapi=/data/codex/greater-b1-inplace/.local-opp-inplace/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-self-80x8x20001 case=int32-multiseg-reuse-self-80x8x20001 self_shape=(80, 1, 20001) other_shape=(80, 8, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-self;multi-segment-medium-period) output_elements=12800640 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=2618.287992 task_event_median_us=2620.8200454711914 task_event_mad_us=4.270076751708984 accuracy=pass
+task_event_samples_us=[2571.239948272705,2630.7199001312256,2631.959915161133,2620.1000213623047,2619.640111923218,2631.9000720977783,2614.9799823760986,2622.6799488067627,2618.119955062866,2621.540069580078]
+AB_TAG=candidate OPP=/data/codex/greater-b1-inplace/.local-opp-inplace SHAPE=int32-multiseg-reuse-other-80x8x20001
+custom_opapi=/data/codex/greater-b1-inplace/.local-opp-inplace/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-other-80x8x20001 case=int32-multiseg-reuse-other-80x8x20001 self_shape=(80, 8, 20001) other_shape=(80, 1, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-other;multi-segment-medium-period) output_elements=12800640 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=2626.092005 task_event_median_us=2634.0800523757935 task_event_mad_us=4.109978675842285 accuracy=pass
+task_event_samples_us=[2574.199914932251,2633.280038833618,2635.040044784546,2629.3399333953857,2642.4601078033447,2637.5598907470703,2614.9001121520996,2635.9200477600098,2623.339891433716,2634.8800659179688]
+AB_TAG=candidate OPP=/data/codex/greater-b1-inplace/.local-opp-inplace SHAPE=int32-multiseg-reuse-self-40x30x20001
+custom_opapi=/data/codex/greater-b1-inplace/.local-opp-inplace/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-self-40x30x20001 case=int32-multiseg-reuse-self-40x30x20001 self_shape=(40, 1, 20001) other_shape=(40, 30, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-self;multi-segment-large-period) output_elements=24001200 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=4424.086094 task_event_median_us=4426.490068435669 task_event_mad_us=4.640102386474609 accuracy=pass
+task_event_samples_us=[4391.039848327637,4431.640148162842,4438.640117645264,4426.760196685791,4432.740211486816,4428.520202636719,4418.000221252441,4422.359943389893,4426.219940185547,4424.94010925293]
+AB_TAG=candidate OPP=/data/codex/greater-b1-inplace/.local-opp-inplace SHAPE=int32-multiseg-reuse-other-40x30x20001
+custom_opapi=/data/codex/greater-b1-inplace/.local-opp-inplace/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-other-40x30x20001 case=int32-multiseg-reuse-other-40x30x20001 self_shape=(40, 30, 20001) other_shape=(40, 1, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-other;multi-segment-large-period) output_elements=24001200 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=4410.525990 task_event_median_us=4413.379907608032 task_event_mad_us=2.4399757385253906 accuracy=pass
+task_event_samples_us=[4372.039794921875,4416.039943695068,4429.379940032959,4415.40002822876,4411.359786987305,4411.320209503174,4403.860092163086,4415.500164031982,4411.159992218018,4419.1999435424805]
+AB_TAG=baseline OPP=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod SHAPE=int32-multiseg-reuse-self-80x2x20001
+custom_opapi=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-self-80x2x20001 case=int32-multiseg-reuse-self-80x2x20001 self_shape=(80, 1, 20001) other_shape=(80, 2, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-self;multi-segment-small-period) output_elements=3200160 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=609.056014 task_event_median_us=605.7900190353394 task_event_mad_us=13.919979333877563 accuracy=pass
+task_event_samples_us=[620.2200055122375,651.0800123214722,584.0200185775757,619.1999912261963,609.44002866745,602.1400094032288,596.340000629425,587.1400237083435,599.7400283813477,621.2400197982788]
+AB_TAG=baseline OPP=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod SHAPE=int32-multiseg-reuse-other-80x2x20001
+custom_opapi=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-other-80x2x20001 case=int32-multiseg-reuse-other-80x2x20001 self_shape=(80, 2, 20001) other_shape=(80, 1, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-other;multi-segment-small-period) output_elements=3200160 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=632.988000 task_event_median_us=630.8200061321259 task_event_mad_us=12.459993362426758 accuracy=pass
+task_event_samples_us=[669.5399880409241,639.1199827194214,604.5200228691101,610.0000143051147,644.9199914932251,658.1400036811829,623.2399940490723,620.0000047683716,621.999979019165,638.4000182151794]
+AB_TAG=baseline OPP=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod SHAPE=int32-multiseg-reuse-self-80x8x20001
+custom_opapi=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-self-80x8x20001 case=int32-multiseg-reuse-self-80x8x20001 self_shape=(80, 1, 20001) other_shape=(80, 8, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-self;multi-segment-medium-period) output_elements=12800640 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=1091.194010 task_event_median_us=1093.7000513076782 task_event_mad_us=2.339959144592285 accuracy=pass
+task_event_samples_us=[1048.840045928955,1095.0599908828735,1109.3599796295166,1096.619963645935,1102.3600101470947,1093.440055847168,1087.3199701309204,1091.9400453567505,1093.0399894714355,1093.9600467681885]
+AB_TAG=baseline OPP=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod SHAPE=int32-multiseg-reuse-other-80x8x20001
+custom_opapi=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-other-80x8x20001 case=int32-multiseg-reuse-other-80x8x20001 self_shape=(80, 8, 20001) other_shape=(80, 1, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-other;multi-segment-medium-period) output_elements=12800640 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=1094.336009 task_event_median_us=1099.2600321769714 task_event_mad_us=3.4299492835998535 accuracy=pass
+task_event_samples_us=[1057.6200485229492,1099.3800163269043,1084.4199657440186,1101.6199588775635,1094.4600105285645,1102.9800176620483,1102.3999452590942,1103.3600568771362,1097.98002243042,1099.1400480270386]
+AB_TAG=baseline OPP=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod SHAPE=int32-multiseg-reuse-self-40x30x20001
+custom_opapi=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-self-40x30x20001 case=int32-multiseg-reuse-self-40x30x20001 self_shape=(40, 1, 20001) other_shape=(40, 30, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-self;multi-segment-large-period) output_elements=24001200 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=1668.298006 task_event_median_us=1672.439992427826 task_event_mad_us=6.859958171844482 accuracy=pass
+task_event_samples_us=[1635.7200145721436,1684.559941291809,1677.9600381851196,1676.5199899673462,1665.0400161743164,1679.3999671936035,1652.1400213241577,1677.6000261306763,1668.3599948883057,1665.6800508499146]
+AB_TAG=baseline OPP=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod SHAPE=int32-multiseg-reuse-other-40x30x20001
+custom_opapi=/data/codex/greater-b1-baseline-d64734a/.local-opp-prod/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib=/data/codex/greater-b1-testcase-no-mul/build/lib.linux-aarch64-cpython-311/custom_ops_lib.cpython-311-aarch64-linux-gnu.so
+runtime_identity={"device_count":1,"device_name":"Ascend910B1","logical_device_id":0,"torch_npu_version":"2.10.0","torch_version":"2.10.0+cpu"}
+probe_label=int32-multiseg-reuse-other-40x30x20001 case=int32-multiseg-reuse-other-40x30x20001 self_shape=(40, 30, 20001) other_shape=(40, 1, 20001) dtype=torch.int32 expected_path=inner-run(int32,reuse-other;multi-segment-large-period) output_elements=24001200 cache_state=greater-only warmup=5 iterations=10 profile_scope=task-event-samples profile_range=none batched_wall_mean_us=1658.609974 task_event_median_us=1662.589967250824 task_event_mad_us=1.9800066947937012 accuracy=pass
+task_event_samples_us=[1619.5600032806396,1669.119954109192,1651.2600183486938,1661.139965057373,1660.8799695968628,1664.0199422836304,1670.0999736785889,1662.619948387146,1662.559986114502,1664.8399829864502]
