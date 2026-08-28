@@ -2582,6 +2582,27 @@ public:
             return false;
         }
 
+        // Loop interchange removes (outerCount - 1) copies of the changing
+        // rows, but adds one reused-row load for every outer coordinate and
+        // batch.  Require at least 25% net physical-block reduction before
+        // changing the established executor.  This intentionally ignores the
+        // baseline resident-row loads, so the admission test is conservative.
+        const uint64_t batchesPerPeriod =
+            (innerRunMetadata.periodRows +
+                innerRunMetadata.batchRows - 1) /
+            innerRunMetadata.batchRows;
+        const uint64_t baselineChangingBlocks =
+            outerCount * innerRunMetadata.periodRows;
+        const uint64_t removedChangingBlocks =
+            (outerCount - 1) * innerRunMetadata.periodRows;
+        const uint64_t addedReusedBlocks =
+            outerCount * batchesPerPeriod;
+        if (removedChangingBlocks <= addedReusedBlocks ||
+            removedChangingBlocks - addedReusedBlocks <
+                baselineChangingBlocks / 4) {
+            return false;
+        }
+
         plan.outerCount = outerCount;
         plan.uniquePeriodCount = uniquePeriodCount;
         plan.reusedOuterStride = SelectOperandValue<ReusedSide>(
