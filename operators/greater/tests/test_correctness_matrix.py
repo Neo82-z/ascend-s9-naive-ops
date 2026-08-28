@@ -376,6 +376,18 @@ LARGE_CASES = (
         (1, 64, 30, 100),
         (torch.int32,),
     ),
+    MatrixCase(
+        "int32-cross-period-resident-reuse-self-multisegment",
+        (4, 1, 1, 13000),
+        (1, 32, 30, 13000),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-cross-period-resident-reuse-other-multisegment",
+        (1, 32, 30, 13000),
+        (4, 1, 1, 13000),
+        (torch.int32,),
+    ),
     # Scalar-strip key9 fallback / key18-19 cross-period shapes.  Feature OFF
     # keeps key9; feature ON assigns complete periods and retains the dense side
     # across all periods owned by one core.  Period 13/14/15/16 and outer 40/41

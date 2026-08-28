@@ -380,6 +380,18 @@ CASES = {
             "inner-run(int32,reuse-other;cross-period-resident-aligned)",
         ),
         BenchmarkCase(
+            "int32-resident-reuse-self-multisegment-run13000",
+            (4, 1, 1, 13000),
+            (1, 32, 30, 13000),
+            "inner-run(int32,reuse-self;cross-period-resident-multisegment)",
+        ),
+        BenchmarkCase(
+            "int32-resident-reuse-other-multisegment-run13000",
+            (1, 32, 30, 13000),
+            (4, 1, 1, 13000),
+            "inner-run(int32,reuse-other;cross-period-resident-multisegment)",
+        ),
+        BenchmarkCase(
             "same-6d-1m2",
             (2, 3, 4, 5, 100, 100),
             (2, 3, 4, 5, 100, 100),

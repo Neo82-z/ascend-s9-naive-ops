@@ -1663,7 +1663,7 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
     // logical rows. Paths qualifying for key10/11 below keep the pipeline.
     const bool strictSingleBufferReused =
         useInt32FlatPipeline && (reuseSelf || reuseOther) &&
-        tiling.segmentCount == 1 && tiling.batchRows > 1 &&
+        tiling.batchRows > 1 &&
         tiling.selfMode == INNER_RUN_CONTIGUOUS &&
         tiling.otherMode == INNER_RUN_CONTIGUOUS &&
         (reuseSelf ? tiling.otherRowStep : tiling.selfRowStep) >=
