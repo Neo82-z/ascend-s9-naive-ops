@@ -1238,9 +1238,10 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
     BroadcastTiling &tiling, ge::DataType dataType, uint32_t blockDim)
 {
     // This specialization removes row padding, so it is useful only for a
-    // packed, one-segment changing rectangle. Byte indices keep tiling data
-    // small; int8 -> half -> int32 conversion in the kernel limits columns to
-    // [0, 126]. The phase table repeats after run/gcd(run, 64) vector repeats.
+    // packed, one-segment changing rectangle. The kernel now builds uint32
+    // byte offsets directly in UB, so admissibility is governed by the phase
+    // table and UB budgets rather than the old signed-byte index range. The
+    // phase table repeats after run/gcd(run, 64) vector repeats.
     if (dataType != ge::DT_INT32 || !USE_INT32_ROW_BATCH ||
         !USE_INT32_MAX_EQ || !USE_INT32_UB_BROADCAST || blockDim == 0 ||
         tiling.segmentCount != 1 || tiling.batchRows < 2 ||
@@ -1249,7 +1250,6 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
         tiling.selfRowStep != 0 ||
         tiling.otherRowStep != tiling.runElements ||
         tiling.runElements <= COMPACT_GATHER_REPEAT_ELEMENTS ||
-        tiling.runElements > 127 ||
         tiling.runElements >= tiling.tileElements) {
         return false;
     }
