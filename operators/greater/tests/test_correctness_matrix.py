@@ -302,6 +302,21 @@ LARGE_CASES = (
         (2024, 30, 100),
         (torch.int32,),
     ),
+    # Compact-gather coverage beyond the former 27-phase proxy limit. run300
+    # owns 75 lookup phases; run500 owns 125 and also requires the compact UB
+    # planner to reduce the row batch below the row-pitched maximum.
+    MatrixCase(
+        "int32-compact-gather-reuse-self-run300",
+        (2024, 1, 300),
+        (2024, 30, 300),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-compact-gather-reuse-self-run500",
+        (256, 1, 500),
+        (256, 30, 500),
+        (torch.int32,),
+    ),
     # Reused-SELF zero-repeat-stride regressions. These row lengths select
     # different UB-limited batch sizes and cover both sides of dav-c220's
     # 8-bit repeat-stride boundary (1984 is legal, 2048 must materialize).
