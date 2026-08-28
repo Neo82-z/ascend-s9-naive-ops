@@ -64,7 +64,7 @@ constexpr uint32_t INT32_BATCH_TILE_CANDIDATE = 2048;
 constexpr uint32_t INT32_FOUR_ROW_TILE_CANDIDATE = 2560;
 constexpr uint32_t INT32_BASE_TILE_CANDIDATE = 4096;
 constexpr uint32_t INT32_TWO_ROW_TILE_CANDIDATE = 4864;
-constexpr uint32_t INT32_WIDE_TILE_CANDIDATE = 10752;
+constexpr uint32_t INT32_WIDE_TILE_CANDIDATE = 12160;
 constexpr uint32_t INT32_MAX_REPEAT_ELEMENTS =
     VECTOR_BYTES / sizeof(int32_t);
 constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
@@ -1095,8 +1095,10 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const BroadcastTiling &tiling,
         // still need a disjoint materialized TBuf. Within that limit, reused
         // SELF feeds VMAX and reused OTHER feeds VMIN with repeat stride zero,
         // so neither owns a materialized copy. Min/Max+EQ still owns one flat
-        // int32 scratch, one packed mask and two half tensors (result/zero).
-        // Queue depth stays one; compiler UB reports remain authoritative.
+        // int32 scratch, one packed mask and one half zero tensor. Reused SELF
+        // may additionally route to key20, whose explicit VSEL lowering owns
+        // one persistent 32-byte scalar-one block. The result aliases the dead
+        // scratch. Queue depth stays one; compiler UB reports remain authoritative.
         const uint64_t flatElements =
             static_cast<uint64_t>(tiling.tileElements) * batchRows;
         const uint64_t reusedRowBytes =
@@ -1124,15 +1126,21 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const BroadcastTiling &tiling,
             batchRows > 1 && !useStridedMinMax
             ? flatInputBytes
             : 0;
+        const uint64_t specializedSelectOneBytes =
+            tiling.selfRowStep == 0 && tiling.otherRowStep != 0
+            ? DATA_COPY_ALIGN_BYTES
+            : 0;
         return reusedRowBytes + 2 * flatInputBytes +
             materializedReusedBytes + flatOutputBytes + flatMaskBytes +
-            2 * flatHalfBytes;
+            flatHalfBytes + specializedSelectOneBytes;
     }
 
     // Queue depth remains one.  The reused input owns one INT32 row; the
     // changing input and bool output each own one batchRows-row slot.
     // CompareCompute<int32_t> scratch follows the selected exact lowering.
-    // Max/EQ owns one packed mask, one INT32 scratch row and two half rows;
+    // Max/EQ owns one packed mask, one INT32 scratch row and one half row;
+    // reused SELF key20 adds one 32-byte scalar-one block. The dead extrema
+    // scratch is reinterpreted as the Select result;
     // the legacy sign-difference chain owns four masks, three INT32 rows and
     // five half rows. This is a source-level budget; the compiler UB report
     // remains authoritative.
@@ -1145,9 +1153,13 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const BroadcastTiling &tiling,
     const uint64_t halfRowBytes =
         static_cast<uint64_t>(tiling.tileElements) * sizeof(uint16_t);
     if (USE_INT32_MAX_EQ) {
+        const uint64_t specializedSelectOneBytes =
+            tiling.selfRowStep == 0 && tiling.otherRowStep != 0
+            ? DATA_COPY_ALIGN_BYTES
+            : 0;
         return (2 + static_cast<uint64_t>(batchRows)) * inputRowBytes +
             static_cast<uint64_t>(batchRows) * outputRowBytes +
-            maskBytes + 2 * halfRowBytes;
+            maskBytes + halfRowBytes + specializedSelectOneBytes;
     }
     return (4 + static_cast<uint64_t>(batchRows)) * inputRowBytes +
         static_cast<uint64_t>(batchRows) * outputRowBytes +
@@ -1373,7 +1385,7 @@ uint32_t ChooseInt32ReusedTileElements(const LayoutIR &layout,
     }
 
     // The compact Max/EQ chain and scalar-one materialization open three UB
-    // tiers with about 10 KiB headroom on a 192 KiB AIV: 10752 elements for a
+    // tiers with about 10 KiB headroom on a 192 KiB AIV: 12160 elements for a
     // direct single row, 4864 for a two-row flat batch and 2560 for roughly
     // four rows. Evaluate them together with the established 4096/2048
     // schedules. A wider tile wins only when segment removal offsets any lost
@@ -1502,28 +1514,39 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
     ConfigureScalarInnerRunOutputBatching(tiling, dataType);
     ConfigureInt32ReusedRowBatch(target, tiling, dataType, blockDim);
 
+    const bool reuseSelf = tiling.selfRowStep == 0 &&
+        tiling.otherRowStep != 0;
+    const bool reuseOther = tiling.otherRowStep == 0 &&
+        tiling.selfRowStep != 0;
     const bool useInt32FlatPipeline =
         dataType == ge::DT_INT32 &&
         USE_INT32_ROW_BATCH && USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST;
     const bool useNativeComparePipeline =
         dataType == ge::DT_FLOAT16 || dataType == ge::DT_FLOAT;
+    // This is a structural specialization of the established key9
+    // single-buffer path, not another shape probe. Host has already proved
+    // the contiguous one-side-reused INT32 contract and room for at least two
+    // logical rows. Paths qualifying for key10/11 below keep the pipeline.
+    const uint64_t singleBufferFallbackKey =
+        useInt32FlatPipeline && reuseSelf && tiling.batchRows > 1 &&
+        tiling.selfMode == INNER_RUN_CONTIGUOUS &&
+        tiling.otherMode == INNER_RUN_CONTIGUOUS &&
+        tiling.otherRowStep >= tiling.runElements
+        ? KeyValue(BroadcastKey::INNER_RUN_REUSED_SELF_SINGLE_BUFFER)
+        : KeyValue(BroadcastKey::INNER_RUN);
     if (!USE_DOUBLE_BUFFER || blockDim == 0 ||
         tiling.segmentCount != 1 ||
         tiling.selfMode != INNER_RUN_CONTIGUOUS ||
         tiling.otherMode != INNER_RUN_CONTIGUOUS ||
         (!useNativeComparePipeline && !useInt32FlatPipeline)) {
-        return KeyValue(BroadcastKey::INNER_RUN);
+        return singleBufferFallbackKey;
     }
 
     // 只有一侧在 period 内跨行保持不变时，才能用一个常驻输入 slot
     // 配合另一侧的 ping-pong 输入。两侧都变化会增加 UB；两侧都不变
     // 则没有 MTE2 steady state，均继续走稳定的 key 9。
-    const bool reuseSelf = tiling.selfRowStep == 0 &&
-        tiling.otherRowStep != 0;
-    const bool reuseOther = tiling.otherRowStep == 0 &&
-        tiling.selfRowStep != 0;
     if (reuseSelf == reuseOther) {
-        return KeyValue(BroadcastKey::INNER_RUN);
+        return singleBufferFallbackKey;
     }
 
     // 预热和排空会吞掉短循环的收益。period 本身和每核总行数都至少为 4
@@ -1531,14 +1554,14 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
     const uint64_t minRowsPerCore = tiling.rowCount / blockDim;
     if (tiling.periodRows < FAST_PATH_MIN_ROWS ||
         minRowsPerCore < FAST_PATH_MIN_ROWS) {
-        return KeyValue(BroadcastKey::INNER_RUN);
+        return singleBufferFallbackKey;
     }
 
     const uint64_t changingRowStep = reuseSelf
         ? tiling.otherRowStep
         : tiling.selfRowStep;
     if (changingRowStep < tiling.runElements) {
-        return KeyValue(BroadcastKey::INNER_RUN);
+        return singleBufferFallbackKey;
     }
     if (useInt32FlatPipeline) {
         const uint32_t singleBufferBatchRows = tiling.batchRows;
@@ -1547,7 +1570,7 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
         const uint64_t steadyRows = std::min<uint64_t>(
             tiling.periodRows, tiling.rowCount / blockDim);
         if (steadyRows < 4) {
-            return KeyValue(BroadcastKey::INNER_RUN);
+            return singleBufferFallbackKey;
         }
 
         // When one batch covers a complete period, there is no next batch to
@@ -1569,7 +1592,7 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
             if (rowsPerCore <= tiling.periodRows ||
                 pipelineCapacity < singleBufferBatchRows ||
                 !useStridedMinMax) {
-                return KeyValue(BroadcastKey::INNER_RUN);
+                return singleBufferFallbackKey;
             }
             return KeyValue(reuseSelf
                 ? BroadcastKey::INNER_RUN_REUSED_SELF_PIPELINE
@@ -1583,13 +1606,13 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
             std::min<uint64_t>(pipelineCapacity, singleBufferBatchRows));
         if (pipelinedBatchRows < 2 ||
             CeilDiv(steadyRows, pipelinedBatchRows) < 2) {
-            return KeyValue(BroadcastKey::INNER_RUN);
+            return singleBufferFallbackKey;
         }
         tiling.batchRows = pipelinedBatchRows;
     } else {
         if (EstimateInnerRunDoubleBufferUbBytes(
                 tiling, TypeSize(dataType), 1) > FAST_PATH_UB_LIMIT) {
-            return KeyValue(BroadcastKey::INNER_RUN);
+            return singleBufferFallbackKey;
         }
         tiling.batchRows = ChoosePipelinedInnerRunBatchRows(
             tiling, TypeSize(dataType), blockDim, changingRowStep);

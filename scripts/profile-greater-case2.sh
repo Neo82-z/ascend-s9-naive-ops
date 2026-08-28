@@ -571,6 +571,8 @@ elif [[ "${profile_suite}" == "int32-row-batch" ]]; then
   specs=(
     "int32-row-batch-reuse-other|middle-axis-2024x30x100|int32"
     "int32-row-batch-reuse-self|reverse-middle-axis-2024x30x100|int32"
+    "int32-row-batch-key9-other|middle-axis-40x30x100|int32"
+    "int32-row-batch-key9-self|reverse-middle-axis-40x30x100|int32"
     "int32-row-batch-per-row-control|scalar-row-middle-2024x30x100|int32"
     "int32-row-batch-dense-control|same-2024x3000|int32"
   )

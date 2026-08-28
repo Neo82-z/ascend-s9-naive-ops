@@ -150,6 +150,21 @@ CASES = {
             (2024, 30, 100),
             "inner-run(both-contiguous)",
         ),
+        # One complete period per AIV keeps this geometry on key9 even when
+        # the key10/11 cross-period pipeline is enabled.  It isolates the
+        # single-buffer reused-row executor from routing changes.
+        BenchmarkCase(
+            "middle-axis-40x30x100",
+            (40, 30, 100),
+            (40, 1, 100),
+            "inner-run(reused-other,key9-one-period-per-core)",
+        ),
+        BenchmarkCase(
+            "reverse-middle-axis-40x30x100",
+            (40, 1, 100),
+            (40, 30, 100),
+            "inner-run(reused-self,key9-one-period-per-core)",
+        ),
         # CANN 8.5 Broadcast<T,2,0> requires the compact inner span to be
         # 32-byte aligned.  repeat=96 is legal for both FP16 and FP32 and is
         # the isolated whole-period materialization performance probe.
