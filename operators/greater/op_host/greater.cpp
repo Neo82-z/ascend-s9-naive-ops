@@ -1249,7 +1249,7 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
         tiling.selfRowStep != 0 ||
         tiling.otherRowStep != tiling.runElements ||
         tiling.runElements <= COMPACT_GATHER_REPEAT_ELEMENTS ||
-        tiling.runElements > tiling.tileElements) {
+        tiling.runElements >= tiling.tileElements) {
         return false;
     }
 
@@ -1266,9 +1266,7 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
     }
     // Compact gather must earn its place without reducing the row batch chosen
     // by the row-pitched planner. A smaller batch adds period/queue work and,
-    // for wide runs, can cost more than packed transport saves.  Admit an
-    // exactly filled tile as an A/B candidate as well: its GM rows are already
-    // adjacent, but the baseline still describes them as multiple 2D blocks.
+    // for wide runs, can cost more than packed transport saves.
     if (EstimateInt32CompactGatherUbBytes(
             tiling, tiling.batchRows, gatherIndexCount) >
         UsableTpipeUbBytes(target.ubBytes)) {
