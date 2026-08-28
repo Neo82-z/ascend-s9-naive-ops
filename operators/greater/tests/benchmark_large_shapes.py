@@ -349,6 +349,24 @@ CASES = {
             (32, 1, 1, 512),
             "inner-run(int32,reuse-other;cross-period-resident-aligned)",
         ),
+        *(
+            case
+            for width in (640, 768, 896, 1280)
+            for case in (
+                BenchmarkCase(
+                    f"int32-resident-reuse-self-32x64x30x{width}",
+                    (32, 1, 1, width),
+                    (1, 64, 30, width),
+                    "inner-run(int32,reuse-self;cross-period-resident-aligned-sweep)",
+                ),
+                BenchmarkCase(
+                    f"int32-resident-reuse-other-32x64x30x{width}",
+                    (1, 64, 30, width),
+                    (32, 1, 1, width),
+                    "inner-run(int32,reuse-other;cross-period-resident-aligned-sweep)",
+                ),
+            )
+        ),
         BenchmarkCase(
             "int32-resident-reuse-self-32x64x30x1024",
             (32, 1, 1, 1024),
