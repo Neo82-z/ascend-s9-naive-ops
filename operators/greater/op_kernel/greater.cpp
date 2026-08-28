@@ -1573,6 +1573,71 @@ public:
             notGreaterMask, outputLocal, computeLength);
     }
 
+    __aicore__ inline void ComparePackedReusedSelfRows(
+        AscendC::LocalTensor<int32_t> reused,
+        AscendC::LocalTensor<int32_t> changing,
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        uint32_t rowCount,
+        uint32_t rowLength,
+        uint32_t computeLength)
+    {
+        AscendC::LocalTensor<int32_t> maximum =
+            int32Scratch0Buffer.Get<int32_t>();
+
+        // A packed INT32 row need not start on a 32-byte repeat-stride
+        // boundary. Group rows by their address phase: after at most eight
+        // rows, phaseRows * rowLength * sizeof(int32_t) is an integral number
+        // of data blocks. Each group can then use a zero-stride reused row
+        // directly, avoiding both Gather and a materialized broadcast tile.
+        uint32_t phaseRows = 1;
+        while ((phaseRows * rowLength) %
+                (UB_ALIGN_BYTES / sizeof(int32_t)) != 0) {
+            ++phaseRows;
+        }
+        const uint8_t rowRepeatStride = static_cast<uint8_t>(
+            phaseRows * rowLength * sizeof(int32_t) / UB_ALIGN_BYTES);
+        const AscendC::BinaryRepeatParams repeatParams{
+            1,
+            1,
+            1,
+            rowRepeatStride,
+            0,
+            rowRepeatStride,
+        };
+
+        for (uint32_t phase = 0; phase < phaseRows && phase < rowCount;
+             ++phase) {
+            const uint8_t repeatRows = static_cast<uint8_t>(
+                (rowCount - phase + phaseRows - 1) / phaseRows);
+            const uint32_t rowOffset = phase * rowLength;
+            for (uint32_t columnOffset = 0; columnOffset < rowLength;
+                 columnOffset += INT32_MAX_REPEAT_ELEMENTS) {
+                const uint64_t validElements =
+                    rowLength - columnOffset < INT32_MAX_REPEAT_ELEMENTS
+                    ? rowLength - columnOffset
+                    : INT32_MAX_REPEAT_ELEMENTS;
+                AscendC::Max(
+                    maximum[rowOffset + columnOffset],
+                    reused[columnOffset],
+                    changing[rowOffset + columnOffset],
+                    validElements,
+                    repeatRows,
+                    repeatParams);
+            }
+        }
+
+        AscendC::LocalTensor<uint8_t> notGreaterMask =
+            maskBuffer.Get<uint8_t>();
+        AscendC::Compare(
+            notGreaterMask,
+            maximum,
+            changing,
+            AscendC::CMPMODE::EQ,
+            computeLength);
+        MaterializeInt32NotGreaterMask(
+            notGreaterMask, outputLocal, computeLength);
+    }
+
     template <OperandSide ScalarSide>
     __aicore__ inline void CompareScalar(
         AscendC::LocalTensor<T> contiguousLocal,
@@ -2242,16 +2307,12 @@ public:
 
     __aicore__ inline void ProcessCompactGatherInnerRun()
     {
-        gatherIndex.Prepare();
-        AscendC::LocalTensor<uint32_t> offsets = gatherIndex.Offsets();
         const uint32_t rowLength =
             static_cast<uint32_t>(innerRunMetadata.runElements);
-        const uint32_t lookupPhaseCount =
-            compactGatherIndexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
 
         if (innerRunMetadata.batchRows == innerRunMetadata.periodRows) {
             ProcessPipelinedCompactGatherPeriods(
-                offsets, rowLength, lookupPhaseCount);
+                rowLength);
             return;
         }
 
@@ -2286,16 +2347,14 @@ public:
                     changingProduced);
                 AscendC::LocalTensor<T> changingLocal =
                     inputTransport.template DeQue<OperandSide::OTHER>();
-                AscendC::LocalTensor<T> materializedReused =
-                    materializer.GatherRows(
-                        reusedLocal, offsets, computeElements,
-                        lookupPhaseCount);
                 AscendC::LocalTensor<uint8_t> outputLocal =
                     outputTransport.Alloc();
-                ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
-                    materializedReused,
+                compute.ComparePackedReusedSelfRows(
+                    reusedLocal,
                     changingLocal,
                     outputLocal,
+                    currentRows,
+                    rowLength,
                     computeElements);
                 inputTransport.template Free<OperandSide::OTHER>(
                     changingLocal);
@@ -2310,9 +2369,7 @@ public:
     }
 
     __aicore__ inline void ProcessPipelinedCompactGatherPeriods(
-        AscendC::LocalTensor<uint32_t> offsets,
-        uint32_t rowLength,
-        uint32_t lookupPhaseCount)
+        uint32_t rowLength)
     {
         const uint32_t currentRows =
             static_cast<uint32_t>(innerRunMetadata.periodRows);
@@ -2358,18 +2415,14 @@ public:
                     nextChangingProduced);
             }
 
-            AscendC::LocalTensor<T> materializedReused =
-                materializer.GatherRows(
-                    reusedLocal,
-                    offsets,
-                    computeElements,
-                    lookupPhaseCount);
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
-            ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
-                materializedReused,
+            compute.ComparePackedReusedSelfRows(
+                reusedLocal,
                 changingLocal,
                 outputLocal,
+                currentRows,
+                rowLength,
                 computeElements);
             inputTransport.template Free<OperandSide::OTHER>(
                 changingLocal);
