@@ -2503,15 +2503,53 @@ public:
         inputTransport.template EnQue<ReusedSide>(reusedProduced);
         AscendC::LocalTensor<T> residentLocal =
             inputTransport.template DeQue<ReusedSide>();
+        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
+        const uint64_t changingRowStep =
+            innerRunMetadata.template RowStep<ChangingSide>();
 
         while (true) {
+            // The period iterator is a semantic boundary, not necessarily a
+            // physical transport boundary.  When the reused address stays
+            // fixed and both the changing operand and output continue
+            // linearly, join adjacent period works before entering the
+            // batch executor.  This keeps its ping-pong MTE2/MTE3 schedule
+            // alive across period boundaries instead of draining it every
+            // period.  Every joined boundary is proved by exact GM offsets;
+            // mixed-radix carries or row gaps remain separate works.
+            InnerRunPeriodWork span = current;
+            InnerRunPeriodWork next{};
+            bool hasNext = false;
+            while (workIterator.Next(
+                    broadcastMetadata, innerRunMetadata, next)) {
+                const uint64_t nextReusedBase =
+                    SelectOperandValue<ReusedSide>(
+                        next.selfBase, next.otherBase);
+                const uint64_t spanChangingBase =
+                    SelectOperandValue<ChangingSide>(
+                        span.selfBase, span.otherBase);
+                const uint64_t nextChangingBase =
+                    SelectOperandValue<ChangingSide>(
+                        next.selfBase, next.otherBase);
+                const uint64_t expectedChangingBase = spanChangingBase +
+                    span.rowCount * changingRowStep;
+                const uint64_t expectedOutputOffset = span.outputOffset +
+                    span.rowCount * innerRunMetadata.runElements;
+                if (nextReusedBase != residentBase ||
+                    nextChangingBase != expectedChangingBase ||
+                    next.outputOffset != expectedOutputOffset) {
+                    hasNext = true;
+                    break;
+                }
+                span.rowCount += next.rowCount;
+            }
+
             InnerRunTileWork tile{};
-            tile.selfBase = current.selfBase;
-            tile.otherBase = current.otherBase;
-            tile.rowCount = current.rowCount;
+            tile.selfBase = span.selfBase;
+            tile.otherBase = span.otherBase;
+            tile.rowCount = span.rowCount;
             tile.segmentOffset = 0;
             tile.validLength = validLength;
-            tile.outputOffset = current.outputOffset;
+            tile.outputOffset = span.outputOffset;
 
             if constexpr (Policy::PIPELINE != PipelineKind::NONE) {
                 ProcessPipelinedReusedInnerRunTilesWithLocal<ReusedSide>(
@@ -2522,9 +2560,6 @@ public:
                         tile, residentLocal);
             }
 
-            InnerRunPeriodWork next{};
-            const bool hasNext = workIterator.Next(
-                broadcastMetadata, innerRunMetadata, next);
             if (!hasNext) {
                 break;
             }
