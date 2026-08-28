@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 
 #include "greater_tiling.h"
@@ -119,6 +120,7 @@ struct LayoutIR {
 struct TargetInfo {
     uint32_t hardwareAiv = FALLBACK_BLOCK_DIM;
     uint64_t ubBytes = 0;
+    uint64_t tilingDataBytes = 0;
 };
 
 // The only physical Device contract produced by lowering LayoutIR.
@@ -216,7 +218,21 @@ TargetInfo GetTargetInfo(gert::TilingContext *context)
         std::max<uint32_t>(platform.GetCoreNumAiv(), FALLBACK_BLOCK_DIM);
     platform.GetCoreMemSize(
         platform_ascendc::CoreMemType::UB, target.ubBytes);
+    const auto *rawTiling = context->GetRawTilingData();
+    if (rawTiling != nullptr) {
+        target.tilingDataBytes = rawTiling->GetCapacity();
+    }
     return target;
+}
+
+uint32_t GreatestCommonDivisor(uint32_t lhs, uint32_t rhs)
+{
+    while (rhs != 0) {
+        const uint32_t remainder = lhs % rhs;
+        lhs = rhs;
+        rhs = remainder;
+    }
+    return lhs;
 }
 
 uint32_t GetAvailableInnerRunAiv(const TargetInfo &target)
@@ -1179,6 +1195,72 @@ uint64_t EstimateInt32DoubleBufferFlatUbBytes(
         flatInputBytes;
 }
 
+uint64_t EstimateInt32CompactGatherUbBytes(
+    const BroadcastTiling &tiling, uint32_t batchRows,
+    uint32_t gatherIndexCount)
+{
+    const uint64_t computeElements = AlignUp(
+        static_cast<uint64_t>(batchRows) * tiling.runElements,
+        INT32_MAX_REPEAT_ELEMENTS);
+    const uint64_t reusedQueueBytes =
+        static_cast<uint64_t>(tiling.tileElements) * sizeof(int32_t);
+    const uint64_t changingQueueBytes =
+        static_cast<uint64_t>(tiling.tileElements) * batchRows * sizeof(int32_t);
+    const uint64_t outputQueueBytes =
+        static_cast<uint64_t>(batchRows) *
+        AlignUp(tiling.tileElements, DATA_COPY_ALIGN_BYTES);
+    const uint64_t maskBytes = AlignUp(
+        CeilDiv(computeElements, 8), DATA_COPY_ALIGN_BYTES);
+    const uint64_t int32ScratchBytes = computeElements * sizeof(int32_t);
+    const uint64_t halfScratchBytes = computeElements * sizeof(uint16_t);
+    const uint64_t materializedBytes = computeElements * sizeof(int32_t);
+    const uint64_t lookupBytes =
+        AlignUp(gatherIndexCount, DATA_COPY_ALIGN_BYTES) +
+        static_cast<uint64_t>(gatherIndexCount) *
+            (sizeof(uint16_t) + sizeof(uint32_t));
+    return reusedQueueBytes + changingQueueBytes + outputQueueBytes +
+        maskBytes + int32ScratchBytes + halfScratchBytes +
+        materializedBytes + lookupBytes + DATA_COPY_ALIGN_BYTES;
+}
+
+bool ConfigureInt32CompactGather(const TargetInfo &target,
+    BroadcastTiling &tiling, ge::DataType dataType, uint32_t blockDim)
+{
+    // This specialization removes row padding, so it is useful only for a
+    // packed, one-segment changing rectangle. Byte indices keep tiling data
+    // small; int8 -> half -> int32 conversion in the kernel limits columns to
+    // [0, 126]. The phase table repeats after run/gcd(run, 64) vector repeats.
+    if (dataType != ge::DT_INT32 || !USE_INT32_ROW_BATCH ||
+        !USE_INT32_MAX_EQ || !USE_INT32_UB_BROADCAST || blockDim == 0 ||
+        tiling.segmentCount != 1 || tiling.batchRows < 2 ||
+        tiling.selfMode != INNER_RUN_CONTIGUOUS ||
+        tiling.otherMode != INNER_RUN_CONTIGUOUS ||
+        tiling.selfRowStep != 0 ||
+        tiling.otherRowStep != tiling.runElements ||
+        tiling.runElements == 0 || tiling.runElements > 127 ||
+        tiling.runElements >= tiling.tileElements) {
+        return false;
+    }
+
+    const uint32_t runElements = static_cast<uint32_t>(tiling.runElements);
+    const uint32_t phaseCount = runElements /
+        GreatestCommonDivisor(runElements, COMPACT_GATHER_REPEAT_ELEMENTS);
+    const uint32_t gatherIndexCount =
+        phaseCount * COMPACT_GATHER_REPEAT_ELEMENTS;
+    const uint64_t requiredTilingBytes =
+        static_cast<uint64_t>(COMPACT_GATHER_INDEX_OFFSET_BYTES) +
+        gatherIndexCount;
+    if (phaseCount == 0 || phaseCount > 27 ||
+        requiredTilingBytes > target.tilingDataBytes ||
+        EstimateInt32CompactGatherUbBytes(
+            tiling, tiling.batchRows, gatherIndexCount) >
+            UsableTpipeUbBytes(target.ubBytes)) {
+        return false;
+    }
+    tiling.gatherIndexCount = gatherIndexCount;
+    return true;
+}
+
 uint32_t ChooseInt32ReusedRowBatchRows(const BroadcastTiling &tiling,
     uint32_t blockDim, uint64_t ubBytes)
 {
@@ -1513,6 +1595,10 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
 {
     ConfigureScalarInnerRunOutputBatching(tiling, dataType);
     ConfigureInt32ReusedRowBatch(target, tiling, dataType, blockDim);
+    if (ConfigureInt32CompactGather(target, tiling, dataType, blockDim)) {
+        return KeyValue(
+            BroadcastKey::INNER_RUN_REUSED_SELF_COMPACT_GATHER);
+    }
 
     const bool reuseSelf = tiling.selfRowStep == 0 &&
         tiling.otherRowStep != 0;
@@ -1738,9 +1824,25 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
 
 void EmitPlan(gert::TilingContext *context, const LoweredPlan &plan)
 {
-    // Backend serialization is intentionally free of scheduling decisions.
-    BroadcastTiling *tiling = context->GetTilingData<BroadcastTiling>();
-    *tiling = plan.tiling;
+    // Most keys serialize only the fixed metadata. Compact Gather appends a
+    // byte-sized phase table at a 32-byte boundary, keeping the normal path's
+    // tiling payload unchanged and the specialized payload within capacity.
+    auto *rawTiling = context->GetRawTilingData();
+    uint8_t *data = static_cast<uint8_t *>(rawTiling->GetData());
+    std::memcpy(data, &plan.tiling, sizeof(plan.tiling));
+    size_t dataSize = sizeof(plan.tiling);
+    if (plan.tiling.gatherIndexCount != 0) {
+        std::memset(
+            data + sizeof(plan.tiling), 0,
+            COMPACT_GATHER_INDEX_OFFSET_BYTES - sizeof(plan.tiling));
+        uint8_t *indices = data + COMPACT_GATHER_INDEX_OFFSET_BYTES;
+        for (uint32_t i = 0; i < plan.tiling.gatherIndexCount; ++i) {
+            indices[i] = static_cast<uint8_t>(i % plan.tiling.runElements);
+        }
+        dataSize = COMPACT_GATHER_INDEX_OFFSET_BYTES +
+            plan.tiling.gatherIndexCount;
+    }
+    rawTiling->SetDataSize(dataSize);
     context->SetTilingKey(plan.tilingKey);
     context->SetBlockDim(plan.blockDim);
     size_t *workspaceSizes = context->GetWorkspaceSizes(1);

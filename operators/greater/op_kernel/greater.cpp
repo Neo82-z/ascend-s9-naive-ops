@@ -91,7 +91,7 @@ enum class MainloopKind : uint8_t {
 template <MetadataKind Metadata, MainloopKind Mainloop,
     LoaderKind Loader = LoaderKind::CONTIGUOUS, OperandSide Side = OperandSide::SELF,
     PipelineKind Pipeline = PipelineKind::NONE, bool PaddedRows = false,
-    bool ReusedSelfSingleBuffer = false>
+    bool ReusedSelfSingleBuffer = false, bool CompactGather = false>
 struct PolicySpec {
     static constexpr MetadataKind METADATA = Metadata;
     static constexpr MainloopKind MAINLOOP = Mainloop;
@@ -102,6 +102,7 @@ struct PolicySpec {
     static constexpr bool IS_PADDED_MATERIALIZED_PERIOD = PaddedRows;
     static constexpr bool IS_CROSS_SCALAR_PERIOD = Mainloop == MainloopKind::CROSS_SCALAR_PERIOD;
     static constexpr bool IS_REUSED_SELF_SINGLE_BUFFER = ReusedSelfSingleBuffer;
+    static constexpr bool IS_COMPACT_GATHER = CompactGather;
 };
 
 template <BroadcastKey Key>
@@ -141,6 +142,10 @@ template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_SELF_SINGLE_BUFFE
     : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
         LoaderKind::CONTIGUOUS, OperandSide::SELF, PipelineKind::NONE,
         false, true> {};
+template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_SELF_COMPACT_GATHER>
+    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
+        LoaderKind::CONTIGUOUS, OperandSide::SELF, PipelineKind::NONE,
+        false, false, true> {};
 template <> struct KernelPolicy<BroadcastKey::MATERIALIZED_PERIOD_SELF>
     : PolicySpec<MetadataKind::MATERIALIZED_PERIOD, MainloopKind::MATERIALIZED_PERIOD> {};
 template <> struct KernelPolicy<BroadcastKey::MATERIALIZED_PERIOD_OTHER>
@@ -1050,6 +1055,28 @@ public:
         return local;
     }
 
+    template <OperandSide Side>
+    __aicore__ inline AscendC::LocalTensor<T> AllocCompactRows(
+        uint64_t runBase,
+        uint32_t rowCount,
+        uint32_t rowLength)
+    {
+        // Host proves rowStep == rowLength. One packed MTE2 replaces a 2D
+        // transfer into tileElements-pitched UB rows.
+        AscendC::LocalTensor<T> local = Alloc<Side>();
+        const AscendC::DataCopyExtParams copyParams{
+            1,
+            rowCount * rowLength * static_cast<uint32_t>(sizeof(T)),
+            0,
+            0,
+            0,
+        };
+        AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
+        AscendC::DataCopyPad(
+            local, Global<Side>()[runBase], copyParams, padParams);
+        return local;
+    }
+
     template <OperandSide DenseSide>
     __aicore__ inline void LoadCrossPeriodDenseRows(uint32_t rowCount, uint32_t validLength)
     {
@@ -1216,8 +1243,100 @@ public:
         return output;
     }
 
+    __aicore__ inline AscendC::LocalTensor<T> GatherRows(
+        AscendC::LocalTensor<T> row,
+        AscendC::LocalTensor<uint32_t> offsets,
+        uint32_t computeElements,
+        uint32_t phaseCount)
+    {
+        AscendC::LocalTensor<T> output = buffer.Get<T>();
+        const uint32_t totalRepeats =
+            computeElements / COMPACT_GATHER_REPEAT_ELEMENTS;
+        uint32_t completedRepeats = 0;
+        while (completedRepeats < totalRepeats) {
+            const uint32_t remaining = totalRepeats - completedRepeats;
+            const uint8_t repeats = static_cast<uint8_t>(
+                remaining < phaseCount ? remaining : phaseCount);
+            AscendC::Gather(
+                output[completedRepeats * COMPACT_GATHER_REPEAT_ELEMENTS],
+                row,
+                offsets,
+                0,
+                static_cast<uint64_t>(COMPACT_GATHER_REPEAT_ELEMENTS),
+                repeats,
+                static_cast<uint16_t>(
+                    COMPACT_GATHER_REPEAT_ELEMENTS * sizeof(T) /
+                    UB_ALIGN_BYTES));
+            completedRepeats += repeats;
+        }
+        return output;
+    }
+
 private:
     AscendC::TBuf<AscendC::TPosition::VECCALC> buffer;
+};
+
+template <bool Enabled>
+class CompactGatherIndex {
+public:
+    __aicore__ inline void Init(
+        AscendC::TPipe &, GM_ADDR, const BroadcastTiling &) {}
+};
+
+template <>
+class CompactGatherIndex<true> {
+public:
+    __aicore__ inline void Init(
+        AscendC::TPipe &pipe,
+        GM_ADDR tilingGm,
+        const BroadcastTiling &tiling)
+    {
+        indexCount = tiling.gatherIndexCount;
+        indexGm.SetGlobalBuffer(
+            (__gm__ int8_t *)tilingGm +
+                COMPACT_GATHER_INDEX_OFFSET_BYTES,
+            indexCount);
+        pipe.InitBuffer(indexQueue, 1, indexCount * sizeof(uint8_t));
+        pipe.InitBuffer(halfBuffer, indexCount * sizeof(half));
+        pipe.InitBuffer(offsetBuffer, indexCount * sizeof(uint32_t));
+    }
+
+    __aicore__ inline void Prepare()
+    {
+        AscendC::LocalTensor<int8_t> indices =
+            indexQueue.AllocTensor<int8_t>();
+        AscendC::DataCopy(indices, indexGm, indexCount);
+        indexQueue.EnQue(indices);
+        indices = indexQueue.DeQue<int8_t>();
+        AscendC::LocalTensor<half> halfIndices = halfBuffer.Get<half>();
+        AscendC::LocalTensor<int32_t> signedOffsets =
+            offsetBuffer.Get<int32_t>();
+        AscendC::Cast(
+            halfIndices, indices, AscendC::RoundMode::CAST_NONE,
+            indexCount);
+        AscendC::PipeBarrier<PIPE_V>();
+        AscendC::Cast(
+            signedOffsets, halfIndices, AscendC::RoundMode::CAST_RINT,
+            indexCount);
+        AscendC::PipeBarrier<PIPE_V>();
+        AscendC::Muls(
+            signedOffsets, signedOffsets,
+            static_cast<int32_t>(sizeof(int32_t)), indexCount);
+        AscendC::PipeBarrier<PIPE_V>();
+        indexQueue.FreeTensor(indices);
+    }
+
+    __aicore__ inline AscendC::LocalTensor<uint32_t> Offsets()
+    {
+        return offsetBuffer.Get<uint32_t>();
+    }
+
+private:
+    AscendC::TQue<AscendC::TPosition::VECIN, 1> indexQueue;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> halfBuffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> offsetBuffer;
+    AscendC::GlobalTensor<int8_t> indexGm;
+    uint32_t indexCount = 0;
 };
 
 // Vector owner：管理 Compare/Cast/Select 的全部 TBuf，并封装五 dtype 的
@@ -1702,8 +1821,14 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
             batchRows = tiling.batchRows;
         }
     }
+    if constexpr (Policy::IS_COMPACT_GATHER) {
+        plan.computeElements = AlignUp(
+            batchRows * static_cast<uint32_t>(tiling.runElements),
+            ComputeAlignmentElements<T>());
+        plan.materializedElements = plan.computeElements;
+    }
     if constexpr (ComparePolicy<T>::USE_EXACT_INT32_VECTOR && USE_INT32_UB_BROADCAST) {
-        if (batchRows > 1) {
+        if (batchRows > 1 && !Policy::IS_COMPACT_GATHER) {
             plan.computeElements *= batchRows;
             const uint32_t rowStrideBlocks =
                 tiling.tileElements * static_cast<uint32_t>(sizeof(int32_t)) /
@@ -1792,9 +1917,12 @@ class Kernel {
         : Queues::OUTPUT_DEPTH;
 
 public:
-    __aicore__ inline void Init(GM_ADDR self, GM_ADDR other, GM_ADDR output, const BroadcastTiling &tiling)
+    __aicore__ inline void Init(
+        GM_ADDR self, GM_ADDR other, GM_ADDR output, GM_ADDR tilingGm,
+        const BroadcastTiling &tiling)
     {
         this->tileElements = tiling.tileElements;
+        this->compactGatherIndexCount = tiling.gatherIndexCount;
         const ResourcePlan resourcePlan =
             BuildResourcePlan<T, Policy>(tiling);
 
@@ -1821,6 +1949,7 @@ public:
         // InitBuffer 调用顺序仍在三条 queue 之后。
         compute.Init(pipe, resourcePlan.computeElements);
         materializer.Init(pipe, resourcePlan.materializedElements);
+        gatherIndex.Init(pipe, tilingGm, tiling);
         if constexpr (Policy::IS_MATERIALIZED_PERIOD) {
             // Broadcast 不允许 src/dst 地址重叠。两侧 VECIN queue 中的
             // materialized-side tensor 只保存 compact repeat；独立 TBuf
@@ -1846,7 +1975,9 @@ public:
         // Policy 是 key 到执行结构的唯一映射。这里等价于 CUTLASS 的
         // kernel mainloop 选择：所有分支均在编译期消除，device 稳态循环
         // 不再识别 tiling key。
-        if constexpr (Policy::MAINLOOP == MainloopKind::DENSE_TILES) {
+        if constexpr (Policy::IS_COMPACT_GATHER) {
+            ProcessCompactGatherInnerRun();
+        } else if constexpr (Policy::MAINLOOP == MainloopKind::DENSE_TILES) {
             this->template ProcessDenseTiles<
                 Policy::LOADER, Policy::SIDE>();
         } else if constexpr (Policy::MAINLOOP == MainloopKind::ALIGNED_ONE_TILE) {
@@ -2051,6 +2182,69 @@ public:
         // BF16/INT8/INT32：每个 tile 在 UB 展开标量，另一侧连续搬入。
         ProcessDenseTiles<
             LoaderKind::MATERIALIZED_SCALAR, ScalarSide>();
+    }
+
+    __aicore__ inline void ProcessCompactGatherInnerRun()
+    {
+        gatherIndex.Prepare();
+        AscendC::LocalTensor<uint32_t> offsets = gatherIndex.Offsets();
+        const uint32_t rowLength =
+            static_cast<uint32_t>(innerRunMetadata.runElements);
+        const uint32_t lookupPhaseCount =
+            compactGatherIndexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
+
+        InnerRunWorkIterator workIterator;
+        workIterator.Init(broadcastMetadata, innerRunMetadata);
+        InnerRunPeriodWork work{};
+        while (workIterator.Next(
+            broadcastMetadata, innerRunMetadata, work)) {
+            AscendC::LocalTensor<T> reusedProduced =
+                inputTransport.template AllocInnerRun<OperandSide::SELF>(
+                    work.selfBase, 0, rowLength, INNER_RUN_CONTIGUOUS);
+            inputTransport.template EnQue<OperandSide::SELF>(reusedProduced);
+            AscendC::LocalTensor<T> reusedLocal =
+                inputTransport.template DeQue<OperandSide::SELF>();
+
+            uint64_t completedRows = 0;
+            while (completedRows < work.rowCount) {
+                const uint64_t remainingRows = work.rowCount - completedRows;
+                const uint32_t currentRows = static_cast<uint32_t>(
+                    remainingRows < innerRunMetadata.batchRows
+                    ? remainingRows
+                    : innerRunMetadata.batchRows);
+                const uint32_t logicalElements = currentRows * rowLength;
+                const uint32_t computeElements = AlignUp(
+                    logicalElements, ComputeAlignmentElements<T>());
+                AscendC::LocalTensor<T> changingProduced =
+                    inputTransport.template AllocCompactRows<OperandSide::OTHER>(
+                        work.otherBase + completedRows * rowLength,
+                        currentRows,
+                        rowLength);
+                inputTransport.template EnQue<OperandSide::OTHER>(
+                    changingProduced);
+                AscendC::LocalTensor<T> changingLocal =
+                    inputTransport.template DeQue<OperandSide::OTHER>();
+                AscendC::LocalTensor<T> materializedReused =
+                    materializer.GatherRows(
+                        reusedLocal, offsets, computeElements,
+                        lookupPhaseCount);
+                AscendC::LocalTensor<uint8_t> outputLocal =
+                    outputTransport.Alloc();
+                ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
+                    materializedReused,
+                    changingLocal,
+                    outputLocal,
+                    computeElements);
+                inputTransport.template Free<OperandSide::OTHER>(
+                    changingLocal);
+                outputTransport.EnQue(outputLocal);
+                outputTransport.Copy(
+                    work.outputOffset + completedRows * rowLength,
+                    logicalElements);
+                completedRows += currentRows;
+            }
+            inputTransport.template Free<OperandSide::SELF>(reusedLocal);
+        }
     }
 
     __aicore__ inline void ProcessInnerRunBroadcast()
@@ -2771,19 +2965,23 @@ private:
         inputTransport;
     CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
+    CompactGatherIndex<Policy::IS_COMPACT_GATHER> gatherIndex;
     OutputEpilogue<OUTPUT_QUEUE_DEPTH> outputTransport;
     AscendC::TBuf<AscendC::TPosition::VECCALC>
         materializedPeriodBuffer;
     uint64_t blockOffset = 0;
     uint64_t coreLength = 0;
     uint32_t tileElements = 0;
+    uint32_t compactGatherIndexCount = 0;
     BroadcastMetadata broadcastMetadata;
     InnerRunMetadata innerRunMetadata;
     MaterializedPeriodMetadata materializedPeriodMetadata;
 };
 
 template <BroadcastKey Key, typename T>
-__aicore__ inline void RunKey(GM_ADDR self, GM_ADDR other, GM_ADDR output, const BroadcastTiling &tilingData)
+__aicore__ inline void RunKey(
+    GM_ADDR self, GM_ADDR other, GM_ADDR output, GM_ADDR tilingGm,
+    const BroadcastTiling &tilingData)
 {
     using Policy = KernelPolicy<Key>;
     // key 10/11 normally use native FP16/FP32 Compare. Compact INT32 Max/EQ
@@ -2793,13 +2991,18 @@ __aicore__ inline void RunKey(GM_ADDR self, GM_ADDR other, GM_ADDR output, const
     if constexpr (
         (!Policy::IS_MATERIALIZED_PERIOD &&
          !Policy::IS_CROSS_SCALAR_PERIOD &&
+         !Policy::IS_COMPACT_GATHER &&
          Policy::PIPELINE == PipelineKind::NONE) ||
-        ComparePolicy<T>::USE_COMPARE_SCALAR ||
+        (!Policy::IS_COMPACT_GATHER &&
+         ComparePolicy<T>::USE_COMPARE_SCALAR) ||
+        (Policy::IS_COMPACT_GATHER &&
+         ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+         USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST) ||
         (Policy::PIPELINE != PipelineKind::NONE &&
          ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
          USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST)) {
         Kernel<T, Policy> op;
-        op.Init(self, other, output, tilingData);
+        op.Init(self, other, output, tilingGm, tilingData);
         op.Run();
     }
 }
@@ -2826,7 +3029,7 @@ extern "C" __global__ __aicore__ void greater(
 
 #define DISPATCH_KEY(KEY_VALUE, KEY_NAME)                              \
     if (TILING_KEY_IS(KEY_VALUE)) {                                    \
-        device::RunKey<BroadcastKey::KEY_NAME, DTYPE_SELF>(self, other, output, tilingData); \
+        device::RunKey<BroadcastKey::KEY_NAME, DTYPE_SELF>(self, other, output, tiling, tilingData); \
         return;                                                        \
     }
 
@@ -2851,6 +3054,7 @@ extern "C" __global__ __aicore__ void greater(
     DISPATCH_KEY(18, CROSS_PERIOD_SELF_SCALAR)
     DISPATCH_KEY(19, CROSS_PERIOD_OTHER_SCALAR)
     DISPATCH_KEY(20, INNER_RUN_REUSED_SELF_SINGLE_BUFFER)
+    DISPATCH_KEY(21, INNER_RUN_REUSED_SELF_COMPACT_GATHER)
 
 #undef DISPATCH_KEY
 }
