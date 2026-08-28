@@ -285,6 +285,21 @@ uint32_t ConfigureInnerRunMultiCoreTiling(const TargetInfo &target, BroadcastTil
     return static_cast<uint32_t>(usefulCoreCount);
 }
 
+uint32_t ConfigureCompactGatherMultiCoreTiling(
+    const TargetInfo &target, BroadcastTiling &tiling)
+{
+    // A compact-gather work item is one complete broadcast period.  Splitting
+    // a period at an arbitrary logical-row boundary destroys the packed GM
+    // rectangle that key21 is built to move with one MTE transaction and can
+    // leave two cores owning different fragments of the same source period.
+    const uint64_t periodCount = tiling.rowCount / tiling.periodRows;
+    const uint32_t availableAiv = GetAvailableInnerRunAiv(target);
+    tiling.blockElements = 0;
+    return static_cast<uint32_t>(std::max<uint64_t>(
+        std::min<uint64_t>(periodCount, availableAiv),
+        FALLBACK_BLOCK_DIM));
+}
+
 uint32_t ConfigureMaterializedPeriodMultiCoreTiling(const TargetInfo &target, BroadcastTiling &tiling)
 {
     const uint32_t availableAiv = GetAvailableInnerRunAiv(target);
@@ -1804,6 +1819,17 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
     } else if (layout.pattern == BroadcastPattern::INNER_RUN) {
         plan.blockDim = ConfigureInnerRunMultiCoreTiling(target, tiling);
         plan.tilingKey = GetInnerRunTilingKey(target, tiling, layout.dataType, plan.blockDim);
+        if (plan.tilingKey == KeyValue(
+                BroadcastKey::INNER_RUN_REUSED_SELF_COMPACT_GATHER)) {
+            // Re-evaluate the row batch after switching the partition domain
+            // from rows to complete periods.  In particular, small public
+            // shapes should use four period owners instead of 48 row owners,
+            // while large hidden shapes retain all available AIVs.
+            plan.blockDim = ConfigureCompactGatherMultiCoreTiling(
+                target, tiling);
+            plan.tilingKey = GetInnerRunTilingKey(
+                target, tiling, layout.dataType, plan.blockDim);
+        }
     } else {
         plan.blockDim = ConfigureMultiCoreTiling(target, tiling, vectorElements);
         plan.tilingKey = GetTilingKey(layout.pattern, useAlignedOneTile);

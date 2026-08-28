@@ -469,6 +469,55 @@ private:
     InnerRunBroadcastCursor cursor;
 };
 
+struct CompactGatherPeriodWorkIterator {
+    __aicore__ inline void Init(
+        const BroadcastMetadata &broadcast,
+        const InnerRunMetadata &innerRun)
+    {
+        const uint64_t periodCount =
+            innerRun.rowCount / innerRun.periodRows;
+        const uint64_t blockIndex =
+            static_cast<uint64_t>(AscendC::GetBlockIdx());
+        const uint64_t blockCount =
+            static_cast<uint64_t>(AscendC::GetBlockNum());
+        const uint64_t periodsPerBlock = periodCount / blockCount;
+        const uint64_t extraPeriods = periodCount % blockCount;
+        nextPeriod = blockIndex * periodsPerBlock +
+            (blockIndex < extraPeriods ? blockIndex : extraPeriods);
+        endPeriod = nextPeriod + periodsPerBlock +
+            static_cast<uint64_t>(blockIndex < extraPeriods);
+        cursor.Init(
+            nextPeriod * innerRun.periodRows * innerRun.runElements,
+            broadcast);
+    }
+
+    __aicore__ inline bool Next(
+        const BroadcastMetadata &broadcast,
+        const InnerRunMetadata &innerRun,
+        InnerRunPeriodWork &work)
+    {
+        if (nextPeriod >= endPeriod) {
+            return false;
+        }
+
+        work.selfBase = cursor.selfOffset;
+        work.otherBase = cursor.otherOffset;
+        work.outputOffset = cursor.outputOffset;
+        work.rowCount = innerRun.periodRows;
+        ++nextPeriod;
+        if (nextPeriod < endPeriod) {
+            cursor.AdvanceRows(
+                innerRun.periodRows, broadcast, innerRun);
+        }
+        return true;
+    }
+
+private:
+    uint64_t nextPeriod = 0;
+    uint64_t endPeriod = 0;
+    InnerRunBroadcastCursor cursor;
+};
+
 struct MaterializedPeriodWorkIterator {
     __aicore__ inline void Init(const MaterializedPeriodMetadata &metadata)
     {
@@ -2200,7 +2249,7 @@ public:
         const uint32_t lookupPhaseCount =
             compactGatherIndexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
 
-        InnerRunWorkIterator workIterator;
+        CompactGatherPeriodWorkIterator workIterator;
         workIterator.Init(broadcastMetadata, innerRunMetadata);
         InnerRunPeriodWork work{};
         while (workIterator.Next(
@@ -2250,17 +2299,6 @@ public:
                     logicalElements);
                 completedRows += currentRows;
             }
-            // Gather reads the reused VECIN slot through the Vector pipe. A
-            // core can own two period fragments, so the next fragment may
-            // refill that same single-buffer slot from MTE2 immediately
-            // after this FreeTensor. Close the cross-pipe lifetime before
-            // allowing the refill; otherwise the last Gather repeat can see
-            // the next period's reused row.
-            const AscendC::TEventID refillEvent =
-                pipe.AllocEventID<AscendC::HardEvent::V_MTE2>();
-            AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(refillEvent);
-            AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(refillEvent);
-            pipe.ReleaseEventID<AscendC::HardEvent::V_MTE2>(refillEvent);
             inputTransport.template Free<OperandSide::SELF>(reusedLocal);
         }
     }
