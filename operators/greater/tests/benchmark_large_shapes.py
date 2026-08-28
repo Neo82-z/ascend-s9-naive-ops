@@ -314,6 +314,24 @@ CASES = {
             "inner-run(int32,reuse-self;compact-gather-125-phases)",
         ),
         BenchmarkCase(
+            "int32-full-tile-reuse-self-run512",
+            (80, 1, 512),
+            (80, 30, 512),
+            "inner-run(int32,reuse-self;full-tile-8-phases)",
+        ),
+        BenchmarkCase(
+            "int32-full-tile-reuse-self-run1024",
+            (80, 1, 1024),
+            (80, 30, 1024),
+            "inner-run(int32,reuse-self;full-tile-16-phases)",
+        ),
+        BenchmarkCase(
+            "int32-full-tile-reuse-self-run1984",
+            (80, 1, 1984),
+            (80, 30, 1984),
+            "inner-run(int32,reuse-self;full-tile-31-phases)",
+        ),
+        BenchmarkCase(
             "same-6d-1m2",
             (2, 3, 4, 5, 100, 100),
             (2, 3, 4, 5, 100, 100),
