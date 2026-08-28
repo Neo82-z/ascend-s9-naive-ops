@@ -1276,6 +1276,26 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
     return true;
 }
 
+bool HasAdjacentSelfPeriodReuse(const BroadcastTiling &tiling)
+{
+    if (tiling.periodAxis == 0 || tiling.periodAxis >= tiling.rank ||
+        tiling.batchRows != tiling.periodRows) {
+        return false;
+    }
+    // A completed period increments the nearest non-trivial axis above the
+    // row axis.  A zero SELF stride there proves that the next period starts
+    // from the same reused GM row.  More distant carries are handled by a
+    // base comparison in the resident executor.
+    for (uint32_t dimension = tiling.periodAxis; dimension > 0; --dimension) {
+        const uint32_t index = dimension - 1;
+        if (tiling.outputShape[index] <= 1) {
+            continue;
+        }
+        return tiling.selfStride[index] == 0;
+    }
+    return false;
+}
+
 uint32_t ChooseInt32ReusedRowBatchRows(const BroadcastTiling &tiling,
     uint32_t blockDim, uint64_t ubBytes)
 {
@@ -1611,8 +1631,9 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
     ConfigureScalarInnerRunOutputBatching(tiling, dataType);
     ConfigureInt32ReusedRowBatch(target, tiling, dataType, blockDim);
     if (ConfigureInt32CompactGather(target, tiling, dataType, blockDim)) {
-        return KeyValue(
-            BroadcastKey::INNER_RUN_REUSED_SELF_COMPACT_GATHER);
+        return KeyValue(HasAdjacentSelfPeriodReuse(tiling)
+            ? BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_GATHER
+            : BroadcastKey::INNER_RUN_REUSED_SELF_COMPACT_GATHER);
     }
 
     const bool reuseSelf = tiling.selfRowStep == 0 &&
@@ -1831,7 +1852,9 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
         plan.blockDim = ConfigureInnerRunMultiCoreTiling(target, tiling);
         plan.tilingKey = GetInnerRunTilingKey(target, tiling, layout.dataType, plan.blockDim);
         if (plan.tilingKey == KeyValue(
-                BroadcastKey::INNER_RUN_REUSED_SELF_COMPACT_GATHER)) {
+                BroadcastKey::INNER_RUN_REUSED_SELF_COMPACT_GATHER) ||
+            plan.tilingKey == KeyValue(
+                BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_GATHER)) {
             // Re-evaluate the row batch after switching the partition domain
             // from rows to complete periods.  In particular, small public
             // shapes should use four period owners instead of 48 row owners,
