@@ -144,7 +144,7 @@ template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_SELF_SINGLE_BUFFE
         false, true> {};
 template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_SELF_COMPACT_GATHER>
     : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
-        LoaderKind::CONTIGUOUS, OperandSide::SELF, PipelineKind::NONE,
+        LoaderKind::CONTIGUOUS, OperandSide::SELF, PipelineKind::REUSED_SELF,
         false, false, true> {};
 template <> struct KernelPolicy<BroadcastKey::MATERIALIZED_PERIOD_SELF>
     : PolicySpec<MetadataKind::MATERIALIZED_PERIOD, MainloopKind::MATERIALIZED_PERIOD> {};
@@ -1969,7 +1969,7 @@ class Kernel {
         Policy::PIPELINE != PipelineKind::NONE &&
         ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
         USE_INT32_UB_BROADCAST
-        ? SINGLE_BUFFER
+        ? (Policy::IS_COMPACT_GATHER ? DOUBLE_BUFFER : SINGLE_BUFFER)
         : Queues::OUTPUT_DEPTH;
 
 public:
@@ -2249,6 +2249,12 @@ public:
         const uint32_t lookupPhaseCount =
             compactGatherIndexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
 
+        if (innerRunMetadata.batchRows == innerRunMetadata.periodRows) {
+            ProcessPipelinedCompactGatherPeriods(
+                offsets, rowLength, lookupPhaseCount);
+            return;
+        }
+
         CompactGatherPeriodWorkIterator workIterator;
         workIterator.Init(broadcastMetadata, innerRunMetadata);
         InnerRunPeriodWork work{};
@@ -2300,6 +2306,81 @@ public:
                 completedRows += currentRows;
             }
             inputTransport.template Free<OperandSide::SELF>(reusedLocal);
+        }
+    }
+
+    __aicore__ inline void ProcessPipelinedCompactGatherPeriods(
+        AscendC::LocalTensor<uint32_t> offsets,
+        uint32_t rowLength,
+        uint32_t lookupPhaseCount)
+    {
+        const uint32_t currentRows =
+            static_cast<uint32_t>(innerRunMetadata.periodRows);
+        const uint32_t logicalElements = currentRows * rowLength;
+        const uint32_t computeElements = AlignUp(
+            logicalElements, ComputeAlignmentElements<T>());
+
+        CompactGatherPeriodWorkIterator workIterator;
+        workIterator.Init(broadcastMetadata, innerRunMetadata);
+        InnerRunPeriodWork current{};
+        if (!workIterator.Next(
+                broadcastMetadata, innerRunMetadata, current)) {
+            return;
+        }
+
+        AscendC::LocalTensor<T> changingProduced =
+            inputTransport.template AllocCompactRows<OperandSide::OTHER>(
+                current.otherBase, currentRows, rowLength);
+        inputTransport.template EnQue<OperandSide::OTHER>(changingProduced);
+
+        while (true) {
+            AscendC::LocalTensor<T> reusedProduced =
+                inputTransport.template AllocInnerRun<OperandSide::SELF>(
+                    current.selfBase,
+                    0,
+                    rowLength,
+                    INNER_RUN_CONTIGUOUS);
+            inputTransport.template EnQue<OperandSide::SELF>(reusedProduced);
+            AscendC::LocalTensor<T> reusedLocal =
+                inputTransport.template DeQue<OperandSide::SELF>();
+            AscendC::LocalTensor<T> changingLocal =
+                inputTransport.template DeQue<OperandSide::OTHER>();
+
+            InnerRunPeriodWork next{};
+            const bool hasNext = workIterator.Next(
+                broadcastMetadata, innerRunMetadata, next);
+            if (hasNext) {
+                AscendC::LocalTensor<T> nextChangingProduced =
+                    inputTransport.template AllocCompactRows<
+                        OperandSide::OTHER>(
+                            next.otherBase, currentRows, rowLength);
+                inputTransport.template EnQue<OperandSide::OTHER>(
+                    nextChangingProduced);
+            }
+
+            AscendC::LocalTensor<T> materializedReused =
+                materializer.GatherRows(
+                    reusedLocal,
+                    offsets,
+                    computeElements,
+                    lookupPhaseCount);
+            AscendC::LocalTensor<uint8_t> outputLocal =
+                outputTransport.Alloc();
+            ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
+                materializedReused,
+                changingLocal,
+                outputLocal,
+                computeElements);
+            inputTransport.template Free<OperandSide::OTHER>(
+                changingLocal);
+            outputTransport.EnQue(outputLocal);
+            outputTransport.Copy(current.outputOffset, logicalElements);
+            inputTransport.template Free<OperandSide::SELF>(reusedLocal);
+
+            if (!hasNext) {
+                break;
+            }
+            current = next;
         }
     }
 

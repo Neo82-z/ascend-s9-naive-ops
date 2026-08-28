@@ -1225,7 +1225,11 @@ uint64_t EstimateInt32CompactGatherUbBytes(
     const uint64_t materializedBytes = computeElements * sizeof(int32_t);
     const uint64_t lookupBytes =
         static_cast<uint64_t>(gatherIndexCount) * sizeof(uint32_t);
-    return reusedQueueBytes + changingQueueBytes + outputQueueBytes +
+    // key21 pipelines complete periods: changing VECIN and packed VECOUT use
+    // two physical slots so the next MTE2 and previous MTE3 can overlap the
+    // current Vector chain.  The compact reused row remains single-buffered.
+    return reusedQueueBytes + 2 * changingQueueBytes +
+        2 * outputQueueBytes +
         maskBytes + int32ScratchBytes + halfScratchBytes +
         materializedBytes + lookupBytes + DATA_COPY_ALIGN_BYTES;
 }
