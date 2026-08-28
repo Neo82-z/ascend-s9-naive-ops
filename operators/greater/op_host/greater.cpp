@@ -1229,7 +1229,8 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
         tiling.otherMode != INNER_RUN_CONTIGUOUS ||
         tiling.selfRowStep != 0 ||
         tiling.otherRowStep != tiling.runElements ||
-        tiling.runElements == 0 || tiling.runElements > 127 ||
+        tiling.runElements <= COMPACT_GATHER_REPEAT_ELEMENTS ||
+        tiling.runElements > 127 ||
         tiling.runElements >= tiling.tileElements) {
         return false;
     }

@@ -1298,11 +1298,40 @@ public:
 
     __aicore__ inline void Prepare()
     {
-        AscendC::LocalTensor<uint32_t> offsets =
-            offsetBuffer.Get<uint32_t>();
-        for (uint32_t i = 0; i < indexCount; ++i) {
-            offsets.SetValue(
-                i, (i % runElements) * static_cast<uint32_t>(sizeof(int32_t)));
+        AscendC::LocalTensor<int32_t> offsets =
+            offsetBuffer.Get<int32_t>();
+        const uint32_t phaseCount =
+            indexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
+        const AscendC::UnaryRepeatParams repeatParams{1, 1, 8, 8};
+        for (uint32_t repeat = 0; repeat < phaseCount; ++repeat) {
+            AscendC::LocalTensor<int32_t> phase =
+                offsets[repeat * COMPACT_GATHER_REPEAT_ELEMENTS];
+            const int32_t firstValue = static_cast<int32_t>(
+                repeat * COMPACT_GATHER_REPEAT_ELEMENTS % runElements);
+            AscendC::CreateVecIndex(
+                phase, firstValue, COMPACT_GATHER_REPEAT_ELEMENTS);
+            AscendC::PipeBarrier<PIPE_V>();
+            const uint32_t wrapLane =
+                runElements - static_cast<uint32_t>(firstValue);
+            if (wrapLane < COMPACT_GATHER_REPEAT_ELEMENTS) {
+                uint64_t wrapMask[2] = {
+                    UINT64_MAX << wrapLane,
+                    0,
+                };
+                AscendC::Adds<int32_t, true>(
+                    phase,
+                    phase,
+                    -static_cast<int32_t>(runElements),
+                    wrapMask,
+                    1,
+                    repeatParams);
+                AscendC::PipeBarrier<PIPE_V>();
+            }
+            AscendC::Muls(
+                phase,
+                phase,
+                static_cast<int32_t>(sizeof(int32_t)),
+                COMPACT_GATHER_REPEAT_ELEMENTS);
         }
     }
 
