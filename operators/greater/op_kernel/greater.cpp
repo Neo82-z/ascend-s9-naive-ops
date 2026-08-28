@@ -2250,6 +2250,13 @@ public:
                     logicalElements);
                 completedRows += currentRows;
             }
+            // Gather reads the reused VECIN slot through the Vector pipe. A
+            // core can own two period fragments, so the next fragment may
+            // refill that same single-buffer slot from MTE2 immediately
+            // after this FreeTensor. Close the cross-pipe lifetime before
+            // allowing the refill; otherwise the last Gather repeat can see
+            // the next period's reused row.
+            AscendC::PipeBarrier<PIPE_ALL>();
             inputTransport.template Free<OperandSide::SELF>(reusedLocal);
         }
     }
