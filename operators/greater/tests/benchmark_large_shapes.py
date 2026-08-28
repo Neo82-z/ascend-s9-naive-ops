@@ -332,6 +332,12 @@ CASES = {
             "inner-run(int32,reuse-self;full-tile-31-phases)",
         ),
         BenchmarkCase(
+            "int32-resident-reuse-self-32x64x30x100",
+            (32, 1, 1, 100),
+            (1, 64, 30, 100),
+            "inner-run(int32,reuse-self;cross-period-resident)",
+        ),
+        BenchmarkCase(
             "same-6d-1m2",
             (2, 3, 4, 5, 100, 100),
             (2, 3, 4, 5, 100, 100),

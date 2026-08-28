@@ -368,6 +368,14 @@ LARGE_CASES = (
         (80, 1, 2048),
         (torch.int32,),
     ),
+    # The same reused SELF row spans many adjacent outer periods.  This shape
+    # guards any executor that extends reuse lifetime beyond one period.
+    MatrixCase(
+        "int32-cross-period-resident-reuse-self",
+        (32, 1, 1, 100),
+        (1, 64, 30, 100),
+        (torch.int32,),
+    ),
     # Scalar-strip key9 fallback / key18-19 cross-period shapes.  Feature OFF
     # keeps key9; feature ON assigns complete periods and retains the dense side
     # across all periods owned by one core.  Period 13/14/15/16 and outer 40/41

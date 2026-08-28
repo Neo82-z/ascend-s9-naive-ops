@@ -576,6 +576,7 @@ elif [[ "${profile_suite}" == "int32-row-batch" ]]; then
     "int32-full-tile-run512|int32-full-tile-reuse-self-run512|int32"
     "int32-full-tile-run1024|int32-full-tile-reuse-self-run1024|int32"
     "int32-full-tile-run1984|int32-full-tile-reuse-self-run1984|int32"
+    "int32-resident-reuse-self|int32-resident-reuse-self-32x64x30x100|int32"
     "int32-row-batch-key9-other|middle-axis-40x30x100|int32"
     "int32-row-batch-key9-self|reverse-middle-axis-40x30x100|int32"
     "int32-row-batch-per-row-control|scalar-row-middle-2024x30x100|int32"
