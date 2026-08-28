@@ -2478,110 +2478,115 @@ public:
     template <OperandSide ReusedSide>
     __aicore__ inline void ProcessResidentReusedInnerRunPeriods()
     {
-        // Change only the lifetime of the zero-stride operand. The changing
-        // input, compute and output schedules stay identical to the existing
-        // single-buffer or pipeline executor. Runtime base comparison handles
-        // mixed-radix carries without assuming every outer axis broadcasts.
-        InnerRunWorkIterator workIterator;
-        workIterator.Init(broadcastMetadata, innerRunMetadata);
-        InnerRunPeriodWork current{};
-        if (!workIterator.Next(
-                broadcastMetadata, innerRunMetadata, current)) {
-            return;
-        }
-
-        const uint32_t validLength =
-            static_cast<uint32_t>(innerRunMetadata.runElements);
-        uint64_t residentBase = SelectOperandValue<ReusedSide>(
-            current.selfBase, current.otherBase);
-        AscendC::LocalTensor<T> reusedProduced =
-            inputTransport.template AllocInnerRun<ReusedSide>(
-                residentBase,
-                0,
-                validLength,
-                innerRunMetadata.template Mode<ReusedSide>());
-        inputTransport.template EnQue<ReusedSide>(reusedProduced);
-        AscendC::LocalTensor<T> residentLocal =
-            inputTransport.template DeQue<ReusedSide>();
+        // Traverse segments outside period spans. This extends the lifetime
+        // of one zero-stride segment across adjacent periods without growing
+        // the resident queue slot to a complete logical row.
         constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
         const uint64_t changingRowStep =
             innerRunMetadata.template RowStep<ChangingSide>();
 
-        while (true) {
-            // The period iterator is a semantic boundary, not necessarily a
-            // physical transport boundary.  When the reused address stays
-            // fixed and both the changing operand and output continue
-            // linearly, join adjacent period works before entering the
-            // batch executor.  This keeps its ping-pong MTE2/MTE3 schedule
-            // alive across period boundaries instead of draining it every
-            // period.  Every joined boundary is proved by exact GM offsets;
-            // mixed-radix carries or row gaps remain separate works.
-            InnerRunPeriodWork span = current;
-            InnerRunPeriodWork next{};
-            bool hasNext = false;
-            while (workIterator.Next(
-                    broadcastMetadata, innerRunMetadata, next)) {
-                const uint64_t nextReusedBase =
-                    SelectOperandValue<ReusedSide>(
-                        next.selfBase, next.otherBase);
-                const uint64_t spanChangingBase =
-                    SelectOperandValue<ChangingSide>(
-                        span.selfBase, span.otherBase);
-                const uint64_t nextChangingBase =
-                    SelectOperandValue<ChangingSide>(
-                        next.selfBase, next.otherBase);
-                const uint64_t expectedChangingBase = spanChangingBase +
-                    span.rowCount * changingRowStep;
-                const uint64_t expectedOutputOffset = span.outputOffset +
-                    span.rowCount * innerRunMetadata.runElements;
-                if (nextReusedBase != residentBase ||
-                    nextChangingBase != expectedChangingBase ||
-                    next.outputOffset != expectedOutputOffset) {
-                    hasNext = true;
+        for (uint32_t segmentIndex = 0;
+             segmentIndex < innerRunMetadata.segmentCount;
+             ++segmentIndex) {
+            const uint64_t segmentOffset =
+                static_cast<uint64_t>(segmentIndex) * tileElements;
+            const uint64_t remainingInRun =
+                innerRunMetadata.runElements - segmentOffset;
+            const uint32_t validLength = remainingInRun < tileElements
+                ? static_cast<uint32_t>(remainingInRun)
+                : tileElements;
+
+            InnerRunWorkIterator workIterator;
+            workIterator.Init(broadcastMetadata, innerRunMetadata);
+            InnerRunPeriodWork current{};
+            if (!workIterator.Next(
+                    broadcastMetadata, innerRunMetadata, current)) {
+                return;
+            }
+
+            uint64_t residentBase = SelectOperandValue<ReusedSide>(
+                current.selfBase, current.otherBase);
+            AscendC::LocalTensor<T> reusedProduced =
+                inputTransport.template AllocInnerRun<ReusedSide>(
+                    residentBase,
+                    segmentOffset,
+                    validLength,
+                    innerRunMetadata.template Mode<ReusedSide>());
+            inputTransport.template EnQue<ReusedSide>(reusedProduced);
+            AscendC::LocalTensor<T> residentLocal =
+                inputTransport.template DeQue<ReusedSide>();
+
+            while (true) {
+                // A period is a semantic boundary, not necessarily a physical
+                // transport boundary. Join only when the resident address is
+                // unchanged and both streaming GM ranges continue exactly.
+                InnerRunPeriodWork span = current;
+                InnerRunPeriodWork next{};
+                bool hasNext = false;
+                while (workIterator.Next(
+                        broadcastMetadata, innerRunMetadata, next)) {
+                    const uint64_t nextReusedBase =
+                        SelectOperandValue<ReusedSide>(
+                            next.selfBase, next.otherBase);
+                    const uint64_t spanChangingBase =
+                        SelectOperandValue<ChangingSide>(
+                            span.selfBase, span.otherBase);
+                    const uint64_t nextChangingBase =
+                        SelectOperandValue<ChangingSide>(
+                            next.selfBase, next.otherBase);
+                    const uint64_t expectedChangingBase = spanChangingBase +
+                        span.rowCount * changingRowStep;
+                    const uint64_t expectedOutputOffset = span.outputOffset +
+                        span.rowCount * innerRunMetadata.runElements;
+                    if (nextReusedBase != residentBase ||
+                        nextChangingBase != expectedChangingBase ||
+                        next.outputOffset != expectedOutputOffset) {
+                        hasNext = true;
+                        break;
+                    }
+                    span.rowCount += next.rowCount;
+                }
+
+                InnerRunTileWork tile{};
+                tile.selfBase = span.selfBase;
+                tile.otherBase = span.otherBase;
+                tile.rowCount = span.rowCount;
+                tile.segmentOffset = segmentOffset;
+                tile.validLength = validLength;
+                tile.outputOffset = span.outputOffset + segmentOffset;
+
+                if constexpr (Policy::PIPELINE != PipelineKind::NONE) {
+                    ProcessPipelinedReusedInnerRunTilesWithLocal<ReusedSide>(
+                        tile, residentLocal);
+                } else {
+                    ProcessSingleBufferedReusedRowsWithLocal<
+                        ReusedSide, MaterializeKind::REUSED_ROWS>(
+                            tile, residentLocal);
+                }
+
+                if (!hasNext) {
                     break;
                 }
-                span.rowCount += next.rowCount;
-            }
 
-            InnerRunTileWork tile{};
-            tile.selfBase = span.selfBase;
-            tile.otherBase = span.otherBase;
-            tile.rowCount = span.rowCount;
-            tile.segmentOffset = 0;
-            tile.validLength = validLength;
-            tile.outputOffset = span.outputOffset;
-
-            if constexpr (Policy::PIPELINE != PipelineKind::NONE) {
-                ProcessPipelinedReusedInnerRunTilesWithLocal<ReusedSide>(
-                    tile, residentLocal);
-            } else {
-                ProcessSingleBufferedReusedRowsWithLocal<
-                    ReusedSide, MaterializeKind::REUSED_ROWS>(
-                        tile, residentLocal);
+                const uint64_t nextBase = SelectOperandValue<ReusedSide>(
+                    next.selfBase, next.otherBase);
+                if (nextBase != residentBase) {
+                    inputTransport.template Free<ReusedSide>(residentLocal);
+                    reusedProduced =
+                        inputTransport.template AllocInnerRun<ReusedSide>(
+                            nextBase,
+                            segmentOffset,
+                            validLength,
+                            innerRunMetadata.template Mode<ReusedSide>());
+                    inputTransport.template EnQue<ReusedSide>(reusedProduced);
+                    residentLocal =
+                        inputTransport.template DeQue<ReusedSide>();
+                    residentBase = nextBase;
+                }
+                current = next;
             }
-
-            if (!hasNext) {
-                break;
-            }
-
-            const uint64_t nextBase = SelectOperandValue<ReusedSide>(
-                next.selfBase, next.otherBase);
-            if (nextBase != residentBase) {
-                inputTransport.template Free<ReusedSide>(residentLocal);
-                reusedProduced =
-                    inputTransport.template AllocInnerRun<ReusedSide>(
-                        nextBase,
-                        0,
-                        validLength,
-                        innerRunMetadata.template Mode<ReusedSide>());
-                inputTransport.template EnQue<ReusedSide>(reusedProduced);
-                residentLocal =
-                    inputTransport.template DeQue<ReusedSide>();
-                residentBase = nextBase;
-            }
-            current = next;
+            inputTransport.template Free<ReusedSide>(residentLocal);
         }
-        inputTransport.template Free<ReusedSide>(residentLocal);
     }
 
     __aicore__ inline void ProcessInnerRunBroadcast()
@@ -3084,11 +3089,13 @@ public:
             }
             inputTransport.template Free<ChangingSide>(changingLocal);
             outputTransport.EnQue(outputLocal);
-            outputTransport.CopyRows(
+            outputTransport.CopyStridedRows(
                 tile.outputOffset +
                     completedRows * innerRunMetadata.runElements,
                 currentRows,
-                tile.validLength);
+                tile.validLength,
+                tileElements,
+                innerRunMetadata.runElements);
 
             completedRows += currentRows;
             currentRows = nextRows;
