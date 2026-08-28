@@ -1288,42 +1288,22 @@ class CompactGatherIndex<true> {
 public:
     __aicore__ inline void Init(
         AscendC::TPipe &pipe,
-        GM_ADDR tilingGm,
+        GM_ADDR,
         const BroadcastTiling &tiling)
     {
         indexCount = tiling.gatherIndexCount;
-        indexGm.SetGlobalBuffer(
-            (__gm__ int8_t *)tilingGm +
-                COMPACT_GATHER_INDEX_OFFSET_BYTES,
-            indexCount);
-        pipe.InitBuffer(indexQueue, 1, indexCount * sizeof(uint8_t));
-        pipe.InitBuffer(halfBuffer, indexCount * sizeof(half));
+        runElements = static_cast<uint32_t>(tiling.runElements);
         pipe.InitBuffer(offsetBuffer, indexCount * sizeof(uint32_t));
     }
 
     __aicore__ inline void Prepare()
     {
-        AscendC::LocalTensor<int8_t> indices =
-            indexQueue.AllocTensor<int8_t>();
-        AscendC::DataCopy(indices, indexGm, indexCount);
-        indexQueue.EnQue(indices);
-        indices = indexQueue.DeQue<int8_t>();
-        AscendC::LocalTensor<half> halfIndices = halfBuffer.Get<half>();
-        AscendC::LocalTensor<int32_t> signedOffsets =
-            offsetBuffer.Get<int32_t>();
-        AscendC::Cast(
-            halfIndices, indices, AscendC::RoundMode::CAST_NONE,
-            indexCount);
-        AscendC::PipeBarrier<PIPE_V>();
-        AscendC::Cast(
-            signedOffsets, halfIndices, AscendC::RoundMode::CAST_RINT,
-            indexCount);
-        AscendC::PipeBarrier<PIPE_V>();
-        AscendC::Muls(
-            signedOffsets, signedOffsets,
-            static_cast<int32_t>(sizeof(int32_t)), indexCount);
-        AscendC::PipeBarrier<PIPE_V>();
-        indexQueue.FreeTensor(indices);
+        AscendC::LocalTensor<uint32_t> offsets =
+            offsetBuffer.Get<uint32_t>();
+        for (uint32_t i = 0; i < indexCount; ++i) {
+            offsets.SetValue(
+                i, (i % runElements) * static_cast<uint32_t>(sizeof(int32_t)));
+        }
     }
 
     __aicore__ inline AscendC::LocalTensor<uint32_t> Offsets()
@@ -1332,11 +1312,9 @@ public:
     }
 
 private:
-    AscendC::TQue<AscendC::TPosition::VECIN, 1> indexQueue;
-    AscendC::TBuf<AscendC::TPosition::VECCALC> halfBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> offsetBuffer;
-    AscendC::GlobalTensor<int8_t> indexGm;
     uint32_t indexCount = 0;
+    uint32_t runElements = 0;
 };
 
 // Vector owner：管理 Compare/Cast/Select 的全部 TBuf，并封装五 dtype 的
