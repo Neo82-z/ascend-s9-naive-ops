@@ -2267,6 +2267,7 @@ public:
 
     __aicore__ inline void ProcessCompactGatherInnerRun()
     {
+        gatherIndex.Prepare();
         AscendC::LocalTensor<uint32_t> offsets = gatherIndex.Offsets();
         const uint32_t rowLength =
             static_cast<uint32_t>(innerRunMetadata.runElements);
@@ -2278,8 +2279,6 @@ public:
                 offsets, rowLength, lookupPhaseCount);
             return;
         }
-
-        gatherIndex.Prepare();
 
         CompactGatherPeriodWorkIterator workIterator;
         workIterator.Init(broadcastMetadata, innerRunMetadata);
@@ -2358,11 +2357,6 @@ public:
             inputTransport.template AllocCompactRows<OperandSide::OTHER>(
                 current.otherBase, currentRows, rowLength);
         inputTransport.template EnQue<OperandSide::OTHER>(changingProduced);
-
-        // The lookup table is consumed only by VEC.  Issue the first packed
-        // period on MTE2 before constructing it so the one-time index setup
-        // overlaps the initial transport instead of extending kernel startup.
-        gatherIndex.Prepare();
 
         while (true) {
             AscendC::LocalTensor<T> reusedProduced =
