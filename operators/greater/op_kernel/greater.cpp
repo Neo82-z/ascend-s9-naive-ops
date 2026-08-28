@@ -1397,7 +1397,8 @@ private:
 
 // Vector owner：管理 Compare/Cast/Select 的全部 TBuf，并封装五 dtype 的
 // 数值语义。它不做 GM 寻址，也不拥有输入或输出 queue。
-template <typename T, bool ReloadInt32SelectOne = false>
+template <typename T, bool ReloadInt32SelectOne = false,
+    bool InPlaceInt32Max = false>
 class CompareCompute {
     using Policy = ComparePolicy<T>;
     using ComputeType = typename Policy::ComputeType;
@@ -1434,7 +1435,9 @@ public:
             const uint32_t int32Bytes = computeElements * sizeof(int32_t);
             const uint32_t halfBytes = computeElements * sizeof(half);
             if constexpr (USE_INT32_MAX_EQ) {
-                pipe.InitBuffer(int32Scratch0Buffer, int32Bytes);
+                if constexpr (!InPlaceInt32Max) {
+                    pipe.InitBuffer(int32Scratch0Buffer, int32Bytes);
+                }
                 pipe.InitBuffer(int32ZeroHalfBuffer, halfBytes);
                 if constexpr (ReloadInt32SelectOne) {
                     pipe.InitBuffer(int32SelectOneBuffer, UB_ALIGN_BYTES);
@@ -1632,16 +1635,28 @@ private:
         AscendC::LocalTensor<uint8_t> outputLocal,
         uint32_t computeLength)
     {
-        AscendC::LocalTensor<int32_t> maximum =
-            int32Scratch0Buffer.Get<int32_t>();
+        AscendC::LocalTensor<int32_t> maximum;
+        if constexpr (InPlaceInt32Max) {
+            maximum = selfLocal;
+        } else {
+            maximum = int32Scratch0Buffer.Get<int32_t>();
+        }
         AscendC::LocalTensor<uint8_t> notGreaterMask =
             maskBuffer.Get<uint8_t>();
 
         MaxInt32Aligned<T>(maximum, selfLocal, otherLocal, computeLength);
         AscendC::Compare(notGreaterMask, maximum, otherLocal, AscendC::CMPMODE::EQ, computeLength);
 
-        MaterializeInt32NotGreaterMask(
-            notGreaterMask, outputLocal, computeLength);
+        if constexpr (InPlaceInt32Max) {
+            MaterializeInt32NotGreaterMaskTo(
+                notGreaterMask,
+                outputLocal,
+                maximum.template ReinterpretCast<half>(),
+                computeLength);
+        } else {
+            MaterializeInt32NotGreaterMask(
+                notGreaterMask, outputLocal, computeLength);
+        }
     }
 
     __aicore__ inline void MaterializeInt32NotGreaterMask(
@@ -1649,8 +1664,6 @@ private:
         AscendC::LocalTensor<uint8_t> outputLocal,
         uint32_t computeLength)
     {
-        AscendC::LocalTensor<half> zeroHalf =
-            int32ZeroHalfBuffer.Get<half>();
         // Max/EQ no longer needs the INT32 extrema after EQ has emitted its
         // packed predicate.  Reinterpret that dead 4-byte-per-element scratch
         // as the 2-byte Select result instead of reserving a second half row.
@@ -1659,6 +1672,18 @@ private:
         // before the next comparison reuses the extrema storage.
         AscendC::LocalTensor<half> result =
             int32Scratch0Buffer.Get<half>();
+        MaterializeInt32NotGreaterMaskTo(
+            notGreaterMask, outputLocal, result, computeLength);
+    }
+
+    __aicore__ inline void MaterializeInt32NotGreaterMaskTo(
+        AscendC::LocalTensor<uint8_t> notGreaterMask,
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        AscendC::LocalTensor<half> result,
+        uint32_t computeLength)
+    {
+        AscendC::LocalTensor<half> zeroHalf =
+            int32ZeroHalfBuffer.Get<half>();
         if constexpr (ReloadInt32SelectOne) {
             SelectInt32NotGreaterWithReloadedOne(
                 result, notGreaterMask, zeroHalf, computeLength);
@@ -3100,7 +3125,8 @@ private:
     AscendC::TPipe pipe;
     InputTileIterator<T, Queues::SELF_DEPTH, Queues::OTHER_DEPTH>
         inputTransport;
-    CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER> compute;
+    CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER,
+        Policy::IS_COMPACT_GATHER> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     CompactGatherIndex<Policy::IS_COMPACT_GATHER> gatherIndex;
     OutputEpilogue<OUTPUT_QUEUE_DEPTH> outputTransport;

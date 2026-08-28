@@ -1220,7 +1220,6 @@ uint64_t EstimateInt32CompactGatherUbBytes(
         AlignUp(tiling.tileElements, DATA_COPY_ALIGN_BYTES);
     const uint64_t maskBytes = AlignUp(
         CeilDiv(computeElements, 8), DATA_COPY_ALIGN_BYTES);
-    const uint64_t int32ScratchBytes = computeElements * sizeof(int32_t);
     const uint64_t halfScratchBytes = computeElements * sizeof(uint16_t);
     const uint64_t materializedBytes = computeElements * sizeof(int32_t);
     const uint64_t lookupBytes =
@@ -1230,7 +1229,7 @@ uint64_t EstimateInt32CompactGatherUbBytes(
     // current Vector chain.  The compact reused row remains single-buffered.
     return reusedQueueBytes + 2 * changingQueueBytes +
         2 * outputQueueBytes +
-        maskBytes + int32ScratchBytes + halfScratchBytes +
+        maskBytes + halfScratchBytes +
         materializedBytes + lookupBytes + DATA_COPY_ALIGN_BYTES;
 }
 
