@@ -3778,10 +3778,7 @@ private:
         Policy::IS_COMPACT_GATHER, USE_INT32_OUTPUT_SCRATCH_ALIAS> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     CompactGatherIndex<Policy::IS_COMPACT_GATHER> gatherIndex;
-    OutputEpilogue<OUTPUT_QUEUE_DEPTH,
-        USE_INT32_OUTPUT_SCRATCH_ALIAS,
-        ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
-        Policy::METADATA == MetadataKind::INNER_RUN> outputTransport;
+    OutputEpilogue<OUTPUT_QUEUE_DEPTH, USE_INT32_OUTPUT_SCRATCH_ALIAS> outputTransport;
     AscendC::TBuf<AscendC::TPosition::VECCALC>
         outputPhaseSpacer;
     AscendC::TBuf<AscendC::TPosition::VECCALC>
