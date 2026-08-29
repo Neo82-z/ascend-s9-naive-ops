@@ -1639,6 +1639,12 @@ public:
         AscendC::LocalTensor<uint8_t> notGreaterMask =
             maskBuffer.Get<uint8_t>();
         const uint32_t computeLength = rowCount * rowLength;
+        if constexpr (ReloadInt32SelectOne && AliasInt32ScratchToOutput) {
+            MaterializeInt32NonzeroDifference(
+                extreme, changing, outputLocal, computeLength);
+            return;
+        }
+
         AscendC::Compare(
             notGreaterMask,
             extreme,
@@ -1728,6 +1734,12 @@ private:
             maskBuffer.Get<uint8_t>();
 
         MaxInt32Aligned<T>(maximum, selfLocal, otherLocal, computeLength);
+        if constexpr (ReloadInt32SelectOne && AliasInt32ScratchToOutput) {
+            MaterializeInt32NonzeroDifference(
+                maximum, otherLocal, outputLocal, computeLength);
+            return;
+        }
+
         AscendC::Compare(notGreaterMask, maximum, otherLocal, AscendC::CMPMODE::EQ, computeLength);
 
         if constexpr (InPlaceInt32Max || AliasInt32ScratchToOutput) {
@@ -1780,6 +1792,48 @@ private:
                 computeLength);
         }
         CastInt32BooleanResult<T>(outputLocal, result, computeLength);
+    }
+
+    __aicore__ inline void MaterializeInt32NonzeroDifference(
+        AscendC::LocalTensor<int32_t> extreme,
+        AscendC::LocalTensor<int32_t> changingScratch,
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        uint32_t computeLength)
+    {
+        // max(SELF, OTHER) - OTHER is nonzero exactly when SELF > OTHER.
+        // The reused-OTHER Min variant has the same zero/nonzero predicate.
+        // Unsigned (d | -d) >> 31 maps every nonzero two's-complement
+        // difference, including INT_MIN, to one.
+        //
+        // The changing queue is dead after the extrema instruction. Reuse it
+        // first for -d and then for the half Cast result. Keep the existing
+        // UB allocations in this probe so the measurement isolates only the
+        // Vector instruction chain.
+        AscendC::Sub(
+            extreme, extreme, changingScratch, computeLength);
+        AscendC::Muls(
+            changingScratch, extreme, static_cast<int32_t>(-1),
+            computeLength);
+        // CANN 8.5 lowers Level-2 uint32 Or through 16-bit VOR lanes.
+        // Make the physical width explicit so both halves are processed.
+        AscendC::LocalTensor<uint16_t> differenceHalves =
+            extreme.template ReinterpretCast<uint16_t>();
+        AscendC::LocalTensor<uint16_t> negatedHalves =
+            changingScratch.template ReinterpretCast<uint16_t>();
+        AscendC::Or(
+            differenceHalves, differenceHalves, negatedHalves,
+            computeLength * 2U);
+        AscendC::LocalTensor<uint32_t> unsignedDifference =
+            extreme.template ReinterpretCast<uint32_t>();
+        AscendC::ShiftRight(
+            unsignedDifference, unsignedDifference,
+            static_cast<uint32_t>(31), computeLength);
+        AscendC::LocalTensor<half> halfResult =
+            changingScratch.template ReinterpretCast<half>();
+        AscendC::Cast(
+            halfResult, extreme, AscendC::RoundMode::CAST_NONE,
+            computeLength);
+        CastInt32BooleanResult<T>(outputLocal, halfResult, computeLength);
     }
 
     __aicore__ inline void SelectInt32NotGreaterWithReloadedOne(
