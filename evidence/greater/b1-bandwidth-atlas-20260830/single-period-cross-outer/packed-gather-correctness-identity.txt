@@ -1,0 +1,11 @@
+experiment=cross-outer-packed-gather-r9-large-matrix
+artifact_root=/data/ma-user/cross-outer-packed-gather
+commit=6d1e8af9ed4d505bae47b0d5e19b1c3048f19907
+case_dir=/data/official-s9/case_910b/Greater
+local_opp_root=/data/ma-user/cross-outer-packed-gather/build/greater-910b-cross-outer-packed-gather-core40-b1-r9-20260829T214313Z-p97883/installed-opp
+custom_opapi=/data/ma-user/cross-outer-packed-gather/build/greater-910b-cross-outer-packed-gather-core40-b1-r9-20260829T214313Z-p97883/installed-opp/vendors/customize/op_api/lib/libcust_opapi.so
+ASCEND_CUSTOM_OPP_PATH=/data/ma-user/cross-outer-packed-gather/build/greater-910b-cross-outer-packed-gather-core40-b1-r9-20260829T214313Z-p97883/installed-opp/vendors/customize
+quick=0
+large=1
+case_filters=
+dtype_filters=

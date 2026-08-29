@@ -34,3 +34,23 @@ The ordinary reused-self control remains on key21 near 48.5 us and the dense
 control remains on key0 near 43.3 us. The reverse single-period proxy remains
 on key11; reused-other support is deliberately deferred to a separate stage.
 
+## Packed gather epilogue
+
+The first packed attempt used `BroadcastRows` and was intentionally rejected:
+its output retained the 128-element UB row pitch while the changing period and
+MTE3 path consumed 100-element packed rows. The mismatch phase repeated every
+eight rows, confirming a layout-contract error rather than a transport error.
+
+The accepted implementation reuses the compact-gather offset owner already
+validated by key21. It loads the complete 12000-byte changing period
+contiguously, gathers the reused row into the same packed layout, performs one
+flat exact compare and writes the 3000-byte bool period contiguously.
+
+| build | key | Task median | MTE2 mean | Vector mean | MTE3 mean |
+|---|---:|---:|---:|---:|---:|
+| scoped row-pitched admission | 27 | 71.22 us | 18.53 us | 11.03 us | 44.01 us |
+| packed gather epilogue | 27 | 49.12 us | 14.55 us | 25.87 us | 13.06 us |
+
+The packed epilogue improves Task by another 22.10 us (31.03%). The final
+build passed the public official case, the 335-case standard matrix and the
+441-case large matrix. Resident, ordinary reused-self and dense controls stay
