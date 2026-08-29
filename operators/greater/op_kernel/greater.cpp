@@ -222,6 +222,7 @@ struct InnerRunMetadata {
         selfMode = tiling.selfMode;
         otherMode = tiling.otherMode;
         batchRows = tiling.batchRows;
+        crossOuterReuse = tiling.crossOuterReuse;
     }
 
     template <OperandSide Side>
@@ -252,6 +253,7 @@ struct InnerRunMetadata {
     uint32_t selfMode = INNER_RUN_CONTIGUOUS;
     uint32_t otherMode = INNER_RUN_CONTIGUOUS;
     uint32_t batchRows = 1;
+    uint32_t crossOuterReuse = 0;
 };
 
 struct MaterializedPeriodMetadata {
@@ -2107,7 +2109,8 @@ public:
                 ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
                 USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST) {
                 CrossOuterReusePlan crossOuterPlan{};
-                if (BuildCrossOuterReusePlan<Policy::SIDE>(
+                if (innerRunMetadata.crossOuterReuse != 0 &&
+                    BuildCrossOuterReusePlan<Policy::SIDE>(
                         crossOuterPlan)) {
                     ProcessCrossOuterReusedPeriods<Policy::SIDE>(
                         crossOuterPlan);

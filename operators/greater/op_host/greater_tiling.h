@@ -81,6 +81,7 @@ struct BroadcastTiling {
     uint32_t otherMode;
     uint32_t batchRows;
     uint32_t gatherIndexCount;
+    uint32_t crossOuterReuse;
     uint64_t outputShape[MAX_BROADCAST_DIMS];
     uint64_t selfStride[MAX_BROADCAST_DIMS];
     uint64_t otherStride[MAX_BROADCAST_DIMS];

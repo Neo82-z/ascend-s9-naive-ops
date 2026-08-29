@@ -68,6 +68,10 @@ constexpr uint32_t INT32_WIDE_TILE_CANDIDATE = 12160;
 constexpr uint32_t INT32_MAX_REPEAT_ELEMENTS =
     VECTOR_BYTES / sizeof(int32_t);
 constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
+constexpr uint64_t CROSS_OUTER_MIN_DMA_BYTES = 16 * 1024;
+constexpr uint32_t CROSS_OUTER_MAX_BATCHES_PER_PERIOD = 2;
+constexpr uint32_t INT32_DIRECT_COUNT_ELEMENTS =
+    2 * INT32_MAX_REPEAT_ELEMENTS;
 // dav-c220 exposes 192 KiB of physical UB, but CANN 8.5 reserves the top
 // 8 KiB for Level-2 helpers at TMP_UB_OFFSET. TPipe allocations must remain
 // below TOTAL_VEC_LOCAL_SIZE (184 KiB), even when GetLocalMemSize reports the
@@ -1304,6 +1308,115 @@ bool HasAdjacentSelfPeriodReuse(const BroadcastTiling &tiling)
         HasAdjacentPeriodReuse(tiling, true);
 }
 
+bool ConfigureCrossOuterReuse(
+    BroadcastTiling &tiling, ge::DataType dataType, uint32_t blockDim)
+{
+    tiling.crossOuterReuse = 0;
+    if (dataType != ge::DT_INT32 || blockDim == 0 ||
+        !USE_INT32_ROW_BATCH || !USE_INT32_MAX_EQ ||
+        !USE_INT32_UB_BROADCAST || tiling.segmentCount != 1 ||
+        tiling.batchRows < 2 || tiling.periodRows == 0 ||
+        tiling.tileElements == 0 || tiling.periodAxis == 0 ||
+        tiling.periodAxis >= tiling.rank ||
+        !IsInt32OneSideReusedInnerRun(tiling, dataType)) {
+        return false;
+    }
+
+    const bool reuseSelf = tiling.selfRowStep == 0;
+    uint32_t crossAxis = MAX_BROADCAST_DIMS;
+    for (uint32_t dimension = 0;
+         dimension < tiling.periodAxis;
+         ++dimension) {
+        if (tiling.outputShape[dimension] <= 1) {
+            continue;
+        }
+        const uint64_t reusedStride = reuseSelf
+            ? tiling.selfStride[dimension]
+            : tiling.otherStride[dimension];
+        const uint64_t changingStride = reuseSelf
+            ? tiling.otherStride[dimension]
+            : tiling.selfStride[dimension];
+        if (reusedStride != 0 && changingStride == 0) {
+            if (crossAxis != MAX_BROADCAST_DIMS) {
+                return false;
+            }
+            crossAxis = dimension;
+        }
+    }
+    if (crossAxis == MAX_BROADCAST_DIMS) {
+        return false;
+    }
+
+    for (uint32_t dimension = 0; dimension < crossAxis; ++dimension) {
+        if (tiling.outputShape[dimension] > 1) {
+            return false;
+        }
+    }
+    for (uint32_t dimension = crossAxis + 1;
+         dimension < tiling.periodAxis;
+         ++dimension) {
+        if (tiling.outputShape[dimension] <= 1) {
+            continue;
+        }
+        const uint64_t reusedStride = reuseSelf
+            ? tiling.selfStride[dimension]
+            : tiling.otherStride[dimension];
+        if (reusedStride != 0) {
+            return false;
+        }
+    }
+
+    const uint64_t outerCount = tiling.outputShape[crossAxis];
+    if (outerCount < 2 || tiling.rowCount % outerCount != 0) {
+        return false;
+    }
+    const uint64_t rowsPerOuter = tiling.rowCount / outerCount;
+    if (rowsPerOuter % tiling.periodRows != 0) {
+        return false;
+    }
+    const uint64_t uniquePeriodCount = rowsPerOuter / tiling.periodRows;
+    if (uniquePeriodCount < blockDim) {
+        return false;
+    }
+
+    const uint64_t batchesPerPeriod =
+        CeilDiv(tiling.periodRows, tiling.batchRows);
+    if (batchesPerPeriod > CROSS_OUTER_MAX_BATCHES_PER_PERIOD) {
+        return false;
+    }
+    const uint64_t tailBatchRows = tiling.periodRows -
+        (batchesPerPeriod - 1) * tiling.batchRows;
+    const uint64_t fullBatchRows = batchesPerPeriod == 1
+        ? tailBatchRows
+        : tiling.batchRows;
+    const uint64_t minimumBatchRows =
+        std::min<uint64_t>(fullBatchRows, tailBatchRows);
+    if (minimumBatchRows * tiling.runElements * sizeof(int32_t) <
+            CROSS_OUTER_MIN_DMA_BYTES ||
+        (fullBatchRows * tiling.tileElements) %
+            INT32_DIRECT_COUNT_ELEMENTS != 0 ||
+        (tailBatchRows * tiling.tileElements) %
+            INT32_DIRECT_COUNT_ELEMENTS != 0) {
+        return false;
+    }
+
+    const uint64_t baselineChangingBlocks =
+        outerCount * tiling.periodRows;
+    const uint64_t removedChangingBlocks =
+        (outerCount - 1) * tiling.periodRows;
+    const uint64_t addedReusedBlocks =
+        outerCount * batchesPerPeriod;
+    if (removedChangingBlocks <= addedReusedBlocks ||
+        removedChangingBlocks - addedReusedBlocks <
+            baselineChangingBlocks / 4) {
+        return false;
+    }
+
+    tiling.crossOuterReuse = 1;
+    return true;
+}
+
+
 uint32_t ChooseInt32ReusedRowBatchRows(const BroadcastTiling &tiling,
     uint32_t blockDim, uint64_t ubBytes)
 {
@@ -1895,6 +2008,8 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
             plan.tilingKey = GetInnerRunTilingKey(
                 target, tiling, layout.dataType, plan.blockDim);
         }
+        ConfigureCrossOuterReuse(
+            tiling, layout.dataType, plan.blockDim);
     } else {
         plan.blockDim = ConfigureMultiCoreTiling(target, tiling, vectorElements);
         plan.tilingKey = GetTilingKey(layout.pattern, useAlignedOneTile);
