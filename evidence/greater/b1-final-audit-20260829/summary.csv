@@ -1,0 +1,17 @@
+class,commit,shape_or_scope,baseline_task_us,candidate_task_us,delta_percent,correctness,decision
+oj_combined,f525694,period4-run100,13.000,10.040,-22.8,441/441,submit_priority_1
+oj_combined,f525694,period30-run100,13.440,10.380,-22.8,441/441,submit_priority_1
+oj_combined,f525694,period30-run300,107.000,98.980,-7.5,441/441,submit_priority_1
+oj_attribution,b319a4d,run640,73.340,71.680,-2.3,441/441,submit_priority_2
+oj_attribution,b319a4d,run768,85.880,83.740,-2.5,441/441,submit_priority_2
+oj_attribution,b319a4d,run896,103.080,97.460,-5.5,441/441,submit_priority_2
+oj_attribution,b319a4d,run1024,115.080,109.680,-4.7,441/441,submit_priority_2
+oj_attribution,b319a4d,run1280,145.900,140.120,-4.0,441/441,submit_priority_2
+oj_foundation,2670811,11521-period8-reused-other,951.850,715.890,-24.79,432/432,existing_fallback
+oj_foundation,2670811,11521-period8-reused-self,951.170,714.260,-24.91,432/432,existing_fallback
+reverted,936d0b4,resident-run640,80.800,80.580,-0.27,not_promoted,revert_69977b2
+reverted,936d0b4,resident-run896,113.120,113.600,0.42,not_promoted,revert_69977b2
+reverted,936d0b4,resident-run1280,165.340,165.120,-0.13,not_promoted,revert_69977b2
+reverted,e84e1a5,resident-run100,35.320,36.640,3.74,not_promoted,revert_3a8ed62
+reverted,e84e1a5,resident-run512,55.500,54.820,-1.23,not_promoted,revert_3a8ed62
+reverted,e84e1a5,resident-run1024,128.240,128.760,0.41,not_promoted,revert_3a8ed62
