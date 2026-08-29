@@ -1436,7 +1436,13 @@ public:
         runElements = static_cast<uint32_t>(tiling.runElements);
         reciprocalMultiplier = tiling.paddedRepeatElements;
         reciprocalShift = static_cast<uint32_t>(tiling.periodCount);
-        pipe.InitBuffer(offsetBuffer, indexCount * sizeof(uint32_t));
+        // Cross-outer key27 also instantiates this owner. Established
+        // row-pitched plans carry no lookup table, but TPipe still requires a
+        // non-zero aligned allocation for the compile-time resource owner.
+        const uint32_t allocatedCount = indexCount == 0
+            ? UB_ALIGN_BYTES / sizeof(uint32_t)
+            : indexCount;
+        pipe.InitBuffer(offsetBuffer, allocatedCount * sizeof(uint32_t));
     }
 
     __aicore__ inline void Prepare(
@@ -2762,6 +2768,17 @@ public:
             plan.uniquePeriodCount == 1 && compactGatherIndexCount != 0 &&
             changingRowStep == static_cast<uint64_t>(validLength);
 
+        AscendC::LocalTensor<uint32_t> compactOffsets;
+        uint32_t compactLookupPhaseCount = 0;
+        if (useCompactSinglePeriod) {
+            gatherIndex.Prepare(
+                materializer.ScratchInt32(),
+                materializer.ScratchElements());
+            compactOffsets = gatherIndex.Offsets();
+            compactLookupPhaseCount =
+                compactGatherIndexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
+        }
+
         // A complete period is too coarse a scheduling unit when the number
         // of unique periods is not divisible by blockCount.  For example,
         // 64 periods on 48 AIVs assigns two periods to 16 cores and one to
@@ -2864,12 +2881,14 @@ public:
                         const uint32_t logicalElements =
                             currentRows * validLength;
                         const uint32_t computeElements = AlignUp(
-                            logicalElements, INT32_DIRECT_COUNT_ELEMENTS);
+                            logicalElements,
+                            ComputeAlignmentElements<T>());
                         AscendC::LocalTensor<T> materializedReused =
-                            materializer.BroadcastRows(
+                            materializer.GatherRows(
                                 reusedLocal,
-                                currentRows,
-                                validLength);
+                                compactOffsets,
+                                computeElements,
+                                compactLookupPhaseCount);
                         ComputeLoadedInputsOrderedTo<ReusedSide>(
                             materializedReused,
                             changingLocal,
@@ -3801,7 +3820,8 @@ private:
     CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER,
         Policy::IS_COMPACT_GATHER, USE_INT32_OUTPUT_SCRATCH_ALIAS> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
-    CompactGatherIndex<Policy::IS_COMPACT_GATHER> gatherIndex;
+    CompactGatherIndex<
+        Policy::IS_COMPACT_GATHER || Policy::IS_CROSS_OUTER_REUSE> gatherIndex;
     OutputEpilogue<OUTPUT_QUEUE_DEPTH, USE_INT32_OUTPUT_SCRATCH_ALIAS> outputTransport;
     AscendC::TBuf<AscendC::TPosition::VECCALC>
         outputPhaseSpacer;
