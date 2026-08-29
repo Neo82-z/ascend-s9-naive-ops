@@ -53,6 +53,7 @@ if [[ "${suite}" == "compact-batch" ]]; then
     int32_row_padded_batch
     int32_compact_batch
     int32_gather_compact_batch
+    int32_gather_reciprocal_compact_batch
     int32_gather_lut_compact_batch
   )
 else
@@ -66,6 +67,7 @@ else
     int32_row_padded_batch
     int32_compact_batch
     int32_gather_compact_batch
+    int32_gather_reciprocal_compact_batch
     int32_gather_lut_compact_batch
   )
 fi

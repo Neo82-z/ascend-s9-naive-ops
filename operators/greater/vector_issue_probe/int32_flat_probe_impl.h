@@ -34,6 +34,7 @@ enum class IssueMode : uint8_t {
     ROW_PADDED_BATCH,
     COMPACT_BATCH,
     GATHER_COMPACT_BATCH,
+    GATHER_RECIPROCAL_COMPACT_BATCH,
     GATHER_LUT_COMPACT_BATCH,
 };
 
@@ -58,6 +59,7 @@ public:
         constexpr bool compactBatch =
             Mode == IssueMode::COMPACT_BATCH ||
             Mode == IssueMode::GATHER_COMPACT_BATCH ||
+            Mode == IssueMode::GATHER_RECIPROCAL_COMPACT_BATCH ||
             Mode == IssueMode::GATHER_LUT_COMPACT_BATCH;
         constexpr bool logicalBatch =
             Mode == IssueMode::ROW_PADDED_BATCH || compactBatch;
@@ -128,6 +130,47 @@ public:
                         sourceColumn * static_cast<uint32_t>(sizeof(int32_t)));
                 }
             }
+        } else if constexpr (
+            Mode == IssueMode::GATHER_RECIPROCAL_COMPACT_BATCH) {
+            // Match production key21/f525694 exactly for run=100. The
+            // quotient aliases the already allocated materialization TBuf;
+            // after offset preparation, Gather overwrites that same region.
+            constexpr int32_t reciprocalMultiplier = 1311;
+            constexpr int32_t reciprocalShift = 17;
+            pipe.InitBuffer(
+                gatherOffsetBuffer,
+                GATHER_PHASE_OFFSET_COUNT *
+                    static_cast<uint32_t>(sizeof(uint32_t)));
+            AscendC::LocalTensor<int32_t> offsets =
+                gatherOffsetBuffer.Get<int32_t>();
+            AscendC::LocalTensor<int32_t> quotient =
+                reusedMaterializedBuffer.Get<int32_t>();
+            AscendC::CreateVecIndex(
+                offsets, static_cast<int32_t>(0),
+                GATHER_PHASE_OFFSET_COUNT);
+            AscendC::PipeBarrier<PIPE_V>();
+            AscendC::Muls(
+                quotient, offsets, reciprocalMultiplier,
+                GATHER_PHASE_OFFSET_COUNT);
+            AscendC::PipeBarrier<PIPE_V>();
+            AscendC::ShiftRight(
+                quotient, quotient, reciprocalShift,
+                GATHER_PHASE_OFFSET_COUNT);
+            AscendC::PipeBarrier<PIPE_V>();
+            AscendC::Muls(
+                quotient, quotient,
+                -static_cast<int32_t>(COMPACT_ROW_LENGTH),
+                GATHER_PHASE_OFFSET_COUNT);
+            AscendC::PipeBarrier<PIPE_V>();
+            AscendC::Add(
+                offsets, offsets, quotient,
+                GATHER_PHASE_OFFSET_COUNT);
+            AscendC::PipeBarrier<PIPE_V>();
+            AscendC::Muls(
+                offsets, offsets,
+                static_cast<int32_t>(sizeof(int32_t)),
+                GATHER_PHASE_OFFSET_COUNT);
+            AscendC::PipeBarrier<PIPE_V>();
         }
         if constexpr (Mode == IssueMode::GATHER_LUT_COMPACT_BATCH) {
             pipe.InitBuffer(
@@ -162,6 +205,7 @@ private:
             Mode == IssueMode::ROW_PADDED_BATCH ||
             Mode == IssueMode::COMPACT_BATCH ||
             Mode == IssueMode::GATHER_COMPACT_BATCH ||
+            Mode == IssueMode::GATHER_RECIPROCAL_COMPACT_BATCH ||
             Mode == IssueMode::GATHER_LUT_COMPACT_BATCH) {
             AscendC::DataCopyPadExtParams<int32_t> padParams{
                 false, 0, 0, 0};
@@ -217,6 +261,7 @@ private:
             Mode != IssueMode::ROW_PADDED_BATCH &&
             Mode != IssueMode::COMPACT_BATCH &&
             Mode != IssueMode::GATHER_COMPACT_BATCH &&
+            Mode != IssueMode::GATHER_RECIPROCAL_COMPACT_BATCH &&
             Mode != IssueMode::GATHER_LUT_COMPACT_BATCH) {
             AscendC::DataCopy(changingLocal, changingGm, TOTAL_LENGTH);
         }
@@ -303,12 +348,14 @@ private:
             Mode == IssueMode::ROW_PADDED_BATCH ||
             Mode == IssueMode::COMPACT_BATCH ||
             Mode == IssueMode::GATHER_COMPACT_BATCH ||
+            Mode == IssueMode::GATHER_RECIPROCAL_COMPACT_BATCH ||
             Mode == IssueMode::GATHER_LUT_COMPACT_BATCH) {
             AscendC::LocalTensor<int32_t> materialized =
                 reusedMaterializedBuffer.Get<int32_t>();
             constexpr bool compactBatch =
                 Mode == IssueMode::COMPACT_BATCH ||
                 Mode == IssueMode::GATHER_COMPACT_BATCH ||
+                Mode == IssueMode::GATHER_RECIPROCAL_COMPACT_BATCH ||
                 Mode == IssueMode::GATHER_LUT_COMPACT_BATCH;
             constexpr uint32_t broadcastRowLength =
                 compactBatch ? COMPACT_ROW_LENGTH : ROW_LENGTH;
@@ -324,9 +371,12 @@ private:
             };
             if constexpr (
                 Mode == IssueMode::GATHER_COMPACT_BATCH ||
+                Mode == IssueMode::GATHER_RECIPROCAL_COMPACT_BATCH ||
                 Mode == IssueMode::GATHER_LUT_COMPACT_BATCH) {
                 AscendC::LocalTensor<uint32_t> offsets;
-                if constexpr (Mode == IssueMode::GATHER_COMPACT_BATCH) {
+                if constexpr (
+                    Mode == IssueMode::GATHER_COMPACT_BATCH ||
+                    Mode == IssueMode::GATHER_RECIPROCAL_COMPACT_BATCH) {
                     offsets = gatherOffsetBuffer.Get<uint32_t>();
                 } else {
                     offsets = gatherOffsetQueue.DeQue<uint32_t>();
@@ -391,6 +441,7 @@ private:
         } else if constexpr (
             Mode == IssueMode::COMPACT_BATCH ||
             Mode == IssueMode::GATHER_COMPACT_BATCH ||
+            Mode == IssueMode::GATHER_RECIPROCAL_COMPACT_BATCH ||
             Mode == IssueMode::GATHER_LUT_COMPACT_BATCH) {
             const AscendC::DataCopyExtParams copyParams{
                 1,

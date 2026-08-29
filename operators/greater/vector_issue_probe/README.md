@@ -43,6 +43,10 @@ same 3000 output bytes:
   `vgather` byte offsets to materialize the repeated 100-element row. The
   offset phases repeat every 25 Vector repeats, so 1600 UB offsets cover all
   3008 compute elements without relying on the unaligned Broadcast contract.
+- `int32_gather_reciprocal_compact_batch` builds those offsets with the same
+  reciprocal `CreateVecIndex -> Muls -> ShiftRight -> Muls -> Add -> Muls`
+  chain used by production key21 at `f525694`. Its quotient scratch aliases
+  the materialized-row buffer, matching the production UB lifetime.
 - `int32_gather_lut_compact_batch` moves the same 1600 offsets from a
   precomputed GM lookup table. It isolates two Gather instructions from the
   Scalar cost of constructing the table inside every kernel launch.
