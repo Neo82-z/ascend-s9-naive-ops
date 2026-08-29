@@ -1,0 +1,11 @@
+experiment=cross-outer-single-period-r7-large-matrix
+artifact_root=/data/ma-user/cross-outer-single-period
+commit=a4525eb9c4af93b8a4bb8976252ecd4077dd7196
+case_dir=/data/official-s9/case_910b/Greater
+local_opp_root=/data/ma-user/cross-outer-single-period/build/greater-910b-cross-outer-single-period-core40-b1-r7-20260829T210747Z-p85605/installed-opp
+custom_opapi=/data/ma-user/cross-outer-single-period/build/greater-910b-cross-outer-single-period-core40-b1-r7-20260829T210747Z-p85605/installed-opp/vendors/customize/op_api/lib/libcust_opapi.so
+ASCEND_CUSTOM_OPP_PATH=/data/ma-user/cross-outer-single-period/build/greater-910b-cross-outer-single-period-core40-b1-r7-20260829T210747Z-p85605/installed-opp/vendors/customize
+quick=0
+large=1
+case_filters=
+dtype_filters=

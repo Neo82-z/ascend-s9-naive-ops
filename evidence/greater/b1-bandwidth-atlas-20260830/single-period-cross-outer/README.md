@@ -1,0 +1,36 @@
+# Single-period cross-outer admission
+
+## Contract
+
+The production exception is intentionally narrow:
+
+- INT32 one-side-reused inner-run;
+- one unique changing period;
+- enough outer coordinates to occupy every AIV;
+- the shortest physical period batch is at least 12000 bytes;
+- direct INT32 repeat lowering remains legal;
+- changing-row block removal remains at least 25% after accounting for added
+  reused-row loads.
+
+The established multi-period cross-outer contract remains unchanged at a
+16 KiB minimum batch and `uniquePeriodCount >= blockDim`.
+
+## B1 results
+
+All profiles use CANN 8.5.0, 40 AIVs, the same
+`(2024,1,1,100) > (1,1,30,100)` proxy, and five warmups.
+
+| build | key | Task median | MTE2 mean | interpretation |
+|---|---:|---:|---:|---|
+| pre-admission baseline | 21 | 135.26 us | 124.78 us | changing period reloaded across outer |
+| final scoped admission | 27 | 71.22 us | 18.53 us | one changing period shared across outer |
+
+Task improves by 64.04 us (47.35%). The intermediate global 12000-byte
+threshold routed the multi-period resident control to key27 and regressed it
+to 65.20 us. The final split admission restores that control to key22 at
+36.56 us while preserving the single-period result.
+
+The ordinary reused-self control remains on key21 near 48.5 us and the dense
+control remains on key0 near 43.3 us. The reverse single-period proxy remains
+on key11; reused-other support is deliberately deferred to a separate stage.
+
