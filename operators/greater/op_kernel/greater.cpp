@@ -514,6 +514,93 @@ private:
     InnerRunBroadcastCursor cursor;
 };
 
+// Physical-window diagnostic scheduler for resident reuse-other.  It preserves
+// each core's contiguous ownership interval, but starts at a different complete
+// period and wraps once.  This spreads the first GM requests across the repeated
+// changing tensor instead of having many AIVs enter the same 512-byte windows.
+struct PhaseRotatedInnerRunWorkIterator {
+    __aicore__ inline void Init(
+        const BroadcastMetadata &broadcast,
+        const InnerRunMetadata &innerRun)
+    {
+        const uint64_t blockIndex =
+            static_cast<uint64_t>(AscendC::GetBlockIdx());
+        const uint64_t blockCount =
+            static_cast<uint64_t>(AscendC::GetBlockNum());
+        const uint64_t rowsPerBlock = innerRun.rowCount / blockCount;
+        const uint64_t extraRows = innerRun.rowCount % blockCount;
+        rangeBegin = blockIndex * rowsPerBlock +
+            (blockIndex < extraRows ? blockIndex : extraRows);
+        const uint64_t rangeEnd = rangeBegin + rowsPerBlock +
+            static_cast<uint64_t>(blockIndex < extraRows);
+
+        pivotRow = rangeBegin;
+        if (innerRun.periodRows != 0) {
+            const uint64_t rowRemainder =
+                rangeBegin % innerRun.periodRows;
+            const uint64_t firstPeriodBoundary = rowRemainder == 0
+                ? rangeBegin
+                : rangeBegin + innerRun.periodRows - rowRemainder;
+            if (firstPeriodBoundary < rangeEnd) {
+                const uint64_t periodStarts =
+                    1 + (rangeEnd - 1 - firstPeriodBoundary) /
+                        innerRun.periodRows;
+                pivotRow = firstPeriodBoundary +
+                    (blockIndex % periodStarts) * innerRun.periodRows;
+            }
+        }
+
+        nextRow = pivotRow;
+        phaseEnd = rangeEnd;
+        wrapPending = pivotRow > rangeBegin;
+        cursor.Init(nextRow * innerRun.runElements, broadcast);
+    }
+
+    __aicore__ inline bool Next(
+        const BroadcastMetadata &broadcast,
+        const InnerRunMetadata &innerRun,
+        InnerRunPeriodWork &work)
+    {
+        if (nextRow >= phaseEnd) {
+            if (!wrapPending) {
+                return false;
+            }
+            nextRow = rangeBegin;
+            phaseEnd = pivotRow;
+            wrapPending = false;
+            cursor.Init(nextRow * innerRun.runElements, broadcast);
+        }
+
+        const uint64_t remainingPhaseRows = phaseEnd - nextRow;
+        const uint64_t rowInPeriod =
+            cursor.RowInPeriod(innerRun.periodAxis);
+        const uint64_t rowsUntilPeriodEnd =
+            innerRun.periodRows - rowInPeriod;
+        const uint64_t chunkRows =
+            remainingPhaseRows < rowsUntilPeriodEnd
+                ? remainingPhaseRows
+                : rowsUntilPeriodEnd;
+        work.selfBase = cursor.selfOffset;
+        work.otherBase = cursor.otherOffset;
+        work.outputOffset = cursor.outputOffset;
+        work.rowCount = chunkRows;
+
+        nextRow += chunkRows;
+        if (nextRow < phaseEnd) {
+            cursor.AdvanceRows(chunkRows, broadcast, innerRun);
+        }
+        return true;
+    }
+
+private:
+    uint64_t rangeBegin = 0;
+    uint64_t pivotRow = 0;
+    uint64_t nextRow = 0;
+    uint64_t phaseEnd = 0;
+    bool wrapPending = false;
+    InnerRunBroadcastCursor cursor;
+};
+
 struct CompactGatherPeriodWorkIterator {
     __aicore__ inline void Init(
         const BroadcastMetadata &broadcast,
@@ -2832,8 +2919,8 @@ public:
         }
     }
 
-    template <OperandSide ReusedSide>
-    __aicore__ inline void ProcessResidentReusedInnerRunPeriods()
+    template <OperandSide ReusedSide, typename WorkIterator>
+    __aicore__ inline void ProcessResidentReusedInnerRunPeriodsWithIterator()
     {
         // Traverse segments outside period spans. This extends the lifetime
         // of one zero-stride segment across adjacent periods without growing
@@ -2853,7 +2940,7 @@ public:
                 ? static_cast<uint32_t>(remainingInRun)
                 : tileElements;
 
-            InnerRunWorkIterator workIterator;
+            WorkIterator workIterator;
             workIterator.Init(broadcastMetadata, innerRunMetadata);
             InnerRunPeriodWork current{};
             if (!workIterator.Next(
@@ -2943,6 +3030,22 @@ public:
                 current = next;
             }
             inputTransport.template Free<ReusedSide>(residentLocal);
+        }
+    }
+
+    template <OperandSide ReusedSide>
+    __aicore__ inline void ProcessResidentReusedInnerRunPeriods()
+    {
+        if constexpr (
+            ReusedSide == OperandSide::OTHER &&
+            Policy::IS_RESIDENT_REUSE &&
+            !Policy::IS_CROSS_OUTER_REUSE &&
+            Policy::PIPELINE == PipelineKind::REUSED_OTHER) {
+            ProcessResidentReusedInnerRunPeriodsWithIterator<
+                ReusedSide, PhaseRotatedInnerRunWorkIterator>();
+        } else {
+            ProcessResidentReusedInnerRunPeriodsWithIterator<
+                ReusedSide, InnerRunWorkIterator>();
         }
     }
 
