@@ -32,8 +32,26 @@ is the preferred single OJ submission.
   - period30/run300: 107.000 -> 98.980 us (-7.5%)
 
 This is the largest newly validated gain in the current session. It optimizes
-compact-gather index construction; hidden Case2 benefit still depends on the B4
-planner selecting that executor.
+compact-gather index construction.  The exact `f525694` package was subsequently
+built on Ascend 910B4 with EulerOS and CANN/910B ops 8.5.0, passed 441/441
+public correctness, and produced the following official OJ result:
+
+| Case | Task (us) |
+|---|---:|
+| Case1 | 4.0700 |
+| Case2 | 417.3185 |
+| Case3 | 56.9810 |
+| Case4 | 74.3110 |
+| Case5 | 198.6740 |
+| Sum | 751.3545 |
+
+Relative to the audited `7c782bc` OJ golden, Case2 improved from 429.2990 to
+417.3185 us (-11.9805 us, -2.79%) while Case3--5 did not move uniformly in the
+faster direction.  This is positive evidence that hidden Case2 selects the
+compact-gather executor rather than a device-wide frequency shift.  `f525694`
+is therefore the new OJ golden.  The result does not isolate the older
+`b319a4d` contribution, but hidden Case2 is known to be reused-self whereas
+that commit specializes reuse-other.
 
 ### Priority 2 / attribution: `b319a4d`
 

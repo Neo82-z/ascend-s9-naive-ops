@@ -1,4 +1,6 @@
 class,commit,shape_or_scope,baseline_task_us,candidate_task_us,delta_percent,correctness,decision
+oj_result,f525694,official-case2-vs-7c782bc,429.2990,417.3185,-2.79,5/5,new_oj_golden
+oj_result,f525694,official-sum-vs-7c782bc,757.9850,751.3545,-0.87,5/5,new_oj_golden
 oj_combined,f525694,period4-run100,13.000,10.040,-22.8,441/441,submit_priority_1
 oj_combined,f525694,period30-run100,13.440,10.380,-22.8,441/441,submit_priority_1
 oj_combined,f525694,period30-run300,107.000,98.980,-7.5,441/441,submit_priority_1
