@@ -165,6 +165,27 @@ CASES = {
             (40, 30, 100),
             "inner-run(reused-self,key9-one-period-per-core)",
         ),
+        # Orthogonal non-9A reused-self probes: long inner run, small period,
+        # and a multi-segment run. One period per AIV suppresses pipeline
+        # routing so physical-layout experiments remain on the key9 executor.
+        BenchmarkCase(
+            "reverse-middle-axis-40x30x320",
+            (40, 1, 320),
+            (40, 30, 320),
+            "inner-run(reused-self,key9-non9a-long-run)",
+        ),
+        BenchmarkCase(
+            "reverse-middle-axis-40x4x100",
+            (40, 1, 100),
+            (40, 4, 100),
+            "inner-run(reused-self,key9-non9a-small-period)",
+        ),
+        BenchmarkCase(
+            "reverse-middle-axis-40x30x16000",
+            (40, 1, 16000),
+            (40, 30, 16000),
+            "inner-run(reused-self,key9-non9a-multisegment)",
+        ),
         # CANN 8.5 Broadcast<T,2,0> requires the compact inner span to be
         # 32-byte aligned.  repeat=96 is legal for both FP16 and FP32 and is
         # the isolated whole-period materialization performance probe.
