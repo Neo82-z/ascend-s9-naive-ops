@@ -1752,8 +1752,7 @@ private:
             maskBuffer.Get<uint8_t>();
 
         MaxInt32Aligned<T>(maximum, selfLocal, otherLocal, computeLength);
-        CompareInt32EqAligned<T>(
-            notGreaterMask, maximum, otherLocal, computeLength);
+        AscendC::Compare(notGreaterMask, maximum, otherLocal, AscendC::CMPMODE::EQ, computeLength);
 
         if constexpr (InPlaceInt32Max || AliasInt32ScratchToOutput) {
             MaterializeInt32NotGreaterMaskTo(
@@ -1764,48 +1763,6 @@ private:
         } else {
             MaterializeInt32NotGreaterMask(
                 notGreaterMask, outputLocal, computeLength);
-        }
-    }
-
-    template <typename ExactT>
-    __aicore__ inline void CompareInt32EqAligned(
-        AscendC::LocalTensor<uint8_t> destination,
-        AscendC::LocalTensor<int32_t> lhs,
-        AscendC::LocalTensor<int32_t> rhs,
-        uint32_t computeLength)
-    {
-        if constexpr (AscendC::IsSameType<ExactT, int32_t>::value) {
-            constexpr uint32_t MAX_DIRECT_REPEATS = 252;
-            constexpr uint32_t MAX_DIRECT_ELEMENTS =
-                MAX_DIRECT_REPEATS * INT32_MAX_REPEAT_ELEMENTS;
-            if (computeLength % INT32_DIRECT_COUNT_ELEMENTS == 0 &&
-                computeLength <= MAX_DIRECT_ELEMENTS) {
-                if ASCEND_IS_AIV {
-                    // VCMPV emits one packed predicate bit per INT32 element.
-                    // The Level-2 count API recomputes the repeat geometry and
-                    // its 252-repeat split on every fragment. All production
-                    // tiles covered here fit one legal instruction, so lower
-                    // that instruction directly just as MaxInt32Aligned does.
-                    const uint8_t repeatCount = static_cast<uint8_t>(
-                        computeLength / INT32_MAX_REPEAT_ELEMENTS);
-                    const uint64_t fullMask[2] = {
-                        static_cast<uint64_t>(-1),
-                        static_cast<uint64_t>(-1),
-                    };
-                    AscendC::BinaryRepeatParams repeatParams;
-                    AscendC::Compare(
-                        destination,
-                        lhs,
-                        rhs,
-                        AscendC::CMPMODE::EQ,
-                        fullMask,
-                        repeatCount,
-                        repeatParams);
-                }
-                return;
-            }
-            AscendC::Compare(
-                destination, lhs, rhs, AscendC::CMPMODE::EQ, computeLength);
         }
     }
 
