@@ -2094,7 +2094,9 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
     if constexpr (Policy::METADATA == MetadataKind::INNER_RUN) {
         if constexpr (Policy::PIPELINE != PipelineKind::NONE ||
                       ComparePolicy<T>::USE_COMPARE_SCALAR ||
-                      ComparePolicy<T>::USE_EXACT_INT32_VECTOR) {
+                      ComparePolicy<T>::USE_EXACT_INT32_VECTOR ||
+                      (Policy::IS_RESIDENT_REUSE &&
+                       ComparePolicy<T>::NEED_CAST)) {
             batchRows = tiling.batchRows;
         }
     }
@@ -2179,6 +2181,16 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
             tiling.otherRowStep != 0) {
             plan.otherBatchRows = batchRows;
         } else if (batchRows > 1 && tiling.otherRowStep == 0 && tiling.selfRowStep != 0) {
+            plan.selfBatchRows = batchRows;
+        }
+    }
+    if constexpr (
+        Policy::IS_RESIDENT_REUSE &&
+        Policy::PIPELINE == PipelineKind::NONE &&
+        ComparePolicy<T>::NEED_CAST) {
+        if constexpr (Policy::SIDE == OperandSide::SELF) {
+            plan.otherBatchRows = batchRows;
+        } else {
             plan.selfBatchRows = batchRows;
         }
     }

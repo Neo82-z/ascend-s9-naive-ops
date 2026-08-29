@@ -1859,11 +1859,68 @@ uint32_t ChoosePipelinedInnerRunBatchRows(const BroadcastTiling &tiling,
     return batchRows;
 }
 
+uint64_t EstimateNarrowResidentBatchUbBytes(
+    const BroadcastTiling &tiling, ge::DataType dataType, uint32_t batchRows)
+{
+    const uint32_t typeSize = TypeSize(dataType);
+    if (typeSize == 0 || batchRows == 0) {
+        return std::numeric_limits<uint64_t>::max();
+    }
+    const uint64_t inputRowBytes =
+        static_cast<uint64_t>(tiling.tileElements) * typeSize;
+    const uint64_t outputRowBytes =
+        AlignUp(tiling.tileElements, DATA_COPY_ALIGN_BYTES);
+    const uint64_t maskBytes = AlignUp(
+        CeilDiv(tiling.tileElements, 8), DATA_COPY_ALIGN_BYTES);
+    const uint64_t halfBytes =
+        static_cast<uint64_t>(tiling.tileElements) * sizeof(uint16_t);
+    const uint64_t castBytes = dataType == ge::DT_BF16
+        ? 2 * static_cast<uint64_t>(tiling.tileElements) * sizeof(float)
+        : 2 * halfBytes;
+    const uint64_t computeScratchBytes =
+        maskBytes + 2 * halfBytes + castBytes;
+    return inputRowBytes +
+        static_cast<uint64_t>(batchRows) *
+            (inputRowBytes + outputRowBytes) +
+        computeScratchBytes;
+}
+
+void ConfigureNarrowResidentRowBatch(
+    const TargetInfo &target, BroadcastTiling &tiling,
+    ge::DataType dataType, uint32_t blockDim)
+{
+    if ((dataType != ge::DT_BF16 && dataType != ge::DT_INT8) ||
+        blockDim == 0 || tiling.segmentCount != 1 ||
+        tiling.selfMode != INNER_RUN_CONTIGUOUS ||
+        tiling.otherMode != INNER_RUN_CONTIGUOUS) {
+        return;
+    }
+    const bool reuseSelf =
+        tiling.selfRowStep == 0 && tiling.otherRowStep >= tiling.runElements;
+    const bool reuseOther =
+        tiling.otherRowStep == 0 && tiling.selfRowStep >= tiling.runElements;
+    if (reuseSelf == reuseOther) {
+        return;
+    }
+    const uint64_t rowsPerCore = tiling.rowCount / blockDim;
+    uint32_t batchRows = static_cast<uint32_t>(std::min<uint64_t>(
+        std::min<uint64_t>(BATCH_ROWS, tiling.periodRows), rowsPerCore));
+    batchRows = std::max<uint32_t>(batchRows, 1);
+    const uint64_t usableUbBytes = UsableTpipeUbBytes(target.ubBytes);
+    while (batchRows > 1 &&
+           EstimateNarrowResidentBatchUbBytes(
+               tiling, dataType, batchRows) > usableUbBytes) {
+        --batchRows;
+    }
+    tiling.batchRows = batchRows;
+}
+
 uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
     ge::DataType dataType, uint32_t blockDim)
 {
     ConfigureScalarInnerRunOutputBatching(tiling, dataType);
     ConfigureInt32ReusedRowBatch(target, tiling, dataType, blockDim);
+    ConfigureNarrowResidentRowBatch(target, tiling, dataType, blockDim);
     if (ConfigureInt32CompactGather(target, tiling, dataType, blockDim)) {
         return KeyValue(HasAdjacentSelfPeriodReuse(tiling)
             ? BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_GATHER
