@@ -2081,8 +2081,10 @@ class Kernel {
         : Queues::OUTPUT_DEPTH;
     static constexpr bool USE_INT32_OUTPUT_SCRATCH_ALIAS =
         ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
-        Policy::IS_REUSED_SELF_SINGLE_BUFFER &&
-        !Policy::IS_RESIDENT_REUSE;
+        !Policy::IS_RESIDENT_REUSE &&
+        !Policy::IS_COMPACT_GATHER &&
+        (Policy::IS_REUSED_SELF_SINGLE_BUFFER ||
+         Policy::PIPELINE == PipelineKind::REUSED_SELF);
 
 
 public:
