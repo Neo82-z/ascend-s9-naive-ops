@@ -862,8 +862,7 @@ __aicore__ inline uint32_t ComputeAlignmentElements()
 // 对称路径折叠为同一个编译期实现，不在热循环增加运行时分支。
 template <typename T, uint32_t SelfQueueDepth, uint32_t OtherQueueDepth,
           bool PadSelfQueue = false,
-          bool UseSeparateSelfPhaseSpacer = false,
-          bool UsePostInputPhaseSpacer = false>
+          bool UseSeparateSelfPhaseSpacer = false>
 class InputTileIterator {
     struct LocalPair {
         AscendC::LocalTensor<T> self;
@@ -901,10 +900,6 @@ public:
         }
         if (plan.initializeOther) {
             pipe.InitBuffer(otherQueue, OtherQueueDepth, inputBytes * plan.otherBatchRows);
-        }
-        if constexpr (UsePostInputPhaseSpacer) {
-            constexpr uint32_t POST_INPUT_PHASE_SPACER_BYTES = 256;
-            pipe.InitBuffer(postInputPhasePadding, POST_INPUT_PHASE_SPACER_BYTES);
         }
     }
 
@@ -1329,7 +1324,6 @@ private:
     AscendC::TQue<AscendC::TPosition::VECIN, SelfQueueDepth> selfQueue;
     AscendC::TQue<AscendC::TPosition::VECIN, OtherQueueDepth> otherQueue;
     AscendC::TBuf<AscendC::TPosition::VECCALC> selfPhasePadding;
-    AscendC::TBuf<AscendC::TPosition::VECCALC> postInputPhasePadding;
     AscendC::GlobalTensor<T> selfGm;
     AscendC::GlobalTensor<T> otherGm;
     uint64_t selfElements = 0;
@@ -3697,10 +3691,7 @@ private:
          (Policy::IS_RESIDENT_REUSE &&
           Policy::PIPELINE == PipelineKind::REUSED_OTHER)),
         Policy::IS_RESIDENT_REUSE &&
-        Policy::PIPELINE == PipelineKind::REUSED_OTHER,
-        Policy::IS_RESIDENT_REUSE &&
-        Policy::PIPELINE == PipelineKind::REUSED_OTHER>
-        inputTransport;
+        Policy::PIPELINE == PipelineKind::REUSED_OTHER> inputTransport;
     CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER,
         Policy::IS_COMPACT_GATHER> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
