@@ -1308,8 +1308,8 @@ bool HasAdjacentSelfPeriodReuse(const BroadcastTiling &tiling)
         HasAdjacentPeriodReuse(tiling, true);
 }
 
-bool ShouldUseCrossOuterReuse(
-    const BroadcastTiling &tiling, ge::DataType dataType, uint32_t blockDim)
+bool ConfigureCrossOuterReuseMetadata(
+    BroadcastTiling &tiling, ge::DataType dataType, uint32_t blockDim)
 {
     if (dataType != ge::DT_INT32 || blockDim == 0 ||
         !USE_INT32_ROW_BATCH || !USE_INT32_MAX_EQ ||
@@ -1411,6 +1411,15 @@ bool ShouldUseCrossOuterReuse(
         return false;
     }
 
+    // MATERIALIZED_PERIOD owns these fields only under keys 14--17.  For the
+    // compile-time cross-outer keys they form a same-size, zero-copy geometry
+    // payload, avoiding a second rank scan and physical-policy evaluation on
+    // every AIV.
+    tiling.periodElements = outerCount;
+    tiling.repeatElements = uniquePeriodCount;
+    tiling.periodCount = reuseSelf
+        ? tiling.selfStride[crossAxis]
+        : tiling.otherStride[crossAxis];
     return true;
 }
 
@@ -2011,7 +2020,7 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
                 BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_SINGLE_BUFFER) ||
             plan.tilingKey == KeyValue(
                 BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_SINGLE_BUFFER);
-        if (hasCrossOuterBaseKey && ShouldUseCrossOuterReuse(
+        if (hasCrossOuterBaseKey && ConfigureCrossOuterReuseMetadata(
                 tiling, layout.dataType, plan.blockDim)) {
             plan.tilingKey = tiling.selfRowStep == 0
                 ? KeyValue(BroadcastKey::INNER_RUN_REUSED_SELF_CROSS_OUTER)

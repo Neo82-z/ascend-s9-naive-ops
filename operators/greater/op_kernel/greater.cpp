@@ -301,6 +301,23 @@ struct CrossOuterReusePlan {
     uint64_t outerOutputStride = 0;
 };
 
+template <bool Enabled>
+struct CrossOuterMetadata {};
+
+template <>
+struct CrossOuterMetadata<true> {
+    __aicore__ inline void Load(const BroadcastTiling &tiling)
+    {
+        plan.outerCount = tiling.periodElements;
+        plan.uniquePeriodCount = tiling.repeatElements;
+        plan.reusedOuterStride = tiling.periodCount;
+        plan.outerOutputStride =
+            tiling.periodRows * tiling.repeatElements * tiling.runElements;
+    }
+
+    CrossOuterReusePlan plan;
+};
+
 struct ScalarBatchWork {
     uint64_t scalarOffset;
     uint64_t outputOffset;
@@ -2102,6 +2119,9 @@ public:
         if constexpr (Policy::METADATA == MetadataKind::MATERIALIZED_PERIOD) {
             materializedPeriodMetadata.Load(tiling);
         }
+        if constexpr (Policy::IS_CROSS_OUTER_REUSE) {
+            crossOuterMetadata.Load(tiling);
+        }
     }
 
     __aicore__ inline void Run()
@@ -2112,19 +2132,8 @@ public:
         if constexpr (Policy::IS_COMPACT_GATHER) {
             ProcessCompactGatherInnerRun();
         } else if constexpr (Policy::IS_CROSS_OUTER_REUSE) {
-            if constexpr (
-                ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
-                USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST) {
-                CrossOuterReusePlan crossOuterPlan{};
-                if (BuildCrossOuterReusePlan<Policy::SIDE>(
-                        crossOuterPlan)) {
-                    ProcessCrossOuterReusedPeriods<Policy::SIDE>(
-                        crossOuterPlan);
-                    return;
-                }
-            }
-            this->template ProcessResidentReusedInnerRunPeriods<
-                Policy::SIDE>();
+            ProcessCrossOuterReusedPeriods<Policy::SIDE>(
+                crossOuterMetadata.plan);
         } else if constexpr (Policy::IS_RESIDENT_REUSE) {
             this->template ProcessResidentReusedInnerRunPeriods<
                 Policy::SIDE>();
@@ -2518,142 +2527,6 @@ public:
             }
             current = next;
         }
-    }
-
-    template <OperandSide ReusedSide>
-    __aicore__ inline bool BuildCrossOuterReusePlan(
-        CrossOuterReusePlan &plan) const
-    {
-        if (innerRunMetadata.segmentCount != 1 ||
-            innerRunMetadata.batchRows < 2 ||
-            innerRunMetadata.periodAxis == 0 ||
-            innerRunMetadata.periodAxis >= broadcastMetadata.rank) {
-            return false;
-        }
-
-        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
-        uint32_t crossAxis = MAX_BROADCAST_DIMS;
-        for (uint32_t dimension = 0;
-             dimension < innerRunMetadata.periodAxis;
-             ++dimension) {
-            if (broadcastMetadata.outputShape[dimension] <= 1) {
-                continue;
-            }
-            const uint64_t reusedStride =
-                SelectOperandValue<ReusedSide>(
-                    broadcastMetadata.selfStride[dimension],
-                    broadcastMetadata.otherStride[dimension]);
-            const uint64_t changingStride =
-                SelectOperandValue<ChangingSide>(
-                    broadcastMetadata.selfStride[dimension],
-                    broadcastMetadata.otherStride[dimension]);
-            if (reusedStride != 0 && changingStride == 0) {
-                if (crossAxis != MAX_BROADCAST_DIMS) {
-                    return false;
-                }
-                crossAxis = dimension;
-            }
-        }
-        if (crossAxis == MAX_BROADCAST_DIMS) {
-            return false;
-        }
-
-        // Keep the first implementation to one outer Cartesian axis.  All
-        // dimensions before it must be degenerate, while the reused operand
-        // must stay invariant throughout the inner period grid.
-        for (uint32_t dimension = 0; dimension < crossAxis; ++dimension) {
-            if (broadcastMetadata.outputShape[dimension] > 1) {
-                return false;
-            }
-        }
-        for (uint32_t dimension = crossAxis + 1;
-             dimension < innerRunMetadata.periodAxis;
-             ++dimension) {
-            if (broadcastMetadata.outputShape[dimension] <= 1) {
-                continue;
-            }
-            const uint64_t reusedStride =
-                SelectOperandValue<ReusedSide>(
-                    broadcastMetadata.selfStride[dimension],
-                    broadcastMetadata.otherStride[dimension]);
-            if (reusedStride != 0) {
-                return false;
-            }
-        }
-
-        const uint64_t outerCount =
-            broadcastMetadata.outputShape[crossAxis];
-        if (outerCount < 2 || innerRunMetadata.rowCount % outerCount != 0) {
-            return false;
-        }
-        const uint64_t rowsPerOuter =
-            innerRunMetadata.rowCount / outerCount;
-        if (rowsPerOuter % innerRunMetadata.periodRows != 0) {
-            return false;
-        }
-        const uint64_t uniquePeriodCount =
-            rowsPerOuter / innerRunMetadata.periodRows;
-        if (uniquePeriodCount <
-            static_cast<uint64_t>(AscendC::GetBlockNum())) {
-            return false;
-        }
-
-        // Loop interchange removes (outerCount - 1) copies of the changing
-        // rows, but adds one reused-row load for every outer coordinate and
-        // batch.  Require at least 25% net physical-block reduction before
-        // changing the established executor.  This intentionally ignores the
-        // baseline resident-row loads, so the admission test is conservative.
-        const uint64_t batchesPerPeriod =
-            (innerRunMetadata.periodRows +
-                innerRunMetadata.batchRows - 1) /
-            innerRunMetadata.batchRows;
-        if (batchesPerPeriod > CROSS_OUTER_MAX_BATCHES_PER_PERIOD) {
-            return false;
-        }
-        const uint64_t tailBatchRows =
-            innerRunMetadata.periodRows -
-            (batchesPerPeriod - 1) * innerRunMetadata.batchRows;
-        const uint64_t fullBatchRows = batchesPerPeriod == 1
-            ? tailBatchRows
-            : innerRunMetadata.batchRows;
-        const uint64_t minimumBatchRows =
-            fullBatchRows < tailBatchRows ? fullBatchRows : tailBatchRows;
-
-        // A source-level 2D copy still consists of row blocks. Admit loop
-        // interchange only when even the shortest physical batch reaches the
-        // measured bandwidth knee and every compute rectangle stays on the
-        // direct INT32 repeat lowering. B1 crossover evidence: 448/512 win by
-        // 21--28%; 100 is below 16 KiB, 576 misses the 128-element count
-        // boundary, and 640+ require at least three batches.
-        if (minimumBatchRows * innerRunMetadata.runElements * sizeof(T) <
-                CROSS_OUTER_MIN_DMA_BYTES ||
-            (fullBatchRows * tileElements) %
-                INT32_DIRECT_COUNT_ELEMENTS != 0 ||
-            (tailBatchRows * tileElements) %
-                INT32_DIRECT_COUNT_ELEMENTS != 0) {
-            return false;
-        }
-
-        const uint64_t baselineChangingBlocks =
-            outerCount * innerRunMetadata.periodRows;
-        const uint64_t removedChangingBlocks =
-            (outerCount - 1) * innerRunMetadata.periodRows;
-        const uint64_t addedReusedBlocks =
-            outerCount * batchesPerPeriod;
-        if (removedChangingBlocks <= addedReusedBlocks ||
-            removedChangingBlocks - addedReusedBlocks <
-                baselineChangingBlocks / 4) {
-            return false;
-        }
-
-        plan.outerCount = outerCount;
-        plan.uniquePeriodCount = uniquePeriodCount;
-        plan.reusedOuterStride = SelectOperandValue<ReusedSide>(
-            broadcastMetadata.selfStride[crossAxis],
-            broadcastMetadata.otherStride[crossAxis]);
-        plan.outerOutputStride =
-            rowsPerOuter * innerRunMetadata.runElements;
-        return plan.reusedOuterStride != 0;
     }
 
     template <OperandSide ReusedSide>
@@ -3684,6 +3557,7 @@ private:
     uint64_t coreLength = 0;
     uint32_t tileElements = 0;
     uint32_t compactGatherIndexCount = 0;
+    CrossOuterMetadata<Policy::IS_CROSS_OUTER_REUSE> crossOuterMetadata;
     BroadcastMetadata broadcastMetadata;
     InnerRunMetadata innerRunMetadata;
     MaterializedPeriodMetadata materializedPeriodMetadata;
