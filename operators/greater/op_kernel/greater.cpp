@@ -861,7 +861,8 @@ __aicore__ inline uint32_t ComputeAlignmentElements()
 // MTE2 owner：唯一持有两侧 VECIN queue 和输入 GM。OperandSide 把左右
 // 对称路径折叠为同一个编译期实现，不在热循环增加运行时分支。
 template <typename T, uint32_t SelfQueueDepth, uint32_t OtherQueueDepth,
-          bool PadSelfQueue = false>
+          bool PadSelfQueue = false,
+          bool UseSeparateSelfPhaseSpacer = false>
 class InputTileIterator {
     struct LocalPair {
         AscendC::LocalTensor<T> self;
@@ -890,8 +891,10 @@ public:
             pipe.InitBuffer(
                 selfQueue,
                 SelfQueueDepth,
-                inputBytes * plan.selfBatchRows);
-            if constexpr (PadSelfQueue) {
+                inputBytes * plan.selfBatchRows +
+                    (PadSelfQueue && !UseSeparateSelfPhaseSpacer
+                        ? SELF_BANK_PADDING_BYTES : 0));
+            if constexpr (UseSeparateSelfPhaseSpacer) {
                 pipe.InitBuffer(selfPhasePadding, SELF_BANK_PADDING_BYTES);
             }
         }
@@ -3686,7 +3689,9 @@ private:
         Policy::SIDE == OperandSide::OTHER &&
         (Policy::IS_CROSS_OUTER_REUSE ||
          (Policy::IS_RESIDENT_REUSE &&
-          Policy::PIPELINE == PipelineKind::REUSED_OTHER))> inputTransport;
+          Policy::PIPELINE == PipelineKind::REUSED_OTHER)),
+        Policy::IS_RESIDENT_REUSE &&
+        Policy::PIPELINE == PipelineKind::REUSED_OTHER> inputTransport;
     CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER,
         Policy::IS_COMPACT_GATHER> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
