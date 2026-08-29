@@ -1116,6 +1116,8 @@ uint64_t EstimateInnerRunDoubleBufferUbBytes(const BroadcastTiling &tiling,
         maskBytes + 2 * selectBytes;
 }
 
+bool HasAdjacentPeriodReuse(const BroadcastTiling &tiling, bool reuseSelf);
+
 uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const BroadcastTiling &tiling, uint32_t batchRows)
 {
     if (USE_INT32_UB_BROADCAST) {
@@ -1141,6 +1143,19 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const BroadcastTiling &tiling,
             CeilDiv(flatElements, 8), DATA_COPY_ALIGN_BYTES);
         const uint64_t flatHalfBytes =
             flatElements * sizeof(uint16_t);
+        const bool reuseSelf =
+            tiling.selfRowStep == 0 && tiling.otherRowStep != 0;
+        const bool aliasOutputScratch =
+            reuseSelf && !HasAdjacentPeriodReuse(tiling, true);
+        constexpr uint64_t UB_BANK_CYCLE_BYTES =
+            48U * DATA_COPY_ALIGN_BYTES;
+        const uint64_t legacyScratchPhase =
+            (flatOutputBytes + flatMaskBytes) % UB_BANK_CYCLE_BYTES;
+        const uint64_t outputStorageBytes =
+            !aliasOutputScratch
+            ? flatOutputBytes
+            : tiling.tileElements >= INT32_BASE_TILE_CANDIDATE
+            ? legacyScratchPhase : 0;
         const uint64_t rowStrideBlocks =
             static_cast<uint64_t>(tiling.tileElements) * sizeof(int32_t) /
             DATA_COPY_ALIGN_BYTES;
@@ -1156,11 +1171,10 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const BroadcastTiling &tiling,
             ? flatInputBytes
             : 0;
         const uint64_t specializedSelectOneBytes =
-            tiling.selfRowStep == 0 && tiling.otherRowStep != 0
-            ? DATA_COPY_ALIGN_BYTES
+            reuseSelf ? DATA_COPY_ALIGN_BYTES
             : 0;
         return reusedRowBytes + 2 * flatInputBytes +
-            materializedReusedBytes + flatOutputBytes + flatMaskBytes +
+            materializedReusedBytes + outputStorageBytes + flatMaskBytes +
             flatHalfBytes + specializedSelectOneBytes;
     }
 
