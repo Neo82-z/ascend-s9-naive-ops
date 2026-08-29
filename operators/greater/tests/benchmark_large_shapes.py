@@ -150,41 +150,41 @@ CASES = {
             (2024, 30, 100),
             "inner-run(both-contiguous)",
         ),
-        # One complete period per AIV keeps this geometry on key9 even when
-        # the key10/11 cross-period pipeline is enabled.  It isolates the
-        # single-buffer reused-row executor from routing changes.
+        # Current production routing selects compact gather key21 for these
+        # one-period-per-AIV short-run shapes. Keep them as explicit route
+        # controls rather than relying on their historical key9 identity.
         BenchmarkCase(
             "middle-axis-40x30x100",
             (40, 30, 100),
             (40, 1, 100),
-            "inner-run(reused-other,key9-one-period-per-core)",
+            "inner-run(reused-other,key21-compact-gather)",
         ),
         BenchmarkCase(
             "reverse-middle-axis-40x30x100",
             (40, 1, 100),
             (40, 30, 100),
-            "inner-run(reused-self,key9-one-period-per-core)",
+            "inner-run(reused-self,key21-compact-gather)",
         ),
-        # Orthogonal non-9A reused-self probes: long inner run, small period,
-        # and a multi-segment run. One period per AIV suppresses pipeline
-        # routing so physical-layout experiments remain on the key9 executor.
+        # Route census for the former non-9A key9 space. Production selects
+        # key20 for long/multi-segment reused-self work and key21 for the
+        # small-period compact case.
         BenchmarkCase(
             "reverse-middle-axis-40x30x320",
             (40, 1, 320),
             (40, 30, 320),
-            "inner-run(reused-self,key9-non9a-long-run)",
+            "inner-run(reused-self,key20-long-run)",
         ),
         BenchmarkCase(
             "reverse-middle-axis-40x4x100",
             (40, 1, 100),
             (40, 4, 100),
-            "inner-run(reused-self,key9-non9a-small-period)",
+            "inner-run(reused-self,key21-small-period)",
         ),
         BenchmarkCase(
             "reverse-middle-axis-40x30x16000",
             (40, 1, 16000),
             (40, 30, 16000),
-            "inner-run(reused-self,key9-non9a-multisegment)",
+            "inner-run(reused-self,key20-multisegment)",
         ),
         # CANN 8.5 Broadcast<T,2,0> requires the compact inner span to be
         # 32-byte aligned.  repeat=96 is legal for both FP16 and FP32 and is
