@@ -2112,6 +2112,9 @@ public:
         // 执行计划，不再识别 tiling key。InitBuffer 顺序保持
         // self -> other -> output -> Vector scratch。
         inputTransport.Init(pipe, self, other, tiling, resourcePlan);
+        if constexpr (USE_INT32_OUTPUT_SCRATCH_ALIAS) {
+            pipe.InitBuffer(outputPhaseSpacer, 256U);
+        }
         outputTransport.Init(pipe, output, tiling, resourcePlan);
 
         // Vector 临时区由不依赖 pipeline queue depth 的组件统一管理；
@@ -3718,6 +3721,8 @@ private:
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     CompactGatherIndex<Policy::IS_COMPACT_GATHER> gatherIndex;
     OutputEpilogue<OUTPUT_QUEUE_DEPTH, USE_INT32_OUTPUT_SCRATCH_ALIAS> outputTransport;
+    AscendC::TBuf<AscendC::TPosition::VECCALC>
+        outputPhaseSpacer;
     AscendC::TBuf<AscendC::TPosition::VECCALC>
         materializedPeriodBuffer;
     uint64_t blockOffset = 0;
