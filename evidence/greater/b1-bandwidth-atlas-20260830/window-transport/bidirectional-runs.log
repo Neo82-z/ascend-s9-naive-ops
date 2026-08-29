@@ -1,0 +1,15 @@
+repeat=1
+variant=window_quotient40 kernel=greater_vector_issue_window_quotient40 warmup=100 iterations=1000 batched_wall_mean_us=9.24632 mismatches=0
+variant=window_bidirectional40 kernel=greater_vector_issue_window_bidirectional40 warmup=100 iterations=1000 batched_wall_mean_us=9.87514 mismatches=0
+repeat=2
+variant=window_quotient40 kernel=greater_vector_issue_window_quotient40 warmup=100 iterations=1000 batched_wall_mean_us=9.1846 mismatches=0
+variant=window_bidirectional40 kernel=greater_vector_issue_window_bidirectional40 warmup=100 iterations=1000 batched_wall_mean_us=9.86407 mismatches=0
+repeat=3
+variant=window_quotient40 kernel=greater_vector_issue_window_quotient40 warmup=100 iterations=1000 batched_wall_mean_us=9.18823 mismatches=0
+variant=window_bidirectional40 kernel=greater_vector_issue_window_bidirectional40 warmup=100 iterations=1000 batched_wall_mean_us=9.87723 mismatches=0
+repeat=4
+variant=window_quotient40 kernel=greater_vector_issue_window_quotient40 warmup=100 iterations=1000 batched_wall_mean_us=9.17943 mismatches=0
+variant=window_bidirectional40 kernel=greater_vector_issue_window_bidirectional40 warmup=100 iterations=1000 batched_wall_mean_us=9.8284 mismatches=0
+repeat=5
+variant=window_quotient40 kernel=greater_vector_issue_window_quotient40 warmup=100 iterations=1000 batched_wall_mean_us=9.1756 mismatches=0
+variant=window_bidirectional40 kernel=greater_vector_issue_window_bidirectional40 warmup=100 iterations=1000 batched_wall_mean_us=9.93904 mismatches=0

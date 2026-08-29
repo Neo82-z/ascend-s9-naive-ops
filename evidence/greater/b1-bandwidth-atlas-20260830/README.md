@@ -99,3 +99,44 @@ cross-outer GM domains.
 
 The request and collision CSV files under `physical-census/` retain the full
 per-core evidence used for this decision.
+
+## Hardware 512-byte window experiment
+
+The transport-only probe holds GM bytes, working set, UB allocation, queue
+depth, SELF lifetime, and request count fixed for the three 32-AIV variants.
+Only the per-core order of 64 packed 12,000-byte MTE2 requests changes:
+
+| variant | blockDim | wall median (us) | profiled Task (us) | MTE2 mean (us) | active BW (GB/s) |
+|---|---:|---:|---:|---:|---:|
+| quotient40 | 40 | 9.1846 | 10.54 | 7.5911 | 76.42 |
+| bidirectional40 | 40 | 9.8751 | 11.22 | 8.4687 | 68.45 |
+| round_robin40 | 40 | 37.2629 | 39.90 | 33.5660 | 17.79 |
+| domain_same | 32 | 30.1628 | 36.42 | 32.6451 | 22.14 |
+| stagger1 | 32 | 12.2168 | 18.46 | 15.4556 | 46.75 |
+| colour2 | 32 | 10.0826 | 10.74 | 8.1668 | 88.55 |
+
+`domain_same` makes all 32 AIVs read the same changing address at each
+request order. `stagger1` gives every AIV a distinct start but leaves adjacent
+12,000-byte regions sharing their boundary window. `colour2` spaces starts by
+24,000 bytes and removes that boundary sharing. Moving from same-address to
+colour2 reduces wall time by 66.6% and raises active MTE2 bandwidth by 4.0x.
+The physical 512-byte collision mechanism is therefore real and large.
+
+It does not follow that production should change its partition. The current
+40-AIV quotient schedule is still 8.9% faster than the conflict-free 32-AIV
+upper bound. Two 40-AIV attempts preserve total changing bytes:
+
+- round-robin removes changing-address collision but reloads the 400-byte
+  SELF row roughly 1,280 rather than 71 times; fixed MTE/queue cost dominates;
+- reversing every even core preserves the number of SELF loads and reduces
+  the static collision score from 10,041 to 6,024, but reverse streaming drops
+  active bandwidth from 76.42 to 68.45 GB/s.
+
+Neither schedule passes the 10% transport admission gate. No production
+Greater source is changed. Global key21/key22 reordering is stopped here; the
+next scheduled experiment is the Case5 transport-only roofline.
+
+Five wall-time repetitions and the raw per-core PipeUtilization rows are in
+`window-transport/`. The kernels intentionally have no semantic output; the
+probe validates transport execution through non-zero MTE2 counters, not a
+Greater correctness oracle.

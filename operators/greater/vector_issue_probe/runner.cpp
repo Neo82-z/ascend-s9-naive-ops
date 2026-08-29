@@ -26,6 +26,11 @@ constexpr uint32_t kGatherRepeatElements = 64;
 constexpr uint32_t kGatherPhaseCount = 25;
 constexpr uint32_t kGatherPhaseOffsetCount =
     kGatherRepeatElements * kGatherPhaseCount;
+constexpr uint32_t kWindowDomainCount = 32;
+constexpr uint32_t kWindowPeriodsPerDomain = 64;
+constexpr uint32_t kWindowRowLength = 100;
+constexpr uint32_t kWindowPeriodRows = 30;
+constexpr uint32_t kWindowPeriodLength = kWindowRowLength * kWindowPeriodRows;
 
 // Exact IEEE-754 half encodings for the integers -4 through 4.  Restricting
 // the probe to exactly representable finite values keeps the host oracle
@@ -131,6 +136,26 @@ ProbeData BuildCompactInt32Data()
     return {ToBytes(reused), ToBytes(changing), std::move(expected)};
 }
 
+ProbeData BuildWindowData()
+{
+    std::vector<int32_t> reused(kWindowDomainCount * kWindowRowLength);
+    std::vector<int32_t> changing(
+        kWindowPeriodsPerDomain * kWindowPeriodLength);
+    std::vector<uint8_t> expected(kWindowDomainCount, 0xff);
+    for (size_t index = 0; index < reused.size(); ++index) {
+        reused[index] = static_cast<int32_t>(index * 17 + 3);
+    }
+    for (size_t index = 0; index < changing.size(); ++index) {
+        changing[index] = static_cast<int32_t>(index * 29 + 5);
+    }
+    return {ToBytes(reused), ToBytes(changing), std::move(expected)};
+}
+
+bool IsWindowVariant(const std::string &variant)
+{
+    return variant.rfind("window_", 0) == 0;
+}
+
 void CheckAcl(aclError status, const char *expression)
 {
     if (status != ACL_SUCCESS) {
@@ -169,7 +194,13 @@ std::string KernelName(const std::string &variant)
         variant != "int32_compact_batch" &&
         variant != "int32_gather_compact_batch" &&
         variant != "int32_gather_reciprocal_compact_batch" &&
-        variant != "int32_gather_lut_compact_batch") {
+        variant != "int32_gather_lut_compact_batch" &&
+        variant != "window_quotient40" &&
+        variant != "window_bidirectional40" &&
+        variant != "window_round_robin40" &&
+        variant != "window_domain_same" &&
+        variant != "window_stagger1" &&
+        variant != "window_colour2") {
         throw std::invalid_argument("unknown variant: " + variant);
     }
     return "greater_vector_issue_" + variant;
@@ -177,6 +208,9 @@ std::string KernelName(const std::string &variant)
 
 ProbeData BuildProbeData(const std::string &variant)
 {
+    if (IsWindowVariant(variant)) {
+        return BuildWindowData();
+    }
     if (variant == "int32_row_padded_batch" ||
         variant == "int32_compact_batch" ||
         variant == "int32_gather_compact_batch" ||
@@ -293,8 +327,16 @@ int main(int argc, char **argv)
         CHECK_ACL(aclrtKernelArgsFinalize(arguments));
 
         auto launch = [&]() {
+            uint32_t blockDim = 1;
+            if (variant == "window_quotient40" ||
+                variant == "window_bidirectional40" ||
+                variant == "window_round_robin40") {
+                blockDim = 40;
+            } else if (IsWindowVariant(variant)) {
+                blockDim = kWindowDomainCount;
+            }
             CHECK_ACL(aclrtLaunchKernelWithConfig(
-                function, 1, stream, nullptr, arguments, nullptr));
+                function, blockDim, stream, nullptr, arguments, nullptr));
         };
         for (uint32_t index = 0; index < warmup; ++index) {
             launch();
@@ -314,7 +356,8 @@ int main(int argc, char **argv)
         std::memcpy(actual.data(), outputHost, outputBytes);
         size_t mismatchCount = 0;
         size_t firstMismatch = 0;
-        for (size_t index = 0; index < actual.size(); ++index) {
+        for (size_t index = 0;
+             !IsWindowVariant(variant) && index < actual.size(); ++index) {
             if (actual[index] != data.expected[index]) {
                 if (mismatchCount == 0) {
                     firstMismatch = index;

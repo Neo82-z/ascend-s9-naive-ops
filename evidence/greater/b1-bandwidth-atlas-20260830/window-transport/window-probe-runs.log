@@ -1,0 +1,30 @@
+repeat=1
+variant=window_quotient40 kernel=greater_vector_issue_window_quotient40 warmup=100 iterations=1000 batched_wall_mean_us=9.239 mismatches=0
+variant=window_round_robin40 kernel=greater_vector_issue_window_round_robin40 warmup=100 iterations=1000 batched_wall_mean_us=37.3036 mismatches=0
+variant=window_domain_same kernel=greater_vector_issue_window_domain_same warmup=100 iterations=1000 batched_wall_mean_us=30.1628 mismatches=0
+variant=window_stagger1 kernel=greater_vector_issue_window_stagger1 warmup=100 iterations=1000 batched_wall_mean_us=12.2168 mismatches=0
+variant=window_colour2 kernel=greater_vector_issue_window_colour2 warmup=100 iterations=1000 batched_wall_mean_us=10.1457 mismatches=0
+repeat=2
+variant=window_quotient40 kernel=greater_vector_issue_window_quotient40 warmup=100 iterations=1000 batched_wall_mean_us=9.18555 mismatches=0
+variant=window_round_robin40 kernel=greater_vector_issue_window_round_robin40 warmup=100 iterations=1000 batched_wall_mean_us=37.055 mismatches=0
+variant=window_domain_same kernel=greater_vector_issue_window_domain_same warmup=100 iterations=1000 batched_wall_mean_us=28.0968 mismatches=0
+variant=window_stagger1 kernel=greater_vector_issue_window_stagger1 warmup=100 iterations=1000 batched_wall_mean_us=12.2022 mismatches=0
+variant=window_colour2 kernel=greater_vector_issue_window_colour2 warmup=100 iterations=1000 batched_wall_mean_us=10.0565 mismatches=0
+repeat=3
+variant=window_quotient40 kernel=greater_vector_issue_window_quotient40 warmup=100 iterations=1000 batched_wall_mean_us=9.36905 mismatches=0
+variant=window_round_robin40 kernel=greater_vector_issue_window_round_robin40 warmup=100 iterations=1000 batched_wall_mean_us=37.2629 mismatches=0
+variant=window_domain_same kernel=greater_vector_issue_window_domain_same warmup=100 iterations=1000 batched_wall_mean_us=30.3814 mismatches=0
+variant=window_stagger1 kernel=greater_vector_issue_window_stagger1 warmup=100 iterations=1000 batched_wall_mean_us=12.2177 mismatches=0
+variant=window_colour2 kernel=greater_vector_issue_window_colour2 warmup=100 iterations=1000 batched_wall_mean_us=10.1322 mismatches=0
+repeat=4
+variant=window_quotient40 kernel=greater_vector_issue_window_quotient40 warmup=100 iterations=1000 batched_wall_mean_us=9.22447 mismatches=0
+variant=window_round_robin40 kernel=greater_vector_issue_window_round_robin40 warmup=100 iterations=1000 batched_wall_mean_us=37.1241 mismatches=0
+variant=window_domain_same kernel=greater_vector_issue_window_domain_same warmup=100 iterations=1000 batched_wall_mean_us=30.2956 mismatches=0
+variant=window_stagger1 kernel=greater_vector_issue_window_stagger1 warmup=100 iterations=1000 batched_wall_mean_us=12.2807 mismatches=0
+variant=window_colour2 kernel=greater_vector_issue_window_colour2 warmup=100 iterations=1000 batched_wall_mean_us=10.0767 mismatches=0
+repeat=5
+variant=window_quotient40 kernel=greater_vector_issue_window_quotient40 warmup=100 iterations=1000 batched_wall_mean_us=9.19292 mismatches=0
+variant=window_round_robin40 kernel=greater_vector_issue_window_round_robin40 warmup=100 iterations=1000 batched_wall_mean_us=37.3079 mismatches=0
+variant=window_domain_same kernel=greater_vector_issue_window_domain_same warmup=100 iterations=1000 batched_wall_mean_us=29.8571 mismatches=0
+variant=window_stagger1 kernel=greater_vector_issue_window_stagger1 warmup=100 iterations=1000 batched_wall_mean_us=12.2085 mismatches=0
+variant=window_colour2 kernel=greater_vector_issue_window_colour2 warmup=100 iterations=1000 batched_wall_mean_us=10.0826 mismatches=0

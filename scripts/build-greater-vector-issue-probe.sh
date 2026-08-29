@@ -73,6 +73,12 @@ variants=(
   int32_gather_compact_batch
   int32_gather_reciprocal_compact_batch
   int32_gather_lut_compact_batch
+  window_quotient40
+  window_bidirectional40
+  window_round_robin40
+  window_domain_same
+  window_stagger1
+  window_colour2
 )
 for variant in "${variants[@]}"; do
   target="greater_vector_issue_${variant}"

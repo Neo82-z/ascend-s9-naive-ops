@@ -1,0 +1,7 @@
+variant,block_dim,wall_median_us,profile_task_us,aiv_mte2_mean_us,aiv_mte2_max_us,aiv_mte2_active_bw_mean_gbs,decision
+quotient40,40,9.18460,10.54000,7.591054,8.937297,76.417088,production_transport_baseline
+bidirectional40,40,9.87514,11.22000,8.468716,9.784325,68.447065,reject_reverse_streaming_regression
+round_robin40,40,37.26290,39.90000,33.566014,38.479458,17.790359,reject_self_reload_fixed_cost
+domain_same,32,30.16280,36.419998,32.645118,34.583782,22.137374,same_address_worst_case
+stagger1,32,12.21680,18.459999,15.455625,16.768108,46.754915,adjacent_window_control
+colour2,32,10.08260,10.740000,8.166807,9.420000,88.547715,conflict_free_upper_bound

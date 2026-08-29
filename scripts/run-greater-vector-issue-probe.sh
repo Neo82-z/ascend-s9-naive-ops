@@ -12,7 +12,7 @@ output_root=""
 suite="all"
 
 usage() {
-  echo "usage: $0 [--build-dir PATH] [--soc-version SOC] [--suite all|compact-batch] [--trace] [--warmup N] [--iterations N] [--output-dir PATH]" >&2
+  echo "usage: $0 [--build-dir PATH] [--soc-version SOC] [--suite all|compact-batch|window] [--trace] [--warmup N] [--iterations N] [--output-dir PATH]" >&2
 }
 
 while [[ $# -gt 0 ]]; do
@@ -36,7 +36,7 @@ if [[ ! "${warmup}" =~ ^[0-9]+$ || ! "${iterations}" =~ ^[1-9][0-9]*$ ]]; then
   usage
   exit 2
 fi
-if [[ "${suite}" != "all" && "${suite}" != "compact-batch" ]]; then
+if [[ "${suite}" != "all" && "${suite}" != "compact-batch" && "${suite}" != "window" ]]; then
   usage
   exit 2
 fi
@@ -56,6 +56,15 @@ if [[ "${suite}" == "compact-batch" ]]; then
     int32_gather_reciprocal_compact_batch
     int32_gather_lut_compact_batch
   )
+elif [[ "${suite}" == "window" ]]; then
+  variants=(
+    window_quotient40
+    window_bidirectional40
+    window_round_robin40
+    window_domain_same
+    window_stagger1
+    window_colour2
+  )
 else
   variants=(
     row_loop
@@ -69,6 +78,12 @@ else
     int32_gather_compact_batch
     int32_gather_reciprocal_compact_batch
     int32_gather_lut_compact_batch
+    window_quotient40
+    window_bidirectional40
+    window_round_robin40
+    window_domain_same
+    window_stagger1
+    window_colour2
   )
 fi
 for variant in "${variants[@]}"; do

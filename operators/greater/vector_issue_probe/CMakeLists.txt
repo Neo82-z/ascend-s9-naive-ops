@@ -43,6 +43,12 @@ set(
   int32_gather_compact_batch
   int32_gather_reciprocal_compact_batch
   int32_gather_lut_compact_batch
+  window_quotient40
+  window_bidirectional40
+  window_round_robin40
+  window_domain_same
+  window_stagger1
+  window_colour2
 )
 foreach(probe_variant IN LISTS vector_issue_variants)
   set(probe_target "greater_vector_issue_${probe_variant}")
