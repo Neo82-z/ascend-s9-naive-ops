@@ -3681,7 +3681,8 @@ private:
     // 分别由三个拥有自身资源的组件管理。
     AscendC::TPipe pipe;
     InputTileIterator<T, Queues::SELF_DEPTH, Queues::OTHER_DEPTH,
-        Policy::IS_CROSS_OUTER_REUSE> inputTransport;
+        Policy::IS_CROSS_OUTER_REUSE &&
+        Policy::SIDE == OperandSide::OTHER> inputTransport;
     CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER,
         Policy::IS_COMPACT_GATHER> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
