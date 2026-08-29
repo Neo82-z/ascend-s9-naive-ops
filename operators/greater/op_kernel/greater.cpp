@@ -712,7 +712,7 @@ __aicore__ inline uint32_t AlignUp(uint32_t value, uint32_t alignment);
 
 // MTE3 owner：唯一持有 VECOUT queue 和输出 GM。Kernel 只决定何时写出，
 // 这里统一维护 DeQue -> DMA -> FreeTensor 的生命周期。
-template <uint32_t QueueDepth, bool AliasInt32Scratch = false>
+template <uint32_t QueueDepth>
 class OutputEpilogue {
 public:
     __aicore__ inline void Init(
@@ -723,10 +723,8 @@ public:
     {
         this->tileElements = tiling.tileElements;
         outputGm.SetGlobalBuffer((__gm__ uint8_t *)output, tiling.totalElements);
-        const uint32_t outputElementBytes =
-            AliasInt32Scratch ? sizeof(int32_t) : sizeof(uint8_t);
-        const uint32_t outputBytes = AlignUp(
-            tiling.tileElements * outputElementBytes, UB_ALIGN_BYTES);
+        const uint32_t outputBytes =
+            AlignUp(tiling.tileElements, UB_ALIGN_BYTES);
         pipe.InitBuffer(outputQueue, QueueDepth, outputBytes * plan.outputBatchRows);
     }
 
@@ -1467,7 +1465,7 @@ private:
 // Vector owner：管理 Compare/Cast/Select 的全部 TBuf，并封装五 dtype 的
 // 数值语义。它不做 GM 寻址，也不拥有输入或输出 queue。
 template <typename T, bool ReloadInt32SelectOne = false,
-    bool InPlaceInt32Max = false, bool AliasInt32ScratchToOutput = false>
+    bool InPlaceInt32Max = false>
 class CompareCompute {
     using Policy = ComparePolicy<T>;
     using ComputeType = typename Policy::ComputeType;
@@ -1504,7 +1502,7 @@ public:
             const uint32_t int32Bytes = computeElements * sizeof(int32_t);
             const uint32_t halfBytes = computeElements * sizeof(half);
             if constexpr (USE_INT32_MAX_EQ) {
-                if constexpr (!InPlaceInt32Max && !AliasInt32ScratchToOutput) {
+                if constexpr (!InPlaceInt32Max) {
                     pipe.InitBuffer(int32Scratch0Buffer, int32Bytes);
                 }
                 pipe.InitBuffer(int32ZeroHalfBuffer, halfBytes);
@@ -1570,12 +1568,8 @@ public:
         uint32_t rowCount,
         uint32_t rowLength)
     {
-        AscendC::LocalTensor<int32_t> extreme;
-        if constexpr (AliasInt32ScratchToOutput) {
-            extreme = outputLocal.template ReinterpretCast<int32_t>();
-        } else {
-            extreme = int32Scratch0Buffer.Get<int32_t>();
-        }
+        AscendC::LocalTensor<int32_t> extreme =
+            int32Scratch0Buffer.Get<int32_t>();
         const uint32_t rowStrideBlocks =
             rowLength * static_cast<uint32_t>(sizeof(int32_t)) /
             UB_ALIGN_BYTES;
@@ -1645,17 +1639,9 @@ public:
             changing,
             AscendC::CMPMODE::EQ,
             computeLength);
-        if constexpr (AliasInt32ScratchToOutput) {
-            MaterializeInt32NotGreaterMaskTo(
-                notGreaterMask,
-                outputLocal,
-                outputLocal.template ReinterpretCast<half>(),
-                computeLength);
-        } else {
-            MaterializeInt32NotGreaterMask(
-                notGreaterMask, outputLocal, computeLength);
+        MaterializeInt32NotGreaterMask(
+            notGreaterMask, outputLocal, computeLength);
     }
-        }
 
     template <OperandSide ScalarSide>
     __aicore__ inline void CompareScalar(
@@ -1719,8 +1705,6 @@ private:
         AscendC::LocalTensor<int32_t> maximum;
         if constexpr (InPlaceInt32Max) {
             maximum = selfLocal;
-        } else if constexpr (AliasInt32ScratchToOutput) {
-            maximum = outputLocal.template ReinterpretCast<int32_t>();
         } else {
             maximum = int32Scratch0Buffer.Get<int32_t>();
         }
@@ -1730,7 +1714,7 @@ private:
         MaxInt32Aligned<T>(maximum, selfLocal, otherLocal, computeLength);
         AscendC::Compare(notGreaterMask, maximum, otherLocal, AscendC::CMPMODE::EQ, computeLength);
 
-        if constexpr (InPlaceInt32Max || AliasInt32ScratchToOutput) {
+        if constexpr (InPlaceInt32Max) {
             MaterializeInt32NotGreaterMaskTo(
                 notGreaterMask,
                 outputLocal,
@@ -2079,13 +2063,6 @@ class Kernel {
         USE_INT32_UB_BROADCAST
         ? (Policy::IS_COMPACT_GATHER ? DOUBLE_BUFFER : SINGLE_BUFFER)
         : Queues::OUTPUT_DEPTH;
-    static constexpr bool USE_INT32_OUTPUT_SCRATCH_ALIAS =
-        ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
-        !Policy::IS_RESIDENT_REUSE &&
-        !Policy::IS_COMPACT_GATHER &&
-        (Policy::IS_REUSED_SELF_SINGLE_BUFFER ||
-         Policy::PIPELINE == PipelineKind::REUSED_SELF);
-
 
 public:
     __aicore__ inline void Init(
@@ -2114,22 +2091,6 @@ public:
         // 执行计划，不再识别 tiling key。InitBuffer 顺序保持
         // self -> other -> output -> Vector scratch。
         inputTransport.Init(pipe, self, other, tiling, resourcePlan);
-        if constexpr (USE_INT32_OUTPUT_SCRATCH_ALIAS) {
-            if (tiling.tileElements >= 4096U) {
-                constexpr uint32_t UB_BANK_CYCLE_BYTES = 48U * UB_ALIGN_BYTES;
-                const uint32_t legacyOutputBytes =
-                    AlignUp(tiling.tileElements, UB_ALIGN_BYTES) *
-                    resourcePlan.outputBatchRows;
-                const uint32_t legacyMaskBytes = AlignUp(
-                    (resourcePlan.computeElements + 7U) / 8U,
-                    UB_ALIGN_BYTES);
-                const uint32_t legacyScratchPhase =
-                    (legacyOutputBytes + legacyMaskBytes) % UB_BANK_CYCLE_BYTES;
-                if (legacyScratchPhase != 0U) {
-                    pipe.InitBuffer(outputPhaseSpacer, legacyScratchPhase);
-                }
-            }
-        }
         outputTransport.Init(pipe, output, tiling, resourcePlan);
 
         // Vector 临时区由不依赖 pipeline queue depth 的组件统一管理；
@@ -3732,12 +3693,10 @@ private:
         Policy::IS_RESIDENT_REUSE &&
         Policy::PIPELINE == PipelineKind::REUSED_OTHER> inputTransport;
     CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER,
-        Policy::IS_COMPACT_GATHER, USE_INT32_OUTPUT_SCRATCH_ALIAS> compute;
+        Policy::IS_COMPACT_GATHER> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     CompactGatherIndex<Policy::IS_COMPACT_GATHER> gatherIndex;
-    OutputEpilogue<OUTPUT_QUEUE_DEPTH, USE_INT32_OUTPUT_SCRATCH_ALIAS> outputTransport;
-    AscendC::TBuf<AscendC::TPosition::VECCALC>
-        outputPhaseSpacer;
+    OutputEpilogue<OUTPUT_QUEUE_DEPTH> outputTransport;
     AscendC::TBuf<AscendC::TPosition::VECCALC>
         materializedPeriodBuffer;
     uint64_t blockOffset = 0;
