@@ -815,6 +815,7 @@ struct ComputeSpec {
     static constexpr bool USE_EXACT_INT32_VECTOR = ExactInt32;
     static constexpr bool USE_SCALAR_FILL = ScalarFill;
     static constexpr bool USE_COMPARE_SCALAR = CompareScalar;
+    static constexpr bool USE_CAST_COMPARE_SCALAR = false;
 };
 
 // FP16/FP32 execute native GT and support direct CompareScalar.
@@ -834,9 +835,11 @@ struct ComparePolicy<bfloat16_t> : ComputeSpec<float, true, false, false, false>
 
 template <>
 struct ComparePolicy<int8_t> : ComputeSpec<half, true, false, true, false> {
+    static constexpr bool USE_CAST_COMPARE_SCALAR = true;
     // 所有 int8 值都可以被 half 精确表示，先 Cast 再 Compare 不损失精度。
     // Atlas A2/Ascend 910B 的 Vector Duplicate 不支持 int8_t 输出。
-    // 标量广播先用精确的 SetValue 填充输入 UB，后续仍 Cast 到 half 比较。
+    // 标量广播只转换连续输入，标量由寄存器精确转换成 half 后直接参与
+    // CompareScalar，避免逐元素 SetValue 物化整个 int8 UB tile。
 };
 
 template <>
@@ -1495,6 +1498,58 @@ private:
     uint32_t reciprocalShift = 0;
 };
 
+__aicore__ inline void CompareHalfScalarLess(
+    AscendC::LocalTensor<uint8_t> mask,
+    AscendC::LocalTensor<half> source,
+    half scalar,
+    uint32_t count)
+{
+    if ASCEND_IS_AIV {
+        constexpr uint32_t REPEAT_ELEMENTS = 256U / sizeof(half);
+        constexpr uint32_t MAX_REPEATS = 252U;
+        const uint32_t totalRepeats = count / REPEAT_ELEMENTS;
+        uint32_t completed = 0;
+        while (completed < totalRepeats) {
+            const uint32_t remaining = totalRepeats - completed;
+            const uint8_t repeats = static_cast<uint8_t>(
+                remaining < MAX_REPEATS ? remaining : MAX_REPEATS);
+            vcmpvs_lt(
+                (__ubuf__ uint8_t*)mask.GetPhyAddr() +
+                    completed * REPEAT_ELEMENTS / 8U,
+                (__ubuf__ half*)source.GetPhyAddr() +
+                    completed * REPEAT_ELEMENTS,
+                scalar, repeats, 1, 1, 8, 8);
+            completed += repeats;
+        }
+    }
+}
+
+__aicore__ inline void CompareHalfScalarGreater(
+    AscendC::LocalTensor<uint8_t> mask,
+    AscendC::LocalTensor<half> source,
+    half scalar,
+    uint32_t count)
+{
+    if ASCEND_IS_AIV {
+        constexpr uint32_t REPEAT_ELEMENTS = 256U / sizeof(half);
+        constexpr uint32_t MAX_REPEATS = 252U;
+        const uint32_t totalRepeats = count / REPEAT_ELEMENTS;
+        uint32_t completed = 0;
+        while (completed < totalRepeats) {
+            const uint32_t remaining = totalRepeats - completed;
+            const uint8_t repeats = static_cast<uint8_t>(
+                remaining < MAX_REPEATS ? remaining : MAX_REPEATS);
+            vcmpvs_gt(
+                (__ubuf__ uint8_t*)mask.GetPhyAddr() +
+                    completed * REPEAT_ELEMENTS / 8U,
+                (__ubuf__ half*)source.GetPhyAddr() +
+                    completed * REPEAT_ELEMENTS,
+                scalar, repeats, 1, 1, 8, 8);
+            completed += repeats;
+        }
+    }
+}
+
 // Vector owner：管理 Compare/Cast/Select 的全部 TBuf，并封装五 dtype 的
 // 数值语义。它不做 GM 寻址，也不拥有输入或输出 queue。
 template <typename T, bool ReloadInt32SelectOne = false,
@@ -1591,6 +1646,33 @@ public:
             }
             MaterializeMask(maskLocal, outputLocal, computeLength);
         }
+    }
+
+    template <OperandSide ScalarSide>
+    __aicore__ inline void CompareCastScalar(
+        AscendC::LocalTensor<T> contiguousLocal,
+        T scalar,
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        uint32_t computeLength)
+    {
+        AscendC::LocalTensor<half> contiguousCompute =
+            selfComputeBuffer.Get<half>();
+        AscendC::LocalTensor<uint8_t> maskLocal =
+            maskBuffer.Get<uint8_t>();
+        AscendC::Cast(
+            contiguousCompute, contiguousLocal,
+            AscendC::RoundMode::CAST_NONE, computeLength);
+        AscendC::PipeBarrier<PIPE_V>();
+        const half computeScalar = static_cast<half>(scalar);
+        if constexpr (ScalarSide == OperandSide::SELF) {
+            CompareHalfScalarLess(
+                maskLocal, contiguousCompute, computeScalar, computeLength);
+        } else {
+            CompareHalfScalarGreater(
+                maskLocal, contiguousCompute, computeScalar, computeLength);
+        }
+        AscendC::PipeBarrier<PIPE_V>();
+        MaterializeMask(maskLocal, outputLocal, computeLength);
     }
 
     template <OperandSide ReusedSide>
@@ -2060,7 +2142,9 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
         return plan;
     }
 
-    if constexpr (ComparePolicy<T>::USE_COMPARE_SCALAR) {
+    if constexpr (
+        ComparePolicy<T>::USE_COMPARE_SCALAR ||
+        ComparePolicy<T>::USE_CAST_COMPARE_SCALAR) {
         if constexpr (Policy::MAINLOOP == MainloopKind::SCALAR_BROADCAST) {
             if constexpr (Policy::SIDE == OperandSide::SELF) {
                 plan.initializeSelf = false;
@@ -2395,7 +2479,9 @@ public:
     {
         constexpr OperandSide ContiguousSide = OPPOSITE_SIDE<ScalarSide>;
         using ComputePolicy = ComparePolicy<T>;
-        if constexpr (ComputePolicy::USE_COMPARE_SCALAR) {
+        if constexpr (
+            ComputePolicy::USE_COMPARE_SCALAR ||
+            ComputePolicy::USE_CAST_COMPARE_SCALAR) {
             // FP16/FP32：标量只读一次，另一侧连续搬入；CompareScalar
             // 直接消费标量，不初始化标量侧 queue。
             const T scalar =
@@ -3152,7 +3238,9 @@ public:
             // 实例化 switch 的所有叶子，并让 Bisheng 看到非法的
             // CompareScalar<T>。因此 dtype gate 必须位于调用点外层。
             using ComputePolicy = ComparePolicy<T>;
-            if constexpr (ComputePolicy::USE_COMPARE_SCALAR) {
+            if constexpr (
+                ComputePolicy::USE_COMPARE_SCALAR ||
+                ComputePolicy::USE_CAST_COMPARE_SCALAR) {
                 if (innerRunMetadata.selfMode == INNER_RUN_SCALAR &&
                     innerRunMetadata.otherMode == INNER_RUN_CONTIGUOUS) {
                     ProcessScalarInnerRunSegment<OperandSide::SELF>(tile);
@@ -3678,16 +3766,20 @@ private:
             inputTransport.template EnQue<ContiguousSide>(contiguousProduced);
             AscendC::LocalTensor<T> contiguousLocal =
                 inputTransport.template DeQue<ContiguousSide>();
-            if (CanUseBatchedMte3FastPath(tile.validLength)) {
-                ScalarBatchWork batch{
-                    scalarBase,
-                    tile.outputOffset,
-                    tile.rowCount,
-                    scalarStep,
-                    computeLength};
-                ProcessBatchedMte3ScalarRows<ScalarSide>(contiguousLocal, batch);
-                inputTransport.template Free<ContiguousSide>(contiguousLocal);
-                return;
+            if constexpr (ComparePolicy<T>::USE_COMPARE_SCALAR) {
+                if (CanUseBatchedMte3FastPath(tile.validLength)) {
+                    ScalarBatchWork batch{
+                        scalarBase,
+                        tile.outputOffset,
+                        tile.rowCount,
+                        scalarStep,
+                        computeLength};
+                    ProcessBatchedMte3ScalarRows<ScalarSide>(
+                        contiguousLocal, batch);
+                    inputTransport.template Free<ContiguousSide>(
+                        contiguousLocal);
+                    return;
+                }
             }
             uint64_t outputOffset = tile.outputOffset;
             for (uint64_t row = 0; row < tile.rowCount; ++row) {
@@ -3756,7 +3848,13 @@ private:
     {
         AscendC::LocalTensor<uint8_t> outputLocal =
             outputTransport.Alloc();
-        compute.template CompareScalar<ScalarSide>(contiguousLocal, scalar, outputLocal, computeLength);
+        if constexpr (ComparePolicy<T>::USE_CAST_COMPARE_SCALAR) {
+            compute.template CompareCastScalar<ScalarSide>(
+                contiguousLocal, scalar, outputLocal, computeLength);
+        } else {
+            compute.template CompareScalar<ScalarSide>(
+                contiguousLocal, scalar, outputLocal, computeLength);
+        }
         outputTransport.EnQue(outputLocal);
     }
 
