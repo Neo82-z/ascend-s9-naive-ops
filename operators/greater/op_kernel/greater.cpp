@@ -1154,19 +1154,11 @@ public:
             (rowStep - validLength) * static_cast<uint64_t>(sizeof(T)));
         const uint32_t destinationGapBlocks =
             (rowPitchBytes - paddedBlockBytes) / UB_ALIGN_BYTES;
-        // Expose a gapless GM-to-UB rectangle as one physical MTE2 block.
-        // Segmented tails and pitched rows keep the bounded 2D transfer.
-        uint16_t copyBlockCount = static_cast<uint16_t>(rowCount);
-        uint32_t copyBlockBytes = blockBytes;
-        if (sourceGapBytes == 0 && destinationGapBlocks == 0) {
-            copyBlockCount = 1;
-            copyBlockBytes = rowCount * blockBytes;
-        }
         AscendC::DataCopyExtParams copyParams{
-            copyBlockCount,
-            copyBlockBytes,
-            copyBlockCount == 1 ? 0 : sourceGapBytes,
-            copyBlockCount == 1 ? 0 : destinationGapBlocks,
+            static_cast<uint16_t>(rowCount),
+            blockBytes,
+            sourceGapBytes,
+            destinationGapBlocks,
             0,
         };
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
