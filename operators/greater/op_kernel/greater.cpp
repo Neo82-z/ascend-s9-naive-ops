@@ -2113,7 +2113,6 @@ class Kernel {
 
 public:
     __aicore__ inline void Init(
-        AscendC::TPipe &pipe,
         GM_ADDR self, GM_ADDR other, GM_ADDR output, GM_ADDR tilingGm,
         const BroadcastTiling &tiling)
     {
@@ -3748,8 +3747,9 @@ private:
     }
 
 private:
-    // TPipe lives in the device entry so it cannot alias executor members.
-    // Kernel keeps metadata and orchestration; stages own their resources.
+    // Kernel 只保留 metadata 与执行编排；MTE2、Vector、MTE3
+    // 分别由三个拥有自身资源的组件管理。
+    AscendC::TPipe pipe;
     InputTileIterator<T, Queues::SELF_DEPTH, Queues::OTHER_DEPTH,
         Policy::SIDE == OperandSide::OTHER &&
         (Policy::IS_CROSS_OUTER_REUSE ||
@@ -3777,7 +3777,6 @@ private:
 
 template <BroadcastKey Key, typename T>
 __aicore__ inline void RunKey(
-    AscendC::TPipe &pipe,
     GM_ADDR self, GM_ADDR other, GM_ADDR output, GM_ADDR tilingGm,
     const BroadcastTiling &tilingData)
 {
@@ -3806,7 +3805,7 @@ __aicore__ inline void RunKey(
          ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
          USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST)) {
         Kernel<T, Policy> op;
-        op.Init(pipe, self, other, output, tilingGm, tilingData);
+        op.Init(self, other, output, tilingGm, tilingData);
         op.Run();
     }
 }
@@ -3831,12 +3830,9 @@ extern "C" __global__ __aicore__ void greater(
         return;
     }
 
-    // Keep pipeline state outside the executor object as recommended by the
-    // AscendC scalar-optimization guidance.
-    AscendC::TPipe pipe;
 #define DISPATCH_KEY(KEY_VALUE, KEY_NAME)                              \
     if (TILING_KEY_IS(KEY_VALUE)) {                                    \
-        device::RunKey<BroadcastKey::KEY_NAME, DTYPE_SELF>(pipe, self, other, output, tiling, tilingData); \
+        device::RunKey<BroadcastKey::KEY_NAME, DTYPE_SELF>(self, other, output, tiling, tilingData); \
         return;                                                        \
     }
 
