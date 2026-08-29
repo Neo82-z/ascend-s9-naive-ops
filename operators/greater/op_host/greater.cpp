@@ -1855,18 +1855,13 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
                 : BroadcastKey::INNER_RUN_REUSED_OTHER_PIPELINE);
         }
 
-        // Preserve the number of physical batches selected by the UB limit,
-        // but distribute period rows evenly. This removes a short drain batch
-        // without adding any MTE/Vector issue or increasing the queue budget.
-        const uint32_t maximumBatchRows = static_cast<uint32_t>(
-            std::min<uint64_t>(pipelineCapacity, singleBufferBatchRows));
-        if (maximumBatchRows < 2) {
-            return singleBufferFallbackKey;
-        }
-        const uint64_t batchCount = CeilDiv(steadyRows, maximumBatchRows);
+        // For a genuine multi-batch period, preserve the key9 batch length
+        // when the ping-pong input/output budget fits and otherwise use the
+        // largest legal pipeline batch.
         const uint32_t pipelinedBatchRows = static_cast<uint32_t>(
-            CeilDiv(steadyRows, batchCount));
-        if (CeilDiv(steadyRows, pipelinedBatchRows) < 2) {
+            std::min<uint64_t>(pipelineCapacity, singleBufferBatchRows));
+        if (pipelinedBatchRows < 2 ||
+            CeilDiv(steadyRows, pipelinedBatchRows) < 2) {
             return singleBufferFallbackKey;
         }
         tiling.batchRows = pipelinedBatchRows;
