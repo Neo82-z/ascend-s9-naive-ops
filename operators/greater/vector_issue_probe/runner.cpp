@@ -29,6 +29,8 @@ constexpr uint32_t kGatherPhaseOffsetCount =
 constexpr uint32_t kWindowDomainCount = 32;
 constexpr uint32_t kWindowPeriodsPerDomain = 64;
 constexpr uint32_t kWindowRowLength = 100;
+constexpr uint32_t kDenseTransportBlockCount = 48;
+constexpr uint32_t kDenseTransportElements = 6072000;
 constexpr uint32_t kWindowPeriodRows = 30;
 constexpr uint32_t kWindowPeriodLength = kWindowRowLength * kWindowPeriodRows;
 
@@ -151,6 +153,35 @@ ProbeData BuildWindowData()
     return {ToBytes(reused), ToBytes(changing), std::move(expected)};
 }
 
+ProbeData BuildDenseData(bool semantic)
+{
+    std::vector<float> self(kDenseTransportElements);
+    std::vector<float> other(kDenseTransportElements);
+    std::vector<uint8_t> output(kDenseTransportElements);
+    for (uint32_t index = 0; index < kDenseTransportElements; ++index) {
+        self[index] = static_cast<float>(
+            static_cast<int32_t>(index % 257U) - 128);
+        other[index] = static_cast<float>(
+            static_cast<int32_t>((index * 7U + 3U) % 257U) - 128);
+        output[index] = semantic
+            ? static_cast<uint8_t>(self[index] > other[index])
+            : 0xff;
+    }
+    return {ToBytes(self), ToBytes(other), std::move(output)};
+}
+
+bool IsDenseVariant(const std::string &variant)
+{
+    return variant == "dense_transport_full" ||
+        variant == "dense_fp32_count" ||
+        variant == "dense_fp32_repeat";
+}
+
+bool IsDenseTransportVariant(const std::string &variant)
+{
+    return variant == "dense_transport_full";
+}
+
 bool IsWindowVariant(const std::string &variant)
 {
     return variant.rfind("window_", 0) == 0;
@@ -195,6 +226,9 @@ std::string KernelName(const std::string &variant)
         variant != "int32_gather_compact_batch" &&
         variant != "int32_gather_reciprocal_compact_batch" &&
         variant != "int32_gather_lut_compact_batch" &&
+        variant != "dense_transport_full" &&
+        variant != "dense_fp32_count" &&
+        variant != "dense_fp32_repeat" &&
         variant != "window_quotient40" &&
         variant != "window_bidirectional40" &&
         variant != "window_round_robin40" &&
@@ -208,6 +242,9 @@ std::string KernelName(const std::string &variant)
 
 ProbeData BuildProbeData(const std::string &variant)
 {
+    if (IsDenseVariant(variant)) {
+        return BuildDenseData(!IsDenseTransportVariant(variant));
+    }
     if (IsWindowVariant(variant)) {
         return BuildWindowData();
     }
@@ -334,6 +371,8 @@ int main(int argc, char **argv)
                 blockDim = 40;
             } else if (IsWindowVariant(variant)) {
                 blockDim = kWindowDomainCount;
+            } else if (IsDenseVariant(variant)) {
+                blockDim = kDenseTransportBlockCount;
             }
             CHECK_ACL(aclrtLaunchKernelWithConfig(
                 function, blockDim, stream, nullptr, arguments, nullptr));
@@ -357,7 +396,9 @@ int main(int argc, char **argv)
         size_t mismatchCount = 0;
         size_t firstMismatch = 0;
         for (size_t index = 0;
-             !IsWindowVariant(variant) && index < actual.size(); ++index) {
+             !IsWindowVariant(variant) &&
+                 !IsDenseTransportVariant(variant) &&
+                 index < actual.size(); ++index) {
             if (actual[index] != data.expected[index]) {
                 if (mismatchCount == 0) {
                     firstMismatch = index;

@@ -1,0 +1,14 @@
+CANN=8.5.0
+SoC=Ascend910B1
+compiler_target=dav-c220-vec
+
+native Compare<int8_t>:
+kernel_operator_vec_cmp_impl.h:32:27: error: the 2nd parameter maybe need a type '__ubuf__ half *'
+
+native Compare<bfloat16_t>:
+kernel_operator_vec_cmp_impl.h:32:27: error: the 2nd parameter maybe need a type '__ubuf__ half *'
+
+direct SelectCal<uint8_t, uint8_t>:
+kernel_operator_vec_cmpsel_impl.h:131:14: error: the 1st parameter maybe need a type '__ubuf__ half *'
+
+All probes are compile-only and are intentionally absent from production sources.

@@ -12,7 +12,7 @@ output_root=""
 suite="all"
 
 usage() {
-  echo "usage: $0 [--build-dir PATH] [--soc-version SOC] [--suite all|compact-batch|window] [--trace] [--warmup N] [--iterations N] [--output-dir PATH]" >&2
+  echo "usage: $0 [--build-dir PATH] [--soc-version SOC] [--suite all|compact-batch|window|dense-transport] [--trace] [--warmup N] [--iterations N] [--output-dir PATH]" >&2
 }
 
 while [[ $# -gt 0 ]]; do
@@ -36,7 +36,8 @@ if [[ ! "${warmup}" =~ ^[0-9]+$ || ! "${iterations}" =~ ^[1-9][0-9]*$ ]]; then
   usage
   exit 2
 fi
-if [[ "${suite}" != "all" && "${suite}" != "compact-batch" && "${suite}" != "window" ]]; then
+if [[ "${suite}" != "all" && "${suite}" != "compact-batch" &&
+      "${suite}" != "window" && "${suite}" != "dense-transport" ]]; then
   usage
   exit 2
 fi
@@ -65,6 +66,12 @@ elif [[ "${suite}" == "window" ]]; then
     window_stagger1
     window_colour2
   )
+elif [[ "${suite}" == "dense-transport" ]]; then
+  variants=(
+    dense_transport_full
+    dense_fp32_count
+    dense_fp32_repeat
+  )
 else
   variants=(
     row_loop
@@ -78,6 +85,9 @@ else
     int32_gather_compact_batch
     int32_gather_reciprocal_compact_batch
     int32_gather_lut_compact_batch
+    dense_transport_full
+    dense_fp32_count
+    dense_fp32_repeat
     window_quotient40
     window_bidirectional40
     window_round_robin40

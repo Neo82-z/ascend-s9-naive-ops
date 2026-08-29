@@ -140,3 +140,57 @@ Five wall-time repetitions and the raw per-core PipeUtilization rows are in
 `window-transport/`. The kernels intentionally have no semantic output; the
 probe validates transport execution through non-zero MTE2 counters, not a
 Greater correctness oracle.
+
+## Dense FP32 transport roofline
+
+The Case5 proxy fixes 6,072,000 FP32 elements, 4,096 elements per tile,
+48 AIVs, queue depth one, two contiguous GM-to-UB inputs, and one byte of
+UB-to-GM output per element. Three variants differ only after transport:
+
+- `dense_transport_full`: no Vector semantic work;
+- `dense_fp32_count`: the production Count API chain;
+- `dense_fp32_repeat`: the same Compare/Select/Cast chain expressed as direct
+  repeat parameters.
+
+Five 5,000-launch wall measurements give medians of 12.1192 us for transport,
+16.5672 us for Count, and 16.5376 us for repeat. Direct repeat improves the
+semantic wall median by only 0.18%. Three `msprof op` repetitions do not show
+a Task improvement: Count is 36.00 us median and repeat is 36.46 us median.
+The smaller repeat Scalar/Vector counters are hidden by the MTE critical path.
+
+The production `f525694` dense proxy profiles at 42.94 us median while the
+transport-only proxy profiles at 35.04 us median, an absolute upper bound of
+7.90 us or 18.4%. Its MTE2 window is already essentially the same as the
+transport-only lower bound, so the missing time is not recoverable by changing
+the Count API alone. Neither repeat nor a Case5 production change passes the
+8% structural-admission gate.
+
+The raw extracted rows are in `dense-fp32-roofline/measurements.csv`. A final
+strict-CANN-8.5 correctness replay produced zero mismatches for all three
+variants.
+
+## Dtype legality gates
+
+Compile-only CANN 8.5 / `dav-c220-vec` probes close three tempting direct
+lowerings:
+
+- native `Compare<int8_t>` requires a half UB input;
+- native `Compare<bfloat16_t>` requires a half UB input;
+- direct byte `SelectCal<uint8_t, uint8_t>` requires a half UB destination.
+
+The exact diagnostics are retained in `dtype-legality.txt`. Direct byte select
+was also tested and reverted previously in commits `b2a1d1a`, `01b96ae`,
+`e20666b`, and `3afa8c1`. The compiler evidence means Case3/4 cannot remove
+their conversion chain through a supported high-level native compare/select
+path on this toolchain. No production source was changed.
+
+## Updated stop decisions
+
+- Freeze dense Case5 transaction/API work until a new transport geometry has a
+  measured lower bound at least 8% below the current kernel.
+- Stop native BF16/INT8 compare and byte-select work under CANN 8.5.
+- Keep the current quotient core partition; 512-byte collisions are real but
+  both tested 40-AIV reorderings lost to the forward quotient schedule.
+- Return to Case2 only through a semantic compact/super-tile design that keeps
+  forward GM streaming and amortizes its address plan; do not add another
+  global stagger, tile-cap, queue-depth, or direct-repeat candidate.

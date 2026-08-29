@@ -73,6 +73,9 @@ variants=(
   int32_gather_compact_batch
   int32_gather_reciprocal_compact_batch
   int32_gather_lut_compact_batch
+  dense_transport_full
+  dense_fp32_count
+  dense_fp32_repeat
   window_quotient40
   window_bidirectional40
   window_round_robin40
