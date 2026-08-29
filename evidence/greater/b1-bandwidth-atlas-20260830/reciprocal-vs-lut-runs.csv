@@ -1,0 +1,11 @@
+repeat,variant,warmup,iterations,batched_wall_mean_us,mismatches
+1,reciprocal,100,5000,2.23187,0
+1,lut,100,5000,2.21083,0
+2,reciprocal,100,5000,2.29954,0
+2,lut,100,5000,2.19151,0
+3,reciprocal,100,5000,2.21261,0
+3,lut,100,5000,2.22690,0
+4,reciprocal,100,5000,2.52907,0
+4,lut,100,5000,2.05558,0
+5,reciprocal,100,5000,3.21261,0
+5,lut,100,5000,2.22358,0
