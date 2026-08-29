@@ -887,12 +887,7 @@ public:
             // Cross-outer Max/Min reads SELF and OTHER in the same repeat.
             // A 256-byte phase shift keeps their queue bases out of the same
             // UB bank group without changing any tensor index or DMA shape.
-            // REUSED_OTHER double-buffers SELF, so padding each slot by 128B
-            // produces the same 256B aggregate shift for the resident OTHER
-            // queue while also separating the two changing slots.  The
-            // single-buffer cross-outer executor retains one 256B pad.
-            constexpr uint32_t SELF_BANK_PADDING_BYTES =
-                SelfQueueDepth == DOUBLE_BUFFER ? 128 : 256;
+            constexpr uint32_t SELF_BANK_PADDING_BYTES = 256;
             pipe.InitBuffer(
                 selfQueue,
                 SelfQueueDepth,
