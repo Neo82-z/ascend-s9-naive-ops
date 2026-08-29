@@ -351,7 +351,7 @@ CASES = {
         ),
         *(
             case
-            for width in (640, 768, 896, 1280)
+            for width in (448, 576, 640, 768, 896, 1280)
             for case in (
                 BenchmarkCase(
                     f"int32-resident-reuse-self-32x64x30x{width}",
