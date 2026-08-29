@@ -888,7 +888,6 @@ public:
             // Preserve natural slot spacing, then phase-shift the following
             // operand once regardless of SELF queue depth.
             constexpr uint32_t SELF_BANK_PADDING_BYTES = 256;
-            constexpr uint32_t SEPARATE_SELF_PHASE_SPACER_BYTES = 128;
             pipe.InitBuffer(
                 selfQueue,
                 SelfQueueDepth,
@@ -896,8 +895,7 @@ public:
                     (PadSelfQueue && !UseSeparateSelfPhaseSpacer
                         ? SELF_BANK_PADDING_BYTES : 0));
             if constexpr (UseSeparateSelfPhaseSpacer) {
-                pipe.InitBuffer(
-                    selfPhasePadding, SEPARATE_SELF_PHASE_SPACER_BYTES);
+                pipe.InitBuffer(selfPhasePadding, SELF_BANK_PADDING_BYTES);
             }
         }
         if (plan.initializeOther) {
