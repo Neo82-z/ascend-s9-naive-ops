@@ -862,8 +862,7 @@ __aicore__ inline uint32_t ComputeAlignmentElements()
 // 对称路径折叠为同一个编译期实现，不在热循环增加运行时分支。
 template <typename T, uint32_t SelfQueueDepth, uint32_t OtherQueueDepth,
           bool PadSelfQueue = false,
-          bool UseSeparateSelfPhaseSpacer = false,
-          bool ReverseInputQueueOrder = false>
+          bool UseSeparateSelfPhaseSpacer = false>
 class InputTileIterator {
     struct LocalPair {
         AscendC::LocalTensor<T> self;
@@ -885,12 +884,22 @@ public:
         otherGm.SetGlobalBuffer((__gm__ T *)other, tiling.otherElements);
 
         const uint32_t inputBytes = tiling.tileElements * sizeof(T);
-        if constexpr (ReverseInputQueueOrder) {
-            InitOtherQueue(pipe, inputBytes, plan);
-            InitSelfQueue(pipe, inputBytes, plan);
-        } else {
-            InitSelfQueue(pipe, inputBytes, plan);
-            InitOtherQueue(pipe, inputBytes, plan);
+        if (plan.initializeSelf) {
+            // Preserve natural slot spacing, then phase-shift the following
+            // operand once regardless of SELF queue depth.
+            constexpr uint32_t SELF_BANK_PADDING_BYTES = 256;
+            pipe.InitBuffer(
+                selfQueue,
+                SelfQueueDepth,
+                inputBytes * plan.selfBatchRows +
+                    (PadSelfQueue && !UseSeparateSelfPhaseSpacer
+                        ? SELF_BANK_PADDING_BYTES : 0));
+            if constexpr (UseSeparateSelfPhaseSpacer) {
+                pipe.InitBuffer(selfPhasePadding, SELF_BANK_PADDING_BYTES);
+            }
+        }
+        if (plan.initializeOther) {
+            pipe.InitBuffer(otherQueue, OtherQueueDepth, inputBytes * plan.otherBatchRows);
         }
     }
 
@@ -1230,37 +1239,6 @@ public:
     }
 
 private:
-    __aicore__ inline void InitSelfQueue(
-        AscendC::TPipe &pipe,
-        uint32_t inputBytes,
-        const ResourcePlan &plan)
-    {
-        if (!plan.initializeSelf) {
-            return;
-        }
-        constexpr uint32_t SELF_BANK_PADDING_BYTES = 256;
-        pipe.InitBuffer(
-            selfQueue,
-            SelfQueueDepth,
-            inputBytes * plan.selfBatchRows +
-                (PadSelfQueue && !UseSeparateSelfPhaseSpacer
-                    ? SELF_BANK_PADDING_BYTES : 0));
-        if constexpr (UseSeparateSelfPhaseSpacer) {
-            pipe.InitBuffer(selfPhasePadding, SELF_BANK_PADDING_BYTES);
-        }
-    }
-
-    __aicore__ inline void InitOtherQueue(
-        AscendC::TPipe &pipe,
-        uint32_t inputBytes,
-        const ResourcePlan &plan)
-    {
-        if (plan.initializeOther) {
-            pipe.InitBuffer(
-                otherQueue, OtherQueueDepth,
-                inputBytes * plan.otherBatchRows);
-        }
-    }
     __aicore__ inline LocalPair AllocPair()
     {
         return {
@@ -3713,9 +3691,7 @@ private:
          (Policy::IS_RESIDENT_REUSE &&
           Policy::PIPELINE == PipelineKind::REUSED_OTHER)),
         Policy::IS_RESIDENT_REUSE &&
-        Policy::PIPELINE == PipelineKind::REUSED_OTHER,
-        Policy::IS_REUSED_SELF_SINGLE_BUFFER>
-        inputTransport;
+        Policy::PIPELINE == PipelineKind::REUSED_OTHER> inputTransport;
     CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER,
         Policy::IS_COMPACT_GATHER> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
