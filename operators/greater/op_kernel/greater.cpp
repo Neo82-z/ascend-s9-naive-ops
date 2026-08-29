@@ -2052,6 +2052,7 @@ class Kernel {
 
 public:
     __aicore__ inline void Init(
+        AscendC::TPipe &pipe,
         GM_ADDR self, GM_ADDR other, GM_ADDR output, GM_ADDR tilingGm,
         const BroadcastTiling &tiling)
     {
@@ -3670,7 +3671,6 @@ private:
 private:
     // Kernel 只保留 metadata 与执行编排；MTE2、Vector、MTE3
     // 分别由三个拥有自身资源的组件管理。
-    AscendC::TPipe pipe;
     InputTileIterator<T, Queues::SELF_DEPTH, Queues::OTHER_DEPTH>
         inputTransport;
     CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER,
@@ -3692,6 +3692,7 @@ private:
 template <BroadcastKey Key, typename T>
 __aicore__ inline void RunKey(
     GM_ADDR self, GM_ADDR other, GM_ADDR output, GM_ADDR tilingGm,
+    AscendC::TPipe &pipe,
     const BroadcastTiling &tilingData)
 {
     using Policy = KernelPolicy<Key>;
@@ -3719,7 +3720,7 @@ __aicore__ inline void RunKey(
          ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
          USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST)) {
         Kernel<T, Policy> op;
-        op.Init(self, other, output, tilingGm, tilingData);
+        op.Init(pipe, self, other, output, tilingGm, tilingData);
         op.Run();
     }
 }
@@ -3744,9 +3745,14 @@ extern "C" __global__ __aicore__ void greater(
         return;
     }
 
+    // Keep TPipe outside the executor object. This makes its global-state
+    // effects explicit to Bisheng and avoids aliasing the scalar metadata
+    // fields that the mainloop expects the compiler to fold and propagate.
+    AscendC::TPipe pipe;
+
 #define DISPATCH_KEY(KEY_VALUE, KEY_NAME)                              \
     if (TILING_KEY_IS(KEY_VALUE)) {                                    \
-        device::RunKey<BroadcastKey::KEY_NAME, DTYPE_SELF>(self, other, output, tiling, tilingData); \
+        device::RunKey<BroadcastKey::KEY_NAME, DTYPE_SELF>(self, other, output, tiling, pipe, tilingData); \
         return;                                                        \
     }
 
