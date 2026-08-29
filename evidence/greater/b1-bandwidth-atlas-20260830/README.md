@@ -68,3 +68,34 @@ The remaining LUT upper bound is below the 5% complete-kernel admission gate.
 
 Raw source hashes are recorded in `source-hashes.txt`; extracted medians and
 the five reciprocal/LUT repetitions are stored beside this file.
+
+## Static 512-byte request-window census
+
+`scripts/report-greater-physical-transfers.py` reproduces key21/key22's
+complete-period quotient/remainder partition, broadcast strides, and
+resident-SELF lifetime. It groups requests by operand and per-core request
+order, then counts all 512-byte GM windows touched by more than one AIV. This
+is a phase-synchronous upper-bound model, not an observed bus trace.
+
+| proxy | operand | requests | window visits | collided visits | colliding requests | exact duplicate starts |
+|---|---|---:|---:|---:|---:|---:|
+| distinct 40x30x100 | SELF | 40 | 70 | 38 | 40 | 0 |
+| distinct 40x30x100 | OTHER | 40 | 975 | 37 | 40 | 0 |
+| distinct 40x30x100 | output | 40 | 274 | 39 | 40 | 0 |
+| distinct 2024x30x100 | SELF | 2024 | 3542 | 0 | 0 | 0 |
+| distinct 2024x30x100 | OTHER | 2024 | 49335 | 0 | 0 | 0 |
+| distinct 2024x30x100 | output | 2024 | 13852 | 0 | 0 | 0 |
+| resident 32x64x30x100 | SELF | 71 | 125 | 75 | 71 | 8 |
+| resident 32x64x30x100 | OTHER | 2048 | 49920 | 10041 | 2014 | 357 |
+| resident 32x64x30x100 | output | 2048 | 14016 | 0 | 0 | 0 |
+
+The ordinary 2024-period proxy has no same-order cross-core window overlap,
+so a global key21 stagger is not justified. The resident/cross-outer proxy is
+different: every SELF load participates in a shared window, while about 20%
+of changing-input window visits collide and 357 requests have an exactly
+duplicated start address. This exceeds the structural-admission threshold
+and justifies a controlled 40-AIV transport experiment limited to repeated
+cross-outer GM domains.
+
+The request and collision CSV files under `physical-census/` retain the full
+per-core evidence used for this decision.
