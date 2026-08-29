@@ -3751,10 +3751,18 @@ private:
     // 分别由三个拥有自身资源的组件管理。
     AscendC::TPipe pipe;
     InputTileIterator<T, Queues::SELF_DEPTH, Queues::OTHER_DEPTH,
-        Policy::SIDE == OperandSide::OTHER &&
-        (Policy::IS_CROSS_OUTER_REUSE ||
-         (Policy::IS_RESIDENT_REUSE &&
-          Policy::PIPELINE == PipelineKind::REUSED_OTHER)),
+        (Policy::SIDE == OperandSide::OTHER &&
+         (Policy::IS_CROSS_OUTER_REUSE ||
+          (Policy::IS_RESIDENT_REUSE &&
+           Policy::PIPELINE == PipelineKind::REUSED_OTHER))) ||
+        // Shift the second operand by eight UB banks for the generic exact
+        // INT32 inner-run executors. A 512-byte row otherwise places SELF and
+        // OTHER sixteen banks apart, in the same bank group.
+        (ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+         Policy::METADATA == MetadataKind::INNER_RUN &&
+         Policy::PIPELINE == PipelineKind::NONE &&
+         !Policy::IS_RESIDENT_REUSE &&
+         !Policy::IS_COMPACT_GATHER),
         Policy::IS_RESIDENT_REUSE &&
         Policy::PIPELINE == PipelineKind::REUSED_OTHER> inputTransport;
     CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER,
