@@ -1411,46 +1411,35 @@ public:
     {
         indexCount = tiling.gatherIndexCount;
         runElements = static_cast<uint32_t>(tiling.runElements);
-        pipe.InitBuffer(offsetBuffer, indexCount * sizeof(uint32_t));
+        reciprocalMultiplier = tiling.paddedRepeatElements;
+        reciprocalShift = static_cast<uint32_t>(tiling.periodCount);
+        pipe.InitBuffer(offsetBuffer, 2 * indexCount * sizeof(uint32_t));
     }
 
     __aicore__ inline void Prepare()
     {
         AscendC::LocalTensor<int32_t> offsets =
             offsetBuffer.Get<int32_t>();
-        const uint32_t phaseCount =
-            indexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
-        const AscendC::UnaryRepeatParams repeatParams{1, 1, 8, 8};
-        for (uint32_t repeat = 0; repeat < phaseCount; ++repeat) {
-            AscendC::LocalTensor<int32_t> phase =
-                offsets[repeat * COMPACT_GATHER_REPEAT_ELEMENTS];
-            const int32_t firstValue = static_cast<int32_t>(
-                repeat * COMPACT_GATHER_REPEAT_ELEMENTS % runElements);
-            AscendC::CreateVecIndex(
-                phase, firstValue, COMPACT_GATHER_REPEAT_ELEMENTS);
-            AscendC::PipeBarrier<PIPE_V>();
-            const uint32_t wrapLane =
-                runElements - static_cast<uint32_t>(firstValue);
-            if (wrapLane < COMPACT_GATHER_REPEAT_ELEMENTS) {
-                uint64_t wrapMask[2] = {
-                    UINT64_MAX << wrapLane,
-                    0,
-                };
-                AscendC::Adds<int32_t, true>(
-                    phase,
-                    phase,
-                    -static_cast<int32_t>(runElements),
-                    wrapMask,
-                    1,
-                    repeatParams);
-                AscendC::PipeBarrier<PIPE_V>();
-            }
-            AscendC::Muls(
-                phase,
-                phase,
-                static_cast<int32_t>(sizeof(int32_t)),
-                COMPACT_GATHER_REPEAT_ELEMENTS);
-        }
+        AscendC::LocalTensor<int32_t> quotient = offsets[indexCount];
+        AscendC::CreateVecIndex(offsets, static_cast<int32_t>(0), indexCount);
+        AscendC::PipeBarrier<PIPE_V>();
+        AscendC::Muls(
+            quotient, offsets, static_cast<int32_t>(reciprocalMultiplier),
+            indexCount);
+        AscendC::PipeBarrier<PIPE_V>();
+        AscendC::ShiftRight(
+            quotient, quotient, static_cast<int32_t>(reciprocalShift),
+            indexCount);
+        AscendC::PipeBarrier<PIPE_V>();
+        AscendC::Muls(
+            quotient, quotient, -static_cast<int32_t>(runElements),
+            indexCount);
+        AscendC::PipeBarrier<PIPE_V>();
+        AscendC::Add(offsets, offsets, quotient, indexCount);
+        AscendC::PipeBarrier<PIPE_V>();
+        AscendC::Muls(
+            offsets, offsets, static_cast<int32_t>(sizeof(int32_t)),
+            indexCount);
     }
 
     __aicore__ inline AscendC::LocalTensor<uint32_t> Offsets()
@@ -1462,6 +1451,8 @@ private:
     AscendC::TBuf<AscendC::TPosition::VECCALC> offsetBuffer;
     uint32_t indexCount = 0;
     uint32_t runElements = 0;
+    uint32_t reciprocalMultiplier = 0;
+    uint32_t reciprocalShift = 0;
 };
 
 // Vector owner：管理 Compare/Cast/Select 的全部 TBuf，并封装五 dtype 的
