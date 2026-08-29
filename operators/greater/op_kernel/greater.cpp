@@ -3132,8 +3132,12 @@ public:
                     ProcessPipelinedReusedInnerRunTilesWithLocal<ReusedSide>(
                         tile, residentLocal);
                 } else {
+                    constexpr MaterializeKind Materialize =
+                        ComparePolicy<T>::USE_EXACT_INT32_VECTOR
+                        ? MaterializeKind::REUSED_ROWS
+                        : MaterializeKind::NONE;
                     ProcessSingleBufferedReusedRowsWithLocal<
-                        ReusedSide, MaterializeKind::REUSED_ROWS>(
+                        ReusedSide, Materialize>(
                             tile, residentLocal);
                 }
 
@@ -3962,6 +3966,9 @@ __aicore__ inline void RunKey(
          !Policy::IS_COMPACT_GATHER &&
          ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
          USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST) ||
+        (Policy::IS_RESIDENT_REUSE &&
+         !Policy::IS_COMPACT_GATHER &&
+         ComparePolicy<T>::NEED_CAST) ||
         (Policy::PIPELINE != PipelineKind::NONE &&
          ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
          USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST)) {

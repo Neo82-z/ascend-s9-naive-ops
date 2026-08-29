@@ -635,7 +635,8 @@ bool BuildInnerRunMetadata(BroadcastTiling &tiling)
     return true;
 }
 
-BroadcastPattern ClassifyBroadcastPattern(bool shapesEqual, BroadcastTiling &tiling, uint32_t typeSize)
+BroadcastPattern ClassifyBroadcastPattern(bool shapesEqual, BroadcastTiling &tiling,
+    ge::DataType dataType, uint32_t typeSize)
 {
     // 分类顺序由最便宜、最常见的路径到最通用路径。Scalar 必须先于
     // FlatRepeat 判断；GENERAL 是所有合法但无法整块重复的保底实现。
@@ -656,18 +657,45 @@ BroadcastPattern ClassifyBroadcastPattern(bool shapesEqual, BroadcastTiling &til
 
     const uint64_t alignedElements = DATA_COPY_ALIGN_BYTES / typeSize;
     // 另一个输入必须与输出等长，才能直接按 output offset 连续搬运。
+    const bool selfFlatRepeat =
+        tiling.otherElements == tiling.totalElements &&
+        IsFlatRepeatPattern(
+            tiling.selfElements, tiling, tiling.selfStride);
+    const bool otherFlatRepeat =
+        tiling.selfElements == tiling.totalElements &&
+        IsFlatRepeatPattern(
+            tiling.otherElements, tiling, tiling.otherStride);
+
+    // BF16/INT8 comparison already pays a mandatory Cast/Compare/Select/Cast
+    // chain. Re-reading a complete repeated row for every output row makes
+    // key 7/8 transport dominate that useful Vector work. Re-express a true
+    // row-repeat as INNER_RUN when its metadata proves that exactly one GM row
+    // is zero-stride: the resident executor then loads that row once per AIV
+    // range and streams only the dense operand. Broadcast semantics and the
+    // generic repeat fallbacks are unchanged.
+    if ((dataType == ge::DT_BF16 || dataType == ge::DT_INT8) &&
+        (selfFlatRepeat || otherFlatRepeat)) {
+        BroadcastTiling resident = tiling;
+        if (BuildInnerRunMetadata(resident)) {
+            const bool reuseSelf =
+                resident.selfRowStep == 0 && resident.otherRowStep != 0;
+            const bool reuseOther =
+                resident.otherRowStep == 0 && resident.selfRowStep != 0;
+            if (reuseSelf != reuseOther &&
+                resident.rowCount >= FAST_PATH_MIN_ROWS) {
+                tiling = resident;
+                return BroadcastPattern::INNER_RUN;
+            }
+        }
+    }
     // 周期满足 32B 对齐时沿用可在一个 tile 内拼接多个周期的 FlatRepeat；
     // 非对齐周期改走分段路径，每轮只搬到周期边界且始终写入对齐的 UB 起点。
-    if (tiling.otherElements == tiling.totalElements &&
-        IsFlatRepeatPattern(
-            tiling.selfElements, tiling, tiling.selfStride)) {
+    if (selfFlatRepeat) {
         return tiling.selfElements % alignedElements == 0
             ? BroadcastPattern::SELF_FLAT_REPEAT
             : BroadcastPattern::SELF_UNALIGNED_REPEAT;
     }
-    if (tiling.selfElements == tiling.totalElements &&
-        IsFlatRepeatPattern(
-            tiling.otherElements, tiling, tiling.otherStride)) {
+    if (otherFlatRepeat) {
         return tiling.otherElements % alignedElements == 0
             ? BroadcastPattern::OTHER_FLAT_REPEAT
             : BroadcastPattern::OTHER_UNALIGNED_REPEAT;
@@ -1850,6 +1878,20 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
         HasAdjacentPeriodReuse(tiling, true);
     const bool residentOther = reuseOther &&
         HasAdjacentPeriodReuse(tiling, false);
+    const bool useNarrowResidentRepeat =
+        (dataType == ge::DT_BF16 || dataType == ge::DT_INT8) &&
+        tiling.segmentCount == 1 &&
+        tiling.selfMode == INNER_RUN_CONTIGUOUS &&
+        tiling.otherMode == INNER_RUN_CONTIGUOUS;
+    if (useNarrowResidentRepeat && reuseSelf) {
+        return KeyValue(
+            BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_SINGLE_BUFFER);
+    }
+    if (useNarrowResidentRepeat && reuseOther) {
+        return KeyValue(
+            BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_SINGLE_BUFFER);
+    }
+
     const bool useInt32FlatPipeline =
         dataType == ge::DT_INT32 &&
         USE_INT32_ROW_BATCH && USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST;
@@ -2000,7 +2042,8 @@ bool BuildLayoutIR(const gert::Shape &selfShape, const gert::Shape &otherShape,
     }
 
     layout.shapesEqual = ShapesEqual(selfShape, otherShape);
-    layout.pattern = ClassifyBroadcastPattern(layout.shapesEqual, tiling, layout.typeSize);
+    layout.pattern = ClassifyBroadcastPattern(
+        layout.shapesEqual, tiling, layout.dataType, layout.typeSize);
     return true;
 }
 
