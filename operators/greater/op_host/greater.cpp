@@ -64,7 +64,7 @@ constexpr uint32_t INT32_BATCH_TILE_CANDIDATE = 2048;
 constexpr uint32_t INT32_FOUR_ROW_TILE_CANDIDATE = 2560;
 constexpr uint32_t INT32_BASE_TILE_CANDIDATE = 4096;
 constexpr uint32_t INT32_TWO_ROW_TILE_CANDIDATE = 4864;
-constexpr uint32_t INT32_WIDE_TILE_CANDIDATE = 13056;
+constexpr uint32_t INT32_WIDE_TILE_CANDIDATE = 12160;
 constexpr uint32_t INT32_MAX_REPEAT_ELEMENTS =
     VECTOR_BYTES / sizeof(int32_t);
 constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
@@ -1632,8 +1632,8 @@ uint32_t ChooseInt32ReusedTileElements(const LayoutIR &layout,
     }
 
     // The compact Max/EQ chain and scalar-one materialization open three UB
-    // tiers with explicit TPipe headroom on a 192 KiB AIV: 13056 elements for
-    // an output/scratch-aliased single row, 4864 for a two-row flat batch and 2560 for roughly
+    // tiers with about 10 KiB headroom on a 192 KiB AIV: 12160 elements for a
+    // direct single row, 4864 for a two-row flat batch and 2560 for roughly
     // four rows. Evaluate them together with the established 4096/2048
     // schedules. A wider tile wins only when segment removal offsets any lost
     // row batching in the exact Vector/MTE issue model.
