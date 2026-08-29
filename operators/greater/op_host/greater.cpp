@@ -769,7 +769,8 @@ bool AnalyzeRepeatedBlockSuffix(const BroadcastTiling &tiling,
     return sawBroadcast && repeatElements > 1;
 }
 
-uint64_t EstimateMaterializedPeriodUbBytes(uint32_t tileElements, uint32_t typeSize)
+uint64_t EstimateMaterializedPeriodUbBytes(
+    uint32_t tileElements, uint32_t typeSize, ge::DataType dataType)
 {
     // 单 slot 两侧输入 + 独立 Broadcast destination + bool 输出 +
     // FP16/FP32 Compare 的 mask/ones/select。tileElements 已按 256B
@@ -783,14 +784,25 @@ uint64_t EstimateMaterializedPeriodUbBytes(uint32_t tileElements, uint32_t typeS
         CeilDiv(tileElements, 8), DATA_COPY_ALIGN_BYTES);
     const uint64_t selectBytes =
         static_cast<uint64_t>(tileElements) * sizeof(uint16_t);
-    return 3 * inputBytes + outputBytes + maskBytes + 2 * selectBytes;
+    uint64_t castBytes = 0;
+    if (dataType == ge::DT_BF16) {
+        // BF16 compares in FP32 and owns two FP32 conversion tiles.
+        castBytes = 2 * static_cast<uint64_t>(tileElements) * sizeof(float);
+    } else if (dataType == ge::DT_INT8) {
+        // INT8 values are exactly represented in half; both operands are
+        // converted before the supported half Compare.
+        castBytes = 2 * static_cast<uint64_t>(tileElements) * sizeof(uint16_t);
+    }
+    return 3 * inputBytes + outputBytes + maskBytes + 2 * selectBytes +
+        castBytes;
 }
 
 bool ConfigureMaterializedPeriod(const TargetInfo &target, BroadcastTiling &tiling,
     ge::DataType dataType, BroadcastKey &key)
 {
     if (!USE_MATERIALIZED_PERIOD ||
-        (dataType != ge::DT_FLOAT16 && dataType != ge::DT_FLOAT) ||
+        (dataType != ge::DT_FLOAT16 && dataType != ge::DT_FLOAT &&
+         dataType != ge::DT_BF16 && dataType != ge::DT_INT8) ||
         tiling.rank == 0 || tiling.totalElements == 0) {
         return false;
     }
@@ -923,7 +935,8 @@ bool ConfigureMaterializedPeriod(const TargetInfo &target, BroadcastTiling &tili
         }
         if (executionPeriodLength > std::numeric_limits<uint32_t>::max() ||
             EstimateMaterializedPeriodUbBytes(
-                static_cast<uint32_t>(executionPeriodLength), typeSize) >
+                static_cast<uint32_t>(executionPeriodLength), typeSize,
+                dataType) >
                 MATERIALIZE_UB_LIMIT) {
             continue;
         }

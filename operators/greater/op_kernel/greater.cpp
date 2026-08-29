@@ -3852,6 +3852,8 @@ __aicore__ inline void RunKey(
          !Policy::IS_COMPACT_GATHER &&
          !Policy::IS_RESIDENT_REUSE &&
          Policy::PIPELINE == PipelineKind::NONE) ||
+        (Policy::IS_MATERIALIZED_PERIOD &&
+         ComparePolicy<T>::NEED_CAST) ||
         (!Policy::IS_COMPACT_GATHER &&
          !Policy::IS_RESIDENT_REUSE &&
          ComparePolicy<T>::USE_COMPARE_SCALAR) ||
