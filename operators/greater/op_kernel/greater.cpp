@@ -2151,6 +2151,18 @@ public:
         if constexpr (Policy::METADATA == MetadataKind::INNER_RUN) {
             innerRunMetadata.Load(tiling);
             innerRunMetadata.batchRows = resourcePlan.outputBatchRows;
+            if constexpr (
+                Policy::IS_REUSED_SELF_SINGLE_BUFFER &&
+                !Policy::IS_RESIDENT_REUSE &&
+                !Policy::IS_COMPACT_GATHER) {
+                const uint64_t blockCount =
+                    static_cast<uint64_t>(AscendC::GetBlockNum());
+                useLinearOnePeriodPerCore =
+                    tiling.periodRows != 0 &&
+                    tiling.rowCount == blockCount * tiling.periodRows &&
+                    tiling.otherElements == tiling.totalElements &&
+                    tiling.selfElements == blockCount * tiling.runElements;
+            }
         }
         if constexpr (Policy::METADATA == MetadataKind::MATERIALIZED_PERIOD) {
             materializedPeriodMetadata.Load(tiling);
@@ -2993,6 +3005,31 @@ public:
     __aicore__ inline void ProcessInnerRunBroadcast()
     {
         if constexpr (
+            Policy::IS_REUSED_SELF_SINGLE_BUFFER &&
+            !Policy::IS_RESIDENT_REUSE &&
+            !Policy::IS_COMPACT_GATHER) {
+            // The common [outer, 1, run] versus [outer, period, run]
+            // geometry assigns one complete period to every AIV. Its GM
+            // bases are affine in block_idx, so the rank-generic mixed-radix
+            // cursor only adds Scalar work. The Init predicate proves both
+            // tensors' complete flattened ownership before entering here.
+            if (useLinearOnePeriodPerCore) {
+                const uint64_t periodIndex =
+                    static_cast<uint64_t>(AscendC::GetBlockIdx());
+                InnerRunPeriodWork work{};
+                work.selfBase =
+                    periodIndex * innerRunMetadata.runElements;
+                work.otherBase =
+                    periodIndex * innerRunMetadata.periodRows *
+                    innerRunMetadata.runElements;
+                work.outputOffset = work.otherBase;
+                work.rowCount = innerRunMetadata.periodRows;
+                ProcessInnerRunPeriodChunk(work);
+                return;
+            }
+        }
+
+        if constexpr (
             Policy::PIPELINE != PipelineKind::NONE &&
             ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
             USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST) {
@@ -3744,6 +3781,7 @@ private:
     uint64_t coreLength = 0;
     uint32_t tileElements = 0;
     uint32_t compactGatherIndexCount = 0;
+    bool useLinearOnePeriodPerCore = false;
     BroadcastMetadata broadcastMetadata;
     InnerRunMetadata innerRunMetadata;
     MaterializedPeriodMetadata materializedPeriodMetadata;
