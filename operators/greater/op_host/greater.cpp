@@ -68,7 +68,8 @@ constexpr uint32_t INT32_WIDE_TILE_CANDIDATE = 12160;
 constexpr uint32_t INT32_MAX_REPEAT_ELEMENTS =
     VECTOR_BYTES / sizeof(int32_t);
 constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
-constexpr uint64_t CROSS_OUTER_MIN_DMA_BYTES = 12 * 1024;
+// One complete 30 x 100 INT32 period is exactly 12000 bytes.
+constexpr uint64_t CROSS_OUTER_MIN_DMA_BYTES = 12000;
 constexpr uint32_t CROSS_OUTER_MAX_BATCHES_PER_PERIOD = 2;
 constexpr uint32_t INT32_DIRECT_COUNT_ELEMENTS =
     2 * INT32_MAX_REPEAT_ELEMENTS;

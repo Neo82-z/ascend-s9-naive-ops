@@ -28,7 +28,8 @@ constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
 constexpr uint32_t INT32_MAX_REPEAT_ELEMENTS =
     VECTOR_ALIGN_BYTES / sizeof(int32_t);
 constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
-constexpr uint64_t CROSS_OUTER_MIN_DMA_BYTES = 12 * 1024;
+// One complete 30 x 100 INT32 period is exactly 12000 bytes.
+constexpr uint64_t CROSS_OUTER_MIN_DMA_BYTES = 12000;
 constexpr uint32_t CROSS_OUTER_MAX_BATCHES_PER_PERIOD = 2;
 // MaxInt32Aligned lowers directly only when the flat count is a whole pair of
 // 64-element INT32 repeats. Missing this boundary reintroduces count-mode
