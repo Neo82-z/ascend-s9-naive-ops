@@ -28,9 +28,6 @@ constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
 constexpr uint32_t INT32_MAX_REPEAT_ELEMENTS =
     VECTOR_ALIGN_BYTES / sizeof(int32_t);
 constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
-// Prime relative to the common 30/32/64 outer extents.  It changes only the
-// order in which each core visits reused rows; output ownership is unchanged.
-constexpr uint32_t CROSS_OUTER_PHASE_STRIDE = 7;
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -2624,23 +2621,57 @@ public:
             innerRunMetadata.template RowStep<ChangingSide>();
         const uint64_t blockIndex =
             static_cast<uint64_t>(AscendC::GetBlockIdx());
-        const uint64_t outerPhase =
-            (blockIndex * CROSS_OUTER_PHASE_STRIDE) % plan.outerCount;
+        const uint64_t blockCount =
+            static_cast<uint64_t>(AscendC::GetBlockNum());
 
-        CompactGatherPeriodWorkIterator workIterator;
-        workIterator.InitWithPeriodCount(
-            broadcastMetadata,
-            innerRunMetadata,
-            plan.uniquePeriodCount);
-        InnerRunPeriodWork period{};
-        while (workIterator.Next(
-                broadcastMetadata, innerRunMetadata, period)) {
+        // A complete period is too coarse a scheduling unit when the number
+        // of unique periods is not divisible by blockCount.  For example,
+        // 64 periods on 48 AIVs assigns two periods to 16 cores and one to
+        // the rest, making the kernel wait for a deterministic 2x tail.
+        //
+        // Partition the Cartesian (period, outer) cells instead.  Each core
+        // owns one contiguous cell range, so cell counts differ by at most
+        // one.  A range boundary can split a period and duplicate one
+        // changing-row load, but all cells inside each period fragment still
+        // share that changing batch.  Thus the transport remains far closer
+        // to one load per period than the baseline one load per outer row.
+        const uint64_t totalCells =
+            plan.uniquePeriodCount * plan.outerCount;
+        const uint64_t cellsPerBlock = totalCells / blockCount;
+        const uint64_t extraCells = totalCells % blockCount;
+        uint64_t nextCell = blockIndex * cellsPerBlock +
+            (blockIndex < extraCells ? blockIndex : extraCells);
+        const uint64_t endCell = nextCell + cellsPerBlock +
+            static_cast<uint64_t>(blockIndex < extraCells);
+        if (nextCell >= endCell) {
+            return;
+        }
+
+        uint64_t periodIndex = nextCell / plan.outerCount;
+        uint64_t outerBegin = nextCell - periodIndex * plan.outerCount;
+        InnerRunBroadcastCursor periodCursor;
+        periodCursor.Init(
+            periodIndex * innerRunMetadata.periodRows *
+                innerRunMetadata.runElements,
+            broadcastMetadata);
+
+        while (nextCell < endCell) {
+            const uint64_t remainingCells = endCell - nextCell;
+            const uint64_t remainingOuter = plan.outerCount - outerBegin;
+            const uint64_t ownedOuterCount =
+                remainingCells < remainingOuter
+                    ? remainingCells
+                    : remainingOuter;
             const uint64_t periodReusedBase =
                 SelectOperandValue<ReusedSide>(
-                    period.selfBase, period.otherBase);
+                    periodCursor.selfOffset,
+                    periodCursor.otherOffset);
             const uint64_t periodChangingBase =
                 SelectOperandValue<ChangingSide>(
-                    period.selfBase, period.otherBase);
+                    periodCursor.selfOffset,
+                    periodCursor.otherOffset);
+            const uint64_t periodOutputOffset =
+                periodCursor.outputOffset;
 
             uint64_t completedRows = 0;
             while (completedRows < innerRunMetadata.periodRows) {
@@ -2662,14 +2693,14 @@ public:
                 AscendC::LocalTensor<T> changingLocal =
                     inputTransport.template DeQue<ChangingSide>();
 
-                uint64_t outerIndex = outerPhase;
+                uint64_t outerIndex = outerBegin;
                 uint64_t reusedBase = periodReusedBase +
                     outerIndex * plan.reusedOuterStride;
-                uint64_t outputOffset = period.outputOffset +
+                uint64_t outputOffset = periodOutputOffset +
                     outerIndex * plan.outerOutputStride +
                     completedRows * innerRunMetadata.runElements;
                 for (uint64_t outerWork = 0;
-                     outerWork < plan.outerCount;
+                     outerWork < ownedOuterCount;
                      ++outerWork) {
                     AscendC::LocalTensor<T> reusedProduced =
                         inputTransport.template AllocInnerRun<ReusedSide>(
@@ -2725,19 +2756,23 @@ public:
                         tileElements,
                         innerRunMetadata.runElements);
 
-                    ++outerIndex;
-                    if (outerIndex == plan.outerCount) {
-                        outerIndex = 0;
-                        reusedBase = periodReusedBase;
-                        outputOffset = period.outputOffset +
-                            completedRows * innerRunMetadata.runElements;
-                    } else {
+                    if (outerWork + 1 < ownedOuterCount) {
+                        ++outerIndex;
                         reusedBase += plan.reusedOuterStride;
                         outputOffset += plan.outerOutputStride;
                     }
                 }
                 inputTransport.template Free<ChangingSide>(changingLocal);
                 completedRows += currentRows;
+            }
+
+            nextCell += ownedOuterCount;
+            if (nextCell < endCell) {
+                outerBegin = 0;
+                periodCursor.AdvanceRows(
+                    innerRunMetadata.periodRows,
+                    broadcastMetadata,
+                    innerRunMetadata);
             }
         }
     }
