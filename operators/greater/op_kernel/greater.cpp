@@ -2115,18 +2115,20 @@ public:
         // self -> other -> output -> Vector scratch。
         inputTransport.Init(pipe, self, other, tiling, resourcePlan);
         if constexpr (USE_INT32_OUTPUT_SCRATCH_ALIAS) {
-            constexpr uint32_t UB_BANK_CYCLE_BYTES = 48U * UB_ALIGN_BYTES;
-            const uint32_t legacyOutputBytes =
-                AlignUp(tiling.tileElements, UB_ALIGN_BYTES) *
-                resourcePlan.outputBatchRows;
-            const uint32_t legacyMaskBytes = AlignUp(
-                (resourcePlan.computeElements + 7U) / 8U,
-                UB_ALIGN_BYTES);
-            const uint32_t legacyScratchPhase =
-                (legacyOutputBytes + legacyMaskBytes) % UB_BANK_CYCLE_BYTES;
-            if (legacyScratchPhase != 0U) {
-                pipe.InitBuffer(outputPhaseSpacer, legacyScratchPhase);
-        }
+            if (tiling.tileElements >= 4096U) {
+                constexpr uint32_t UB_BANK_CYCLE_BYTES = 48U * UB_ALIGN_BYTES;
+                const uint32_t legacyOutputBytes =
+                    AlignUp(tiling.tileElements, UB_ALIGN_BYTES) *
+                    resourcePlan.outputBatchRows;
+                const uint32_t legacyMaskBytes = AlignUp(
+                    (resourcePlan.computeElements + 7U) / 8U,
+                    UB_ALIGN_BYTES);
+                const uint32_t legacyScratchPhase =
+                    (legacyOutputBytes + legacyMaskBytes) % UB_BANK_CYCLE_BYTES;
+                if (legacyScratchPhase != 0U) {
+                    pipe.InitBuffer(outputPhaseSpacer, legacyScratchPhase);
+                }
+            }
         }
         outputTransport.Init(pipe, output, tiling, resourcePlan);
 

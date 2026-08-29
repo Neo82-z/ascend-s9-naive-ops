@@ -1152,7 +1152,10 @@ uint64_t EstimateInt32SingleBufferRowBatchUbBytes(const BroadcastTiling &tiling,
         const uint64_t legacyScratchPhase =
             (flatOutputBytes + flatMaskBytes) % UB_BANK_CYCLE_BYTES;
         const uint64_t outputStorageBytes =
-            aliasOutputScratch ? legacyScratchPhase : flatOutputBytes;
+            !aliasOutputScratch
+            ? flatOutputBytes
+            : tiling.tileElements >= INT32_BASE_TILE_CANDIDATE
+            ? legacyScratchPhase : 0;
         const uint64_t rowStrideBlocks =
             static_cast<uint64_t>(tiling.tileElements) * sizeof(int32_t) /
             DATA_COPY_ALIGN_BYTES;
