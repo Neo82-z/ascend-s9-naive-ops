@@ -884,15 +884,16 @@ public:
 
         const uint32_t inputBytes = tiling.tileElements * sizeof(T);
         if (plan.initializeSelf) {
-            // Cross-outer Max/Min reads SELF and OTHER in the same repeat.
-            // A 256-byte phase shift keeps their queue bases out of the same
-            // UB bank group without changing any tensor index or DMA shape.
+            // Preserve natural slot spacing, then phase-shift the following
+            // operand once regardless of SELF queue depth.
             constexpr uint32_t SELF_BANK_PADDING_BYTES = 256;
             pipe.InitBuffer(
                 selfQueue,
                 SelfQueueDepth,
-                inputBytes * plan.selfBatchRows +
-                    (PadSelfQueue ? SELF_BANK_PADDING_BYTES : 0));
+                inputBytes * plan.selfBatchRows);
+            if constexpr (PadSelfQueue) {
+                pipe.InitBuffer(selfPhasePadding, SELF_BANK_PADDING_BYTES);
+            }
         }
         if (plan.initializeOther) {
             pipe.InitBuffer(otherQueue, OtherQueueDepth, inputBytes * plan.otherBatchRows);
@@ -1319,6 +1320,7 @@ private:
 
     AscendC::TQue<AscendC::TPosition::VECIN, SelfQueueDepth> selfQueue;
     AscendC::TQue<AscendC::TPosition::VECIN, OtherQueueDepth> otherQueue;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> selfPhasePadding;
     AscendC::GlobalTensor<T> selfGm;
     AscendC::GlobalTensor<T> otherGm;
     uint64_t selfElements = 0;
