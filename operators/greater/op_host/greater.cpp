@@ -933,11 +933,15 @@ bool ConfigureMaterializedPeriod(const TargetInfo &target, BroadcastTiling &tili
         } else {
             executionPeriodLength = AlignUp(periodElements, vectorElements);
         }
+        const uint64_t materializeUbLimit =
+            dataType == ge::DT_BF16 || dataType == ge::DT_INT8
+            ? UsableTpipeUbBytes(target.ubBytes)
+            : MATERIALIZE_UB_LIMIT;
         if (executionPeriodLength > std::numeric_limits<uint32_t>::max() ||
             EstimateMaterializedPeriodUbBytes(
                 static_cast<uint32_t>(executionPeriodLength), typeSize,
                 dataType) >
-                MATERIALIZE_UB_LIMIT) {
+                materializeUbLimit) {
             continue;
         }
 
