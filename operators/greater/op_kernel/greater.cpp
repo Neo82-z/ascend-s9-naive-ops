@@ -860,7 +860,8 @@ __aicore__ inline uint32_t ComputeAlignmentElements()
 
 // MTE2 owner：唯一持有两侧 VECIN queue 和输入 GM。OperandSide 把左右
 // 对称路径折叠为同一个编译期实现，不在热循环增加运行时分支。
-template <typename T, uint32_t SelfQueueDepth, uint32_t OtherQueueDepth>
+template <typename T, uint32_t SelfQueueDepth, uint32_t OtherQueueDepth,
+          bool PadSelfQueue = false>
 class InputTileIterator {
     struct LocalPair {
         AscendC::LocalTensor<T> self;
@@ -883,7 +884,15 @@ public:
 
         const uint32_t inputBytes = tiling.tileElements * sizeof(T);
         if (plan.initializeSelf) {
-            pipe.InitBuffer(selfQueue, SelfQueueDepth, inputBytes * plan.selfBatchRows);
+            // Cross-outer Max/Min reads SELF and OTHER in the same repeat.
+            // A 256-byte phase shift keeps their queue bases out of the same
+            // UB bank group without changing any tensor index or DMA shape.
+            constexpr uint32_t SELF_BANK_PADDING_BYTES = 256;
+            pipe.InitBuffer(
+                selfQueue,
+                SelfQueueDepth,
+                inputBytes * plan.selfBatchRows +
+                    (PadSelfQueue ? SELF_BANK_PADDING_BYTES : 0));
         }
         if (plan.initializeOther) {
             pipe.InitBuffer(otherQueue, OtherQueueDepth, inputBytes * plan.otherBatchRows);
@@ -3671,8 +3680,8 @@ private:
     // Kernel 只保留 metadata 与执行编排；MTE2、Vector、MTE3
     // 分别由三个拥有自身资源的组件管理。
     AscendC::TPipe pipe;
-    InputTileIterator<T, Queues::SELF_DEPTH, Queues::OTHER_DEPTH>
-        inputTransport;
+    InputTileIterator<T, Queues::SELF_DEPTH, Queues::OTHER_DEPTH,
+        Policy::IS_CROSS_OUTER_REUSE> inputTransport;
     CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER,
         Policy::IS_COMPACT_GATHER> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
