@@ -1,0 +1,4 @@
+label,baseline_task_us,candidate_task_us,task_delta_percent,baseline_scalar_us,candidate_scalar_us,baseline_vec_us,candidate_vec_us
+int32-key21-self-period4,13.000,10.040,-22.77,4.396,2.968,2.538,0.743
+int32-key21-short-self,13.440,10.380,-22.77,4.550,2.842,2.915,0.960
+int32-compact-gather-run300,107.000,98.980,-7.50,26.607,22.046,78.045,72.505
