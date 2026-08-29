@@ -20,7 +20,7 @@ profile_protocol="greater-msprof-single-launch-v2"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--suite smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|materialized-period|cross-scalar-period]" \
+  echo "usage: $0 --case-dir PATH [--suite smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|materialized-period|cross-scalar-period]" \
     >&2
 }
 
@@ -69,7 +69,7 @@ if [[ -z "${expected_physical_soc}" ]]; then
   exit 2
 fi
 case "${profile_suite}" in
-  smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|materialized-period|cross-scalar-period) ;;
+  smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|materialized-period|cross-scalar-period) ;;
   *)
     usage
     exit 2
@@ -563,6 +563,22 @@ elif [[ "${profile_suite}" == "double-buffer" ]]; then
     "fp16-db-control-two-sided-3000|two-sided-2024x3000|float16"
     "fp16-db-control-reverse-3000|reverse-two-sided-2024x3000|float16"
     "fp16-db-control-3072|two-sided-2024x3072|float16"
+  )
+elif [[ "${profile_suite}" == "narrow-dtype-atlas" ]]; then
+  # Profile the five major physical layouts for BF16 and INT8 without changing
+  # production routing. This identifies whether transport or the mandatory
+  # Cast/Compare/Select/Cast chain owns each dtype's critical path.
+  specs=(
+    "bf16-dense|same-2024x3000|bfloat16"
+    "bf16-row-repeat|row-2024x3000|bfloat16"
+    "bf16-scalar|scalar-2024x3000|bfloat16"
+    "bf16-reuse-other|middle-axis-2024x30x100|bfloat16"
+    "bf16-reuse-self|reverse-middle-axis-2024x30x100|bfloat16"
+    "int8-dense|same-2024x3000|int8"
+    "int8-row-repeat|row-2024x3000|int8"
+    "int8-scalar|scalar-2024x3000|int8"
+    "int8-reuse-other|middle-axis-2024x30x100|int8"
+    "int8-reuse-self|reverse-middle-axis-2024x30x100|int8"
   )
 elif [[ "${profile_suite}" == "int32-row-batch" ]]; then
   # The first pair remains key 9 in both builds; feature ON changes only the
