@@ -28,7 +28,7 @@ constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
 constexpr uint32_t INT32_MAX_REPEAT_ELEMENTS =
     VECTOR_ALIGN_BYTES / sizeof(int32_t);
 constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
-constexpr uint64_t CROSS_OUTER_MIN_DMA_BYTES = 16 * 1024;
+constexpr uint64_t CROSS_OUTER_MIN_DMA_BYTES = 12 * 1024;
 constexpr uint32_t CROSS_OUTER_MAX_BATCHES_PER_PERIOD = 2;
 // MaxInt32Aligned lowers directly only when the flat count is a whole pair of
 // 64-element INT32 repeats. Missing this boundary reintroduces count-mode
@@ -2672,8 +2672,11 @@ public:
         }
         const uint64_t uniquePeriodCount =
             rowsPerOuter / innerRunMetadata.periodRows;
-        if (uniquePeriodCount <
-            static_cast<uint64_t>(AscendC::GetBlockNum())) {
+        // The executor partitions Cartesian (period, outer) cells, not only
+        // periods.  A single shared changing period can still saturate every
+        // AIV when it is paired with enough distinct reused outer rows.
+        const uint64_t totalCells = uniquePeriodCount * outerCount;
+        if (totalCells < static_cast<uint64_t>(AscendC::GetBlockNum())) {
             return false;
         }
 
@@ -2701,9 +2704,10 @@ public:
         // A source-level 2D copy still consists of row blocks. Admit loop
         // interchange only when even the shortest physical batch reaches the
         // measured bandwidth knee and every compute rectangle stays on the
-        // direct INT32 repeat lowering. B1 crossover evidence: 448/512 win by
-        // 21--28%; 100 is below 16 KiB, 576 misses the 128-element count
-        // boundary, and 640+ require at least three batches.
+        // direct INT32 repeat lowering. 12 KiB is admitted only for the
+        // cross-outer schedule that removes at least 25% of physical row
+        // blocks below; ordinary per-period transport keeps its established
+        // policy.
         if (minimumBatchRows * innerRunMetadata.runElements * sizeof(T) <
                 CROSS_OUTER_MIN_DMA_BYTES ||
             (fullBatchRows * tileElements) %

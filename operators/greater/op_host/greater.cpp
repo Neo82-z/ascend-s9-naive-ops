@@ -68,7 +68,7 @@ constexpr uint32_t INT32_WIDE_TILE_CANDIDATE = 12160;
 constexpr uint32_t INT32_MAX_REPEAT_ELEMENTS =
     VECTOR_BYTES / sizeof(int32_t);
 constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
-constexpr uint64_t CROSS_OUTER_MIN_DMA_BYTES = 16 * 1024;
+constexpr uint64_t CROSS_OUTER_MIN_DMA_BYTES = 12 * 1024;
 constexpr uint32_t CROSS_OUTER_MAX_BATCHES_PER_PERIOD = 2;
 constexpr uint32_t INT32_DIRECT_COUNT_ELEMENTS =
     2 * INT32_MAX_REPEAT_ELEMENTS;
@@ -1440,7 +1440,11 @@ bool ShouldUseCrossOuterReuse(
         return false;
     }
     const uint64_t uniquePeriodCount = rowsPerOuter / tiling.periodRows;
-    if (uniquePeriodCount < blockDim) {
+    // Device partitions the Cartesian product, so outer rows contribute
+    // parallel work even when there is only one unique changing period.
+    // Retain the occupancy guard over cells rather than the obsolete period
+    // count.
+    if (uniquePeriodCount * outerCount < blockDim) {
         return false;
     }
 
@@ -2076,7 +2080,11 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
             plan.tilingKey == KeyValue(
                 BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_SINGLE_BUFFER) ||
             plan.tilingKey == KeyValue(
-                BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_SINGLE_BUFFER);
+                BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_SINGLE_BUFFER) ||
+            plan.tilingKey == KeyValue(
+                BroadcastKey::INNER_RUN_REUSED_SELF_COMPACT_GATHER) ||
+            plan.tilingKey == KeyValue(
+                BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_GATHER);
         if (hasCrossOuterBaseKey && ShouldUseCrossOuterReuse(
                 tiling, layout.dataType, plan.blockDim)) {
             plan.tilingKey = tiling.selfRowStep == 0
