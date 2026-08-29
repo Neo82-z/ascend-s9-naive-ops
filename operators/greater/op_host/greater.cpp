@@ -1308,8 +1308,8 @@ bool HasAdjacentSelfPeriodReuse(const BroadcastTiling &tiling)
         HasAdjacentPeriodReuse(tiling, true);
 }
 
-bool ShouldUseCrossOuterReuse(
-    const BroadcastTiling &tiling, ge::DataType dataType, uint32_t blockDim)
+bool ConfigureCrossOuterReuse(
+    BroadcastTiling &tiling, ge::DataType dataType, uint32_t blockDim)
 {
     if (dataType != ge::DT_INT32 || blockDim == 0 ||
         !USE_INT32_ROW_BATCH || !USE_INT32_MAX_EQ ||
@@ -1366,7 +1366,14 @@ bool ShouldUseCrossOuterReuse(
     }
 
     const uint64_t outerCount = tiling.outputShape[crossAxis];
-    if (outerCount < 2 || tiling.rowCount % outerCount != 0) {
+    const uint64_t reusedOuterStride = reuseSelf
+        ? tiling.selfStride[crossAxis]
+        : tiling.otherStride[crossAxis];
+    if (outerCount < 2 || outerCount > UINT16_MAX ||
+        reusedOuterStride < tiling.runElements ||
+        (reusedOuterStride - tiling.runElements) * sizeof(int32_t) >
+            UINT32_MAX ||
+        tiling.rowCount % outerCount != 0) {
         return false;
     }
     const uint64_t rowsPerOuter = tiling.rowCount / outerCount;
@@ -1399,6 +1406,18 @@ bool ShouldUseCrossOuterReuse(
         return false;
     }
 
+    // Retain every reused row owned by one period fragment across all
+    // changing batches. This removes the remaining duplicate reused-side
+    // MTE2 loads, but only when the expanded queue still fits the 184 KiB
+    // CANN 8.5 TPipe budget.
+    const uint64_t residentReusedUbBytes =
+        EstimateInt32SingleBufferRowBatchUbBytes(
+            tiling, tiling.batchRows) +
+        (outerCount - 1) * tiling.tileElements * sizeof(int32_t);
+    if (residentReusedUbBytes > ASCENDC_TPIPE_UB_LIMIT) {
+        return false;
+    }
+
     const uint64_t baselineChangingBlocks =
         outerCount * tiling.periodRows;
     const uint64_t removedChangingBlocks =
@@ -1411,6 +1430,10 @@ bool ShouldUseCrossOuterReuse(
         return false;
     }
 
+    // periodElements is owned by materialized-period keys 14--17. Under
+    // compile-time keys 27/28 it carries the resident reused-row capacity
+    // without growing BroadcastTiling.
+    tiling.periodElements = outerCount;
     return true;
 }
 
@@ -2011,7 +2034,7 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
                 BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_SINGLE_BUFFER) ||
             plan.tilingKey == KeyValue(
                 BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_SINGLE_BUFFER);
-        if (hasCrossOuterBaseKey && ShouldUseCrossOuterReuse(
+        if (hasCrossOuterBaseKey && ConfigureCrossOuterReuse(
                 tiling, layout.dataType, plan.blockDim)) {
             plan.tilingKey = tiling.selfRowStep == 0
                 ? KeyValue(BroadcastKey::INNER_RUN_REUSED_SELF_CROSS_OUTER)

@@ -2013,6 +2013,15 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
     } else if constexpr (Policy::PIPELINE == PipelineKind::REUSED_OTHER) {
         plan.selfBatchRows = batchRows;
     }
+    if constexpr (Policy::IS_CROSS_OUTER_REUSE) {
+        const uint32_t residentOuterRows =
+            static_cast<uint32_t>(tiling.periodElements);
+        if constexpr (Policy::SIDE == OperandSide::SELF) {
+            plan.selfBatchRows = residentOuterRows;
+        } else {
+            plan.otherBatchRows = residentOuterRows;
+        }
+    }
     if constexpr (
         Policy::METADATA == MetadataKind::INNER_RUN &&
         Policy::PIPELINE == PipelineKind::NONE &&
@@ -2719,6 +2728,18 @@ public:
             const uint64_t periodOutputOffset =
                 periodCursor.outputOffset;
 
+            AscendC::LocalTensor<T> reusedProduced =
+                inputTransport.template AllocInnerRunRows<ReusedSide>(
+                    periodReusedBase +
+                        outerBegin * plan.reusedOuterStride,
+                    0,
+                    static_cast<uint32_t>(ownedOuterCount),
+                    plan.reusedOuterStride,
+                    validLength);
+            inputTransport.template EnQue<ReusedSide>(reusedProduced);
+            AscendC::LocalTensor<T> reusedRowsLocal =
+                inputTransport.template DeQue<ReusedSide>();
+
             uint64_t completedRows = 0;
             while (completedRows < innerRunMetadata.periodRows) {
                 const uint64_t remainingRows =
@@ -2739,25 +2760,16 @@ public:
                 AscendC::LocalTensor<T> changingLocal =
                     inputTransport.template DeQue<ChangingSide>();
 
-                uint64_t outerIndex = outerBegin;
-                uint64_t reusedBase = periodReusedBase +
-                    outerIndex * plan.reusedOuterStride;
                 uint64_t outputOffset = periodOutputOffset +
-                    outerIndex * plan.outerOutputStride +
+                    outerBegin * plan.outerOutputStride +
                     completedRows * innerRunMetadata.runElements;
                 for (uint64_t outerWork = 0;
                      outerWork < ownedOuterCount;
                      ++outerWork) {
-                    AscendC::LocalTensor<T> reusedProduced =
-                        inputTransport.template AllocInnerRun<ReusedSide>(
-                            reusedBase,
-                            0,
-                            validLength,
-                            innerRunMetadata.template Mode<ReusedSide>());
-                    inputTransport.template EnQue<ReusedSide>(
-                        reusedProduced);
                     AscendC::LocalTensor<T> reusedLocal =
-                        inputTransport.template DeQue<ReusedSide>();
+                        reusedRowsLocal[
+                            static_cast<uint32_t>(outerWork) *
+                            tileElements];
                     AscendC::LocalTensor<uint8_t> outputLocal =
                         outputTransport.Alloc();
                     if (currentRows == 1) {
@@ -2793,7 +2805,6 @@ public:
                                 currentRows * tileElements);
                         }
                     }
-                    inputTransport.template Free<ReusedSide>(reusedLocal);
                     outputTransport.EnQue(outputLocal);
                     outputTransport.CopyStridedRows(
                         outputOffset,
@@ -2803,14 +2814,13 @@ public:
                         innerRunMetadata.runElements);
 
                     if (outerWork + 1 < ownedOuterCount) {
-                        ++outerIndex;
-                        reusedBase += plan.reusedOuterStride;
                         outputOffset += plan.outerOutputStride;
                     }
                 }
                 inputTransport.template Free<ChangingSide>(changingLocal);
                 completedRows += currentRows;
             }
+            inputTransport.template Free<ReusedSide>(reusedRowsLocal);
 
             nextCell += ownedOuterCount;
             if (nextCell < endCell) {
