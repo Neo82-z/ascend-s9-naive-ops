@@ -165,6 +165,36 @@ CASES = {
             (40, 30, 100),
             "inner-run(reused-self,key21-compact-gather)",
         ),
+        # Compact-gather setup/steady-state decomposition.  The compact
+        # period iterator keeps blockDim at 40 while each AIV receives
+        # exactly 1/2/4/8/16 complete periods.  Kernel-global setup cost is
+        # therefore the intercept of Task versus periods-per-AIV; the slope
+        # measures steady complete-period work without changing run length,
+        # period geometry, queue depth, or physical executor.
+        BenchmarkCase(
+            "reverse-middle-axis-80x30x100",
+            (80, 1, 100),
+            (80, 30, 100),
+            "inner-run(reused-self,key21-compact-gather;2-periods-per-aiv)",
+        ),
+        BenchmarkCase(
+            "reverse-middle-axis-160x30x100",
+            (160, 1, 100),
+            (160, 30, 100),
+            "inner-run(reused-self,key21-compact-gather;4-periods-per-aiv)",
+        ),
+        BenchmarkCase(
+            "reverse-middle-axis-320x30x100",
+            (320, 1, 100),
+            (320, 30, 100),
+            "inner-run(reused-self,key21-compact-gather;8-periods-per-aiv)",
+        ),
+        BenchmarkCase(
+            "reverse-middle-axis-640x30x100",
+            (640, 1, 100),
+            (640, 30, 100),
+            "inner-run(reused-self,key21-compact-gather;16-periods-per-aiv)",
+        ),
         # Route census for the former non-9A key9 space. Production selects
         # key20 for long/multi-segment reused-self work and key21 for the
         # small-period compact case.
