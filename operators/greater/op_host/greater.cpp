@@ -68,8 +68,8 @@ constexpr uint32_t INT32_WIDE_TILE_CANDIDATE = 12160;
 constexpr uint32_t INT32_MAX_REPEAT_ELEMENTS =
     VECTOR_BYTES / sizeof(int32_t);
 constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
-// One complete 30 x 100 INT32 period is exactly 12000 bytes.
-constexpr uint64_t CROSS_OUTER_MIN_DMA_BYTES = 12000;
+constexpr uint64_t CROSS_OUTER_MIN_DMA_BYTES = 16 * 1024;
+constexpr uint64_t CROSS_OUTER_SINGLE_PERIOD_MIN_DMA_BYTES = 12000;
 constexpr uint32_t CROSS_OUTER_MAX_BATCHES_PER_PERIOD = 2;
 constexpr uint32_t INT32_DIRECT_COUNT_ELEMENTS =
     2 * INT32_MAX_REPEAT_ELEMENTS;
@@ -1441,14 +1441,6 @@ bool ShouldUseCrossOuterReuse(
         return false;
     }
     const uint64_t uniquePeriodCount = rowsPerOuter / tiling.periodRows;
-    // Device partitions the Cartesian product, so outer rows contribute
-    // parallel work even when there is only one unique changing period.
-    // Retain the occupancy guard over cells rather than the obsolete period
-    // count.
-    if (uniquePeriodCount * outerCount < blockDim) {
-        return false;
-    }
-
     const uint64_t batchesPerPeriod =
         CeilDiv(tiling.periodRows, tiling.batchRows);
     if (batchesPerPeriod > CROSS_OUTER_MAX_BATCHES_PER_PERIOD) {
@@ -1461,8 +1453,15 @@ bool ShouldUseCrossOuterReuse(
         : tiling.batchRows;
     const uint64_t minimumBatchRows =
         std::min<uint64_t>(fullBatchRows, tailBatchRows);
-    if (minimumBatchRows * tiling.runElements * sizeof(int32_t) <
-            CROSS_OUTER_MIN_DMA_BYTES ||
+    const uint64_t minimumBatchBytes =
+        minimumBatchRows * tiling.runElements * sizeof(int32_t);
+    const bool establishedSchedule =
+        uniquePeriodCount >= blockDim &&
+        minimumBatchBytes >= CROSS_OUTER_MIN_DMA_BYTES;
+    const bool singlePeriodSchedule =
+        uniquePeriodCount == 1 && outerCount >= blockDim &&
+        minimumBatchBytes >= CROSS_OUTER_SINGLE_PERIOD_MIN_DMA_BYTES;
+    if ((!establishedSchedule && !singlePeriodSchedule) ||
         (fullBatchRows * tiling.tileElements) %
             INT32_DIRECT_COUNT_ELEMENTS != 0 ||
         (tailBatchRows * tiling.tileElements) %

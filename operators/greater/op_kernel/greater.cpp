@@ -28,8 +28,8 @@ constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
 constexpr uint32_t INT32_MAX_REPEAT_ELEMENTS =
     VECTOR_ALIGN_BYTES / sizeof(int32_t);
 constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
-// One complete 30 x 100 INT32 period is exactly 12000 bytes.
-constexpr uint64_t CROSS_OUTER_MIN_DMA_BYTES = 12000;
+constexpr uint64_t CROSS_OUTER_MIN_DMA_BYTES = 16 * 1024;
+constexpr uint64_t CROSS_OUTER_SINGLE_PERIOD_MIN_DMA_BYTES = 12000;
 constexpr uint32_t CROSS_OUTER_MAX_BATCHES_PER_PERIOD = 2;
 // MaxInt32Aligned lowers directly only when the flat count is a whole pair of
 // 64-element INT32 repeats. Missing this boundary reintroduces count-mode
@@ -2673,14 +2673,6 @@ public:
         }
         const uint64_t uniquePeriodCount =
             rowsPerOuter / innerRunMetadata.periodRows;
-        // The executor partitions Cartesian (period, outer) cells, not only
-        // periods.  A single shared changing period can still saturate every
-        // AIV when it is paired with enough distinct reused outer rows.
-        const uint64_t totalCells = uniquePeriodCount * outerCount;
-        if (totalCells < static_cast<uint64_t>(AscendC::GetBlockNum())) {
-            return false;
-        }
-
         // Loop interchange removes (outerCount - 1) copies of the changing
         // rows, but adds one reused-row load for every outer coordinate and
         // batch.  Require at least 25% net physical-block reduction before
@@ -2701,16 +2693,21 @@ public:
             : innerRunMetadata.batchRows;
         const uint64_t minimumBatchRows =
             fullBatchRows < tailBatchRows ? fullBatchRows : tailBatchRows;
-
-        // A source-level 2D copy still consists of row blocks. Admit loop
-        // interchange only when even the shortest physical batch reaches the
-        // measured bandwidth knee and every compute rectangle stays on the
-        // direct INT32 repeat lowering. 12 KiB is admitted only for the
-        // cross-outer schedule that removes at least 25% of physical row
-        // blocks below; ordinary per-period transport keeps its established
-        // policy.
-        if (minimumBatchRows * innerRunMetadata.runElements * sizeof(T) <
-                CROSS_OUTER_MIN_DMA_BYTES ||
+        const uint64_t minimumBatchBytes =
+            minimumBatchRows * innerRunMetadata.runElements * sizeof(T);
+        const uint64_t blockNum =
+            static_cast<uint64_t>(AscendC::GetBlockNum());
+        // Preserve the established multi-period admission contract. The
+        // exception exists only when one changing period is shared by enough
+        // outer rows to occupy every AIV; broadening the 12000-byte threshold
+        // to multi-period shapes regresses the resident executor.
+        const bool establishedSchedule =
+            uniquePeriodCount >= blockNum &&
+            minimumBatchBytes >= CROSS_OUTER_MIN_DMA_BYTES;
+        const bool singlePeriodSchedule =
+            uniquePeriodCount == 1 && outerCount >= blockNum &&
+            minimumBatchBytes >= CROSS_OUTER_SINGLE_PERIOD_MIN_DMA_BYTES;
+        if ((!establishedSchedule && !singlePeriodSchedule) ||
             (fullBatchRows * tileElements) %
                 INT32_DIRECT_COUNT_ELEMENTS != 0 ||
             (tailBatchRows * tileElements) %
