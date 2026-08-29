@@ -28,6 +28,13 @@ constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
 constexpr uint32_t INT32_MAX_REPEAT_ELEMENTS =
     VECTOR_ALIGN_BYTES / sizeof(int32_t);
 constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
+constexpr uint64_t CROSS_OUTER_MIN_DMA_BYTES = 16 * 1024;
+constexpr uint32_t CROSS_OUTER_MAX_BATCHES_PER_PERIOD = 2;
+// MaxInt32Aligned lowers directly only when the flat count is a whole pair of
+// 64-element INT32 repeats. Missing this boundary reintroduces count-mode
+// setup on every cross-outer fragment and erases the saved MTE2 window.
+constexpr uint32_t INT32_DIRECT_COUNT_ELEMENTS =
+    2 * INT32_MAX_REPEAT_ELEMENTS;
 
 enum class OperandSide : uint8_t {
     SELF,
@@ -2588,6 +2595,33 @@ public:
             (innerRunMetadata.periodRows +
                 innerRunMetadata.batchRows - 1) /
             innerRunMetadata.batchRows;
+        if (batchesPerPeriod > CROSS_OUTER_MAX_BATCHES_PER_PERIOD) {
+            return false;
+        }
+        const uint64_t tailBatchRows =
+            innerRunMetadata.periodRows -
+            (batchesPerPeriod - 1) * innerRunMetadata.batchRows;
+        const uint64_t fullBatchRows = batchesPerPeriod == 1
+            ? tailBatchRows
+            : innerRunMetadata.batchRows;
+        const uint64_t minimumBatchRows =
+            fullBatchRows < tailBatchRows ? fullBatchRows : tailBatchRows;
+
+        // A source-level 2D copy still consists of row blocks. Admit loop
+        // interchange only when even the shortest physical batch reaches the
+        // measured bandwidth knee and every compute rectangle stays on the
+        // direct INT32 repeat lowering. B1 crossover evidence: 448/512 win by
+        // 21--28%; 100 is below 16 KiB, 576 misses the 128-element count
+        // boundary, and 640+ require at least three batches.
+        if (minimumBatchRows * innerRunMetadata.runElements * sizeof(T) <
+                CROSS_OUTER_MIN_DMA_BYTES ||
+            (fullBatchRows * tileElements) %
+                INT32_DIRECT_COUNT_ELEMENTS != 0 ||
+            (tailBatchRows * tileElements) %
+                INT32_DIRECT_COUNT_ELEMENTS != 0) {
+            return false;
+        }
+
         const uint64_t baselineChangingBlocks =
             outerCount * innerRunMetadata.periodRows;
         const uint64_t removedChangingBlocks =
