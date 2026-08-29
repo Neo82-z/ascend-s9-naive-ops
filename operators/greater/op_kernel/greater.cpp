@@ -779,21 +779,11 @@ public:
         const uint32_t sourceGapBlocks =
             (sourceRowPitch - paddedRowBytes) / UB_ALIGN_BYTES;
         const uint32_t destinationGapBytes = static_cast<uint32_t>(destinationRowPitch - validLength);
-
-        // Mirror the MTE2 collapse for a compact VECOUT rectangle.  This is
-        // legal only when neither UB nor GM has a row gap, so segmented tails
-        // retain the existing bounded 2D store.
-        uint16_t copyBlockCount = static_cast<uint16_t>(rowCount);
-        uint32_t copyBlockBytes = validLength;
-        if (sourceGapBlocks == 0 && destinationGapBytes == 0) {
-            copyBlockCount = 1;
-            copyBlockBytes = rowCount * validLength;
-        }
         AscendC::DataCopyExtParams copyParams{
-            copyBlockCount,
-            copyBlockBytes,
-            copyBlockCount == 1 ? 0 : sourceGapBlocks,
-            copyBlockCount == 1 ? 0 : destinationGapBytes,
+            static_cast<uint16_t>(rowCount),
+            validLength,
+            sourceGapBlocks,
+            destinationGapBytes,
             0,
         };
         AscendC::DataCopyPad(outputGm[offset], outputLocal, copyParams);
@@ -1164,21 +1154,11 @@ public:
             (rowStep - validLength) * static_cast<uint64_t>(sizeof(T)));
         const uint32_t destinationGapBlocks =
             (rowPitchBytes - paddedBlockBytes) / UB_ALIGN_BYTES;
-
-        // When both sides are physically adjacent, keeping rowCount as the
-        // DMA blockCount only preserves a logical 2D shape.  Collapse it to
-        // one physical block so MTE2 sees the complete contiguous rectangle.
-        uint16_t copyBlockCount = static_cast<uint16_t>(rowCount);
-        uint32_t copyBlockBytes = blockBytes;
-        if (sourceGapBytes == 0 && destinationGapBlocks == 0) {
-            copyBlockCount = 1;
-            copyBlockBytes = rowCount * blockBytes;
-        }
         AscendC::DataCopyExtParams copyParams{
-            copyBlockCount,
-            copyBlockBytes,
-            copyBlockCount == 1 ? 0 : sourceGapBytes,
-            copyBlockCount == 1 ? 0 : destinationGapBlocks,
+            static_cast<uint16_t>(rowCount),
+            blockBytes,
+            sourceGapBytes,
+            destinationGapBlocks,
             0,
         };
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
