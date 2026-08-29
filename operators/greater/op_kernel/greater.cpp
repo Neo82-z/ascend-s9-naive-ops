@@ -712,8 +712,7 @@ __aicore__ inline uint32_t AlignUp(uint32_t value, uint32_t alignment);
 
 // MTE3 owner：唯一持有 VECOUT queue 和输出 GM。Kernel 只决定何时写出，
 // 这里统一维护 DeQue -> DMA -> FreeTensor 的生命周期。
-template <uint32_t QueueDepth, bool AliasInt32Scratch = false,
-          bool DisableStreamingL2 = false>
+template <uint32_t QueueDepth, bool AliasInt32Scratch = false>
 class OutputEpilogue {
 public:
     __aicore__ inline void Init(
@@ -724,10 +723,6 @@ public:
     {
         this->tileElements = tiling.tileElements;
         outputGm.SetGlobalBuffer((__gm__ uint8_t *)output, tiling.totalElements);
-        if constexpr (DisableStreamingL2) {
-            outputGm.template SetL2CacheHint<AscendC::CacheRwMode::WRITE>(
-                AscendC::CacheMode::CACHE_MODE_DISABLE);
-        }
         const uint32_t outputElementBytes =
             AliasInt32Scratch ? sizeof(int32_t) : sizeof(uint8_t);
         const uint32_t outputBytes = AlignUp(
@@ -869,8 +864,7 @@ __aicore__ inline uint32_t ComputeAlignmentElements()
 // 对称路径折叠为同一个编译期实现，不在热循环增加运行时分支。
 template <typename T, uint32_t SelfQueueDepth, uint32_t OtherQueueDepth,
           bool PadSelfQueue = false,
-          bool UseSeparateSelfPhaseSpacer = false,
-          bool DisableStreamingL2 = false>
+          bool UseSeparateSelfPhaseSpacer = false>
 class InputTileIterator {
     struct LocalPair {
         AscendC::LocalTensor<T> self;
@@ -890,15 +884,6 @@ public:
         this->tileElements = tiling.tileElements;
         selfGm.SetGlobalBuffer((__gm__ T *)self, tiling.selfElements);
         otherGm.SetGlobalBuffer((__gm__ T *)other, tiling.otherElements);
-        if constexpr (DisableStreamingL2) {
-            if (tiling.selfRowStep == 0 && tiling.otherRowStep != 0) {
-                otherGm.template SetL2CacheHint<AscendC::CacheRwMode::READ>(
-                    AscendC::CacheMode::CACHE_MODE_DISABLE);
-            } else if (tiling.otherRowStep == 0 && tiling.selfRowStep != 0) {
-                selfGm.template SetL2CacheHint<AscendC::CacheRwMode::READ>(
-                    AscendC::CacheMode::CACHE_MODE_DISABLE);
-            }
-        }
 
         const uint32_t inputBytes = tiling.tileElements * sizeof(T);
         if (plan.initializeSelf) {
@@ -3771,17 +3756,12 @@ private:
          (Policy::IS_RESIDENT_REUSE &&
           Policy::PIPELINE == PipelineKind::REUSED_OTHER)),
         Policy::IS_RESIDENT_REUSE &&
-        Policy::PIPELINE == PipelineKind::REUSED_OTHER,
-        ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
-        Policy::METADATA == MetadataKind::INNER_RUN> inputTransport;
+        Policy::PIPELINE == PipelineKind::REUSED_OTHER> inputTransport;
     CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER,
         Policy::IS_COMPACT_GATHER, USE_INT32_OUTPUT_SCRATCH_ALIAS> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     CompactGatherIndex<Policy::IS_COMPACT_GATHER> gatherIndex;
-    OutputEpilogue<OUTPUT_QUEUE_DEPTH,
-        USE_INT32_OUTPUT_SCRATCH_ALIAS,
-        ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
-        Policy::METADATA == MetadataKind::INNER_RUN> outputTransport;
+    OutputEpilogue<OUTPUT_QUEUE_DEPTH, USE_INT32_OUTPUT_SCRATCH_ALIAS> outputTransport;
     AscendC::TBuf<AscendC::TPosition::VECCALC>
         outputPhaseSpacer;
     AscendC::TBuf<AscendC::TPosition::VECCALC>
