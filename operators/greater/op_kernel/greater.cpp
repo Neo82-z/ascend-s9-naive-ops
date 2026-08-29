@@ -776,14 +776,26 @@ public:
         // 则使用 runElements，避免把下一逻辑行的尾 segment 紧贴写出。
         AscendC::LocalTensor<uint8_t> outputLocal =
             outputQueue.template DeQue<uint8_t>();
+        const bool contiguousRows =
+            sourceRowPitch == validLength &&
+            destinationRowPitch == validLength;
         const uint32_t paddedRowBytes =
             AlignUp(validLength, UB_ALIGN_BYTES);
-        const uint32_t sourceGapBlocks =
-            (sourceRowPitch - paddedRowBytes) / UB_ALIGN_BYTES;
-        const uint32_t destinationGapBytes = static_cast<uint32_t>(destinationRowPitch - validLength);
+        const uint16_t physicalBlockCount = contiguousRows
+            ? 1
+            : static_cast<uint16_t>(rowCount);
+        const uint32_t physicalBlockBytes = contiguousRows
+            ? rowCount * validLength
+            : validLength;
+        const uint32_t sourceGapBlocks = contiguousRows
+            ? 0
+            : (sourceRowPitch - paddedRowBytes) / UB_ALIGN_BYTES;
+        const uint32_t destinationGapBytes = contiguousRows
+            ? 0
+            : static_cast<uint32_t>(destinationRowPitch - validLength);
         AscendC::DataCopyExtParams copyParams{
-            static_cast<uint16_t>(rowCount),
-            validLength,
+            physicalBlockCount,
+            physicalBlockBytes,
             sourceGapBlocks,
             destinationGapBytes,
             0,
@@ -1152,17 +1164,28 @@ public:
         AscendC::LocalTensor<T> local = Alloc<Side>();
         const uint32_t blockBytes =
             validLength * static_cast<uint32_t>(sizeof(T));
+        const bool contiguousRows =
+            rowStep == validLength && tileElements == validLength;
         const uint32_t paddedBlockBytes =
             AlignUp(blockBytes, UB_ALIGN_BYTES);
         const uint32_t rowPitchBytes =
             tileElements * static_cast<uint32_t>(sizeof(T));
-        const uint32_t sourceGapBytes = static_cast<uint32_t>(
-            (rowStep - validLength) * static_cast<uint64_t>(sizeof(T)));
-        const uint32_t destinationGapBlocks =
-            (rowPitchBytes - paddedBlockBytes) / UB_ALIGN_BYTES;
+        const uint16_t physicalBlockCount = contiguousRows
+            ? 1
+            : static_cast<uint16_t>(rowCount);
+        const uint32_t physicalBlockBytes = contiguousRows
+            ? rowCount * blockBytes
+            : blockBytes;
+        const uint32_t sourceGapBytes = contiguousRows
+            ? 0
+            : static_cast<uint32_t>(
+                  (rowStep - validLength) * static_cast<uint64_t>(sizeof(T)));
+        const uint32_t destinationGapBlocks = contiguousRows
+            ? 0
+            : (rowPitchBytes - paddedBlockBytes) / UB_ALIGN_BYTES;
         AscendC::DataCopyExtParams copyParams{
-            static_cast<uint16_t>(rowCount),
-            blockBytes,
+            physicalBlockCount,
+            physicalBlockBytes,
             sourceGapBytes,
             destinationGapBlocks,
             0,
