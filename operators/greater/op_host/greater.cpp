@@ -1308,10 +1308,9 @@ bool HasAdjacentSelfPeriodReuse(const BroadcastTiling &tiling)
         HasAdjacentPeriodReuse(tiling, true);
 }
 
-bool ConfigureCrossOuterReuse(
-    BroadcastTiling &tiling, ge::DataType dataType, uint32_t blockDim)
+bool ShouldUseCrossOuterReuse(
+    const BroadcastTiling &tiling, ge::DataType dataType, uint32_t blockDim)
 {
-    tiling.crossOuterReuse = 0;
     if (dataType != ge::DT_INT32 || blockDim == 0 ||
         !USE_INT32_ROW_BATCH || !USE_INT32_MAX_EQ ||
         !USE_INT32_UB_BROADCAST || tiling.segmentCount != 1 ||
@@ -1412,7 +1411,6 @@ bool ConfigureCrossOuterReuse(
         return false;
     }
 
-    tiling.crossOuterReuse = 1;
     return true;
 }
 
@@ -2008,8 +2006,17 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
             plan.tilingKey = GetInnerRunTilingKey(
                 target, tiling, layout.dataType, plan.blockDim);
         }
-        ConfigureCrossOuterReuse(
-            tiling, layout.dataType, plan.blockDim);
+        const bool hasCrossOuterBaseKey =
+            plan.tilingKey == KeyValue(
+                BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_SINGLE_BUFFER) ||
+            plan.tilingKey == KeyValue(
+                BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_SINGLE_BUFFER);
+        if (hasCrossOuterBaseKey && ShouldUseCrossOuterReuse(
+                tiling, layout.dataType, plan.blockDim)) {
+            plan.tilingKey = tiling.selfRowStep == 0
+                ? KeyValue(BroadcastKey::INNER_RUN_REUSED_SELF_CROSS_OUTER)
+                : KeyValue(BroadcastKey::INNER_RUN_REUSED_OTHER_CROSS_OUTER);
+        }
     } else {
         plan.blockDim = ConfigureMultiCoreTiling(target, tiling, vectorElements);
         plan.tilingKey = GetTilingKey(layout.pattern, useAlignedOneTile);

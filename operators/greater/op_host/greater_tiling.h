@@ -50,6 +50,12 @@ enum class BroadcastKey : uint64_t {
     INNER_RUN_REUSED_OTHER_RESIDENT_SINGLE_BUFFER = 24,
     INNER_RUN_REUSED_SELF_RESIDENT_PIPELINE = 25,
     INNER_RUN_REUSED_OTHER_RESIDENT_PIPELINE = 26,
+    // Compile-time isolated loop-interchange executors. The Host only emits
+    // these keys for the measured physical transport island; keeping the
+    // policy out of keys 23/24 prevents even a runtime flag branch from
+    // perturbing their latency-sensitive fallback code.
+    INNER_RUN_REUSED_SELF_CROSS_OUTER = 27,
+    INNER_RUN_REUSED_OTHER_CROSS_OUTER = 28,
 };
 
 struct BroadcastTiling {
@@ -81,7 +87,6 @@ struct BroadcastTiling {
     uint32_t otherMode;
     uint32_t batchRows;
     uint32_t gatherIndexCount;
-    uint32_t crossOuterReuse;
     uint64_t outputShape[MAX_BROADCAST_DIMS];
     uint64_t selfStride[MAX_BROADCAST_DIMS];
     uint64_t otherStride[MAX_BROADCAST_DIMS];

@@ -99,7 +99,7 @@ template <MetadataKind Metadata, MainloopKind Mainloop,
     LoaderKind Loader = LoaderKind::CONTIGUOUS, OperandSide Side = OperandSide::SELF,
     PipelineKind Pipeline = PipelineKind::NONE, bool PaddedRows = false,
     bool ReusedSelfSingleBuffer = false, bool CompactGather = false,
-    bool ResidentReuse = false>
+    bool ResidentReuse = false, bool CrossOuterReuse = false>
 struct PolicySpec {
     static constexpr MetadataKind METADATA = Metadata;
     static constexpr MainloopKind MAINLOOP = Mainloop;
@@ -112,6 +112,7 @@ struct PolicySpec {
     static constexpr bool IS_REUSED_SELF_SINGLE_BUFFER = ReusedSelfSingleBuffer;
     static constexpr bool IS_COMPACT_GATHER = CompactGather;
     static constexpr bool IS_RESIDENT_REUSE = ResidentReuse;
+    static constexpr bool IS_CROSS_OUTER_REUSE = CrossOuterReuse;
 };
 
 template <BroadcastKey Key>
@@ -175,6 +176,14 @@ template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_PI
     : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
         LoaderKind::CONTIGUOUS, OperandSide::OTHER, PipelineKind::REUSED_OTHER,
         false, false, false, true> {};
+template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_SELF_CROSS_OUTER>
+    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
+        LoaderKind::CONTIGUOUS, OperandSide::SELF, PipelineKind::NONE,
+        false, true, false, true, true> {};
+template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_OTHER_CROSS_OUTER>
+    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
+        LoaderKind::CONTIGUOUS, OperandSide::OTHER, PipelineKind::NONE,
+        false, false, false, true, true> {};
 template <> struct KernelPolicy<BroadcastKey::MATERIALIZED_PERIOD_SELF>
     : PolicySpec<MetadataKind::MATERIALIZED_PERIOD, MainloopKind::MATERIALIZED_PERIOD> {};
 template <> struct KernelPolicy<BroadcastKey::MATERIALIZED_PERIOD_OTHER>
@@ -222,7 +231,6 @@ struct InnerRunMetadata {
         selfMode = tiling.selfMode;
         otherMode = tiling.otherMode;
         batchRows = tiling.batchRows;
-        crossOuterReuse = tiling.crossOuterReuse;
     }
 
     template <OperandSide Side>
@@ -253,7 +261,6 @@ struct InnerRunMetadata {
     uint32_t selfMode = INNER_RUN_CONTIGUOUS;
     uint32_t otherMode = INNER_RUN_CONTIGUOUS;
     uint32_t batchRows = 1;
-    uint32_t crossOuterReuse = 0;
 };
 
 struct MaterializedPeriodMetadata {
@@ -2104,19 +2111,21 @@ public:
         // 不再识别 tiling key。
         if constexpr (Policy::IS_COMPACT_GATHER) {
             ProcessCompactGatherInnerRun();
-        } else if constexpr (Policy::IS_RESIDENT_REUSE) {
+        } else if constexpr (Policy::IS_CROSS_OUTER_REUSE) {
             if constexpr (
                 ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
                 USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST) {
                 CrossOuterReusePlan crossOuterPlan{};
-                if (innerRunMetadata.crossOuterReuse != 0 &&
-                    BuildCrossOuterReusePlan<Policy::SIDE>(
+                if (BuildCrossOuterReusePlan<Policy::SIDE>(
                         crossOuterPlan)) {
                     ProcessCrossOuterReusedPeriods<Policy::SIDE>(
                         crossOuterPlan);
                     return;
                 }
             }
+            this->template ProcessResidentReusedInnerRunPeriods<
+                Policy::SIDE>();
+        } else if constexpr (Policy::IS_RESIDENT_REUSE) {
             this->template ProcessResidentReusedInnerRunPeriods<
                 Policy::SIDE>();
         } else if constexpr (Policy::MAINLOOP == MainloopKind::DENSE_TILES) {
@@ -3768,6 +3777,8 @@ extern "C" __global__ __aicore__ void greater(
     DISPATCH_KEY(24, INNER_RUN_REUSED_OTHER_RESIDENT_SINGLE_BUFFER)
     DISPATCH_KEY(25, INNER_RUN_REUSED_SELF_RESIDENT_PIPELINE)
     DISPATCH_KEY(26, INNER_RUN_REUSED_OTHER_RESIDENT_PIPELINE)
+    DISPATCH_KEY(27, INNER_RUN_REUSED_SELF_CROSS_OUTER)
+    DISPATCH_KEY(28, INNER_RUN_REUSED_OTHER_CROSS_OUTER)
 
 #undef DISPATCH_KEY
 }
