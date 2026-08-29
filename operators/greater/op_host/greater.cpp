@@ -1324,16 +1324,10 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
     if (phaseCount == 0 || phaseCount > 255) {
         return false;
     }
-
     CompactGatherReciprocal reciprocal{};
-    const uint64_t computeElements = AlignUp(
-        static_cast<uint64_t>(tiling.batchRows) * runElements,
-        INT32_MAX_REPEAT_ELEMENTS);
-    if (computeElements >= gatherIndexCount) {
-        if (!FindExactCompactGatherReciprocal(
-                runElements, gatherIndexCount, reciprocal)) {
-            return false;
-        }
+    if (!FindExactCompactGatherReciprocal(
+            runElements, gatherIndexCount, reciprocal)) {
+        return false;
     }
     // Compact gather must earn its place without reducing the row batch chosen
     // by the row-pitched planner. A smaller batch adds period/queue work and,
@@ -1346,9 +1340,7 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
     tiling.gatherIndexCount = gatherIndexCount;
     // INNER_RUN keys do not consume the materialized-period fields. Reuse
     // their existing payload slots so this experiment does not increase the
-    // 320-byte TilingData copied to every AIV. A zero multiplier preserves
-    // the old phase generator when the materialized buffer is too small to
-    // serve as quotient scratch before Gather overwrites it.
+    // 320-byte TilingData copied to every AIV.
     tiling.paddedRepeatElements = reciprocal.multiplier;
     tiling.periodCount = reciprocal.shift;
     return true;

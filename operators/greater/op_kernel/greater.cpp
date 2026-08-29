@@ -1344,6 +1344,11 @@ public:
     {
         return AscendC::LocalTensor<int32_t>();
     }
+
+    __aicore__ inline uint32_t ScratchElements() const
+    {
+        return 0;
+    }
 };
 
 template <typename T>
@@ -1351,6 +1356,7 @@ class InputMaterializer<T, true> {
 public:
     __aicore__ inline void Init(AscendC::TPipe &pipe, uint32_t elements)
     {
+        scratchElements = elements;
         if (elements > 0) {
             pipe.InitBuffer(buffer, elements * static_cast<uint32_t>(sizeof(T)));
         }
@@ -1369,6 +1375,11 @@ public:
     __aicore__ inline AscendC::LocalTensor<int32_t> ScratchInt32()
     {
         return buffer.Get<int32_t>();
+    }
+
+    __aicore__ inline uint32_t ScratchElements() const
+    {
+        return scratchElements;
     }
 
     __aicore__ inline AscendC::LocalTensor<T> GatherRows(
@@ -1402,6 +1413,7 @@ public:
 
 private:
     AscendC::TBuf<AscendC::TPosition::VECCALC> buffer;
+    uint32_t scratchElements = 0;
 };
 
 template <bool Enabled>
@@ -1426,75 +1438,42 @@ public:
         pipe.InitBuffer(offsetBuffer, indexCount * sizeof(uint32_t));
     }
 
-    __aicore__ inline void Prepare(AscendC::LocalTensor<int32_t> quotient)
+    __aicore__ inline void Prepare(
+        AscendC::LocalTensor<int32_t> quotient,
+        uint32_t quotientElements)
     {
         AscendC::LocalTensor<int32_t> offsets =
             offsetBuffer.Get<int32_t>();
-        if (reciprocalMultiplier == 0) {
-            PrepareByPhase(offsets);
-            return;
-        }
         AscendC::CreateVecIndex(offsets, static_cast<int32_t>(0), indexCount);
         AscendC::PipeBarrier<PIPE_V>();
-        AscendC::Muls(
-            quotient, offsets, static_cast<int32_t>(reciprocalMultiplier),
-            indexCount);
-        AscendC::PipeBarrier<PIPE_V>();
-        AscendC::ShiftRight(
-            quotient, quotient, static_cast<int32_t>(reciprocalShift),
-            indexCount);
-        AscendC::PipeBarrier<PIPE_V>();
-        AscendC::Muls(
-            quotient, quotient, -static_cast<int32_t>(runElements),
-            indexCount);
-        AscendC::PipeBarrier<PIPE_V>();
-        AscendC::Add(offsets, offsets, quotient, indexCount);
-        AscendC::PipeBarrier<PIPE_V>();
-        AscendC::Muls(
-            offsets, offsets, static_cast<int32_t>(sizeof(int32_t)),
-            indexCount);
-    }
-
-private:
-    __aicore__ inline void PrepareByPhase(
-        AscendC::LocalTensor<int32_t> offsets)
-    {
-        const uint32_t phaseCount =
-            indexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
-        const AscendC::UnaryRepeatParams repeatParams{1, 1, 8, 8};
-        for (uint32_t repeat = 0; repeat < phaseCount; ++repeat) {
-            AscendC::LocalTensor<int32_t> phase =
-                offsets[repeat * COMPACT_GATHER_REPEAT_ELEMENTS];
-            const int32_t firstValue = static_cast<int32_t>(
-                repeat * COMPACT_GATHER_REPEAT_ELEMENTS % runElements);
-            AscendC::CreateVecIndex(
-                phase, firstValue, COMPACT_GATHER_REPEAT_ELEMENTS);
-            AscendC::PipeBarrier<PIPE_V>();
-            const uint32_t wrapLane =
-                runElements - static_cast<uint32_t>(firstValue);
-            if (wrapLane < COMPACT_GATHER_REPEAT_ELEMENTS) {
-                uint64_t wrapMask[2] = {
-                    UINT64_MAX << wrapLane,
-                    0,
-                };
-                AscendC::Adds<int32_t, true>(
-                    phase,
-                    phase,
-                    -static_cast<int32_t>(runElements),
-                    wrapMask,
-                    1,
-                    repeatParams);
-                AscendC::PipeBarrier<PIPE_V>();
-            }
+        uint32_t completed = 0;
+        while (completed < indexCount) {
+            const uint32_t remaining = indexCount - completed;
+            const uint32_t current = remaining < quotientElements
+                ? remaining
+                : quotientElements;
             AscendC::Muls(
-                phase,
-                phase,
-                static_cast<int32_t>(sizeof(int32_t)),
-                COMPACT_GATHER_REPEAT_ELEMENTS);
+                quotient, offsets[completed],
+                static_cast<int32_t>(reciprocalMultiplier), current);
+            AscendC::PipeBarrier<PIPE_V>();
+            AscendC::ShiftRight(
+                quotient, quotient, static_cast<int32_t>(reciprocalShift),
+                current);
+            AscendC::PipeBarrier<PIPE_V>();
+            AscendC::Muls(
+                quotient, quotient, -static_cast<int32_t>(runElements),
+                current);
+            AscendC::PipeBarrier<PIPE_V>();
+            AscendC::Add(
+                offsets[completed], offsets[completed], quotient, current);
+            AscendC::PipeBarrier<PIPE_V>();
+            AscendC::Muls(
+                offsets[completed], offsets[completed],
+                static_cast<int32_t>(sizeof(int32_t)), current);
+            AscendC::PipeBarrier<PIPE_V>();
+            completed += current;
         }
     }
-
-public:
 
     __aicore__ inline AscendC::LocalTensor<uint32_t> Offsets()
     {
@@ -2435,7 +2414,9 @@ public:
 
     __aicore__ inline void ProcessCompactGatherInnerRun()
     {
-        gatherIndex.Prepare(materializer.ScratchInt32());
+        gatherIndex.Prepare(
+            materializer.ScratchInt32(),
+            materializer.ScratchElements());
         AscendC::LocalTensor<uint32_t> offsets = gatherIndex.Offsets();
         const uint32_t rowLength =
             static_cast<uint32_t>(innerRunMetadata.runElements);
