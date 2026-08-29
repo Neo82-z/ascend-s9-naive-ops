@@ -712,7 +712,7 @@ __aicore__ inline uint32_t AlignUp(uint32_t value, uint32_t alignment);
 
 // MTE3 owner：唯一持有 VECOUT queue 和输出 GM。Kernel 只决定何时写出，
 // 这里统一维护 DeQue -> DMA -> FreeTensor 的生命周期。
-template <uint32_t QueueDepth>
+template <uint32_t QueueDepth, bool StreamingL2 = false>
 class OutputEpilogue {
 public:
     __aicore__ inline void Init(
@@ -723,6 +723,9 @@ public:
     {
         this->tileElements = tiling.tileElements;
         outputGm.SetGlobalBuffer((__gm__ uint8_t *)output, tiling.totalElements);
+        if constexpr (StreamingL2) {
+            outputGm.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
+        }
         const uint32_t outputBytes =
             AlignUp(tiling.tileElements, UB_ALIGN_BYTES);
         pipe.InitBuffer(outputQueue, QueueDepth, outputBytes * plan.outputBatchRows);
@@ -861,7 +864,8 @@ __aicore__ inline uint32_t ComputeAlignmentElements()
 // MTE2 owner：唯一持有两侧 VECIN queue 和输入 GM。OperandSide 把左右
 // 对称路径折叠为同一个编译期实现，不在热循环增加运行时分支。
 template <typename T, uint32_t SelfQueueDepth, uint32_t OtherQueueDepth,
-          bool PadSelfQueue = false>
+          bool PadSelfQueue = false,
+          bool StreamingL2 = false>
 class InputTileIterator {
     struct LocalPair {
         AscendC::LocalTensor<T> self;
@@ -881,6 +885,17 @@ public:
         this->tileElements = tiling.tileElements;
         selfGm.SetGlobalBuffer((__gm__ T *)self, tiling.selfElements);
         otherGm.SetGlobalBuffer((__gm__ T *)other, tiling.otherElements);
+
+        if constexpr (StreamingL2) {
+            if (tiling.selfRowStep == 0 && tiling.otherRowStep != 0) {
+                otherGm.SetL2CacheHint(
+                    AscendC::CacheMode::CACHE_MODE_DISABLE);
+            } else if (
+                tiling.otherRowStep == 0 && tiling.selfRowStep != 0) {
+                selfGm.SetL2CacheHint(
+                    AscendC::CacheMode::CACHE_MODE_DISABLE);
+            }
+        }
 
         const uint32_t inputBytes = tiling.tileElements * sizeof(T);
         if (plan.initializeSelf) {
@@ -3684,12 +3699,18 @@ private:
         Policy::SIDE == OperandSide::OTHER &&
         (Policy::IS_CROSS_OUTER_REUSE ||
          (Policy::IS_RESIDENT_REUSE &&
-          Policy::PIPELINE == PipelineKind::REUSED_OTHER))> inputTransport;
+          Policy::PIPELINE == PipelineKind::REUSED_OTHER)),
+        Policy::SIDE == OperandSide::OTHER &&
+        (Policy::IS_CROSS_OUTER_REUSE ||
+         Policy::IS_RESIDENT_REUSE)> inputTransport;
     CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER,
         Policy::IS_COMPACT_GATHER> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     CompactGatherIndex<Policy::IS_COMPACT_GATHER> gatherIndex;
-    OutputEpilogue<OUTPUT_QUEUE_DEPTH> outputTransport;
+    OutputEpilogue<OUTPUT_QUEUE_DEPTH,
+        Policy::SIDE == OperandSide::OTHER &&
+        (Policy::IS_CROSS_OUTER_REUSE ||
+         Policy::IS_RESIDENT_REUSE)> outputTransport;
     AscendC::TBuf<AscendC::TPosition::VECCALC>
         materializedPeriodBuffer;
     uint64_t blockOffset = 0;
