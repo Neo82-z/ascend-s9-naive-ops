@@ -59,9 +59,9 @@ if [[ ! "${profile_warmup}" =~ ^[1-9][0-9]*$ || \
   echo "ASCEND_S9_PROFILE_WARMUP must be in [1, 100]" >&2
   exit 2
 fi
-if [[ ! "${profile_metrics}" =~ ^(PipeUtilization|Memory|L2Cache)(,(PipeUtilization|Memory|L2Cache))*$ ||
+if [[ ! "${profile_metrics}" =~ ^(PipeUtilization|Memory|MemoryUB|L2Cache|ResourceConflictRatio)(,(PipeUtilization|Memory|MemoryUB|L2Cache|ResourceConflictRatio))*$ ||
       ",${profile_metrics}," != *,PipeUtilization,* ]]; then
-  echo "ASCEND_S9_PROFILE_METRICS must include PipeUtilization and may add Memory,L2Cache" >&2
+  echo "ASCEND_S9_PROFILE_METRICS must include PipeUtilization and may add Memory,MemoryUB,L2Cache,ResourceConflictRatio" >&2
   exit 2
 fi
 if [[ -z "${expected_physical_soc}" ]]; then
