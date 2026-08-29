@@ -2033,6 +2033,14 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
                 plan.materializedElements = plan.computeElements;
             }
         }
+        if constexpr (Policy::IS_CROSS_OUTER_REUSE) {
+            // Plans promoted from compact gather retain a nonzero index count.
+            // Reserve packed-period scratch only for that narrow plan; the
+            // established large-run cross-outer keys retain zero here.
+            if (tiling.gatherIndexCount != 0) {
+                plan.materializedElements = plan.computeElements;
+            }
+        }
     }
 
     if constexpr (Policy::IS_CROSS_SCALAR_PERIOD) {
@@ -2750,6 +2758,9 @@ public:
             static_cast<uint64_t>(AscendC::GetBlockIdx());
         const uint64_t blockCount =
             static_cast<uint64_t>(AscendC::GetBlockNum());
+        const bool useCompactSinglePeriod =
+            plan.uniquePeriodCount == 1 && compactGatherIndexCount != 0 &&
+            changingRowStep == static_cast<uint64_t>(validLength);
 
         // A complete period is too coarse a scheduling unit when the number
         // of unique periods is not divisible by blockCount.  For example,
@@ -2808,13 +2819,21 @@ public:
                     remainingRows < innerRunMetadata.batchRows
                     ? remainingRows
                     : innerRunMetadata.batchRows);
-                AscendC::LocalTensor<T> changingProduced =
-                    inputTransport.template AllocInnerRunRows<ChangingSide>(
-                        periodChangingBase + completedRows * changingRowStep,
-                        0,
-                        currentRows,
-                        changingRowStep,
-                        validLength);
+                AscendC::LocalTensor<T> changingProduced;
+                if (useCompactSinglePeriod) {
+                    changingProduced = inputTransport.template
+                        AllocCompactRows<ChangingSide>(
+                            periodChangingBase +
+                                completedRows * changingRowStep,
+                            currentRows,
+                            validLength);
+                } else {
+                    changingProduced = inputTransport.template
+                        AllocInnerRunRows<ChangingSide>(
+                            periodChangingBase +
+                                completedRows * changingRowStep,
+                            0, currentRows, changingRowStep, validLength);
+                }
                 inputTransport.template EnQue<ChangingSide>(
                     changingProduced);
                 AscendC::LocalTensor<T> changingLocal =
@@ -2841,7 +2860,22 @@ public:
                         inputTransport.template DeQue<ReusedSide>();
                     AscendC::LocalTensor<uint8_t> outputLocal =
                         outputTransport.Alloc();
-                    if (currentRows == 1) {
+                    if (useCompactSinglePeriod) {
+                        const uint32_t logicalElements =
+                            currentRows * validLength;
+                        const uint32_t computeElements = AlignUp(
+                            logicalElements, INT32_DIRECT_COUNT_ELEMENTS);
+                        AscendC::LocalTensor<T> materializedReused =
+                            materializer.BroadcastRows(
+                                reusedLocal,
+                                currentRows,
+                                validLength);
+                        ComputeLoadedInputsOrderedTo<ReusedSide>(
+                            materializedReused,
+                            changingLocal,
+                            outputLocal,
+                            computeElements);
+                    } else if (currentRows == 1) {
                         ComputeLoadedInputsOrderedTo<ReusedSide>(
                             reusedLocal,
                             changingLocal,
@@ -2876,12 +2910,17 @@ public:
                     }
                     inputTransport.template Free<ReusedSide>(reusedLocal);
                     outputTransport.EnQue(outputLocal);
-                    outputTransport.CopyStridedRows(
-                        outputOffset,
-                        currentRows,
-                        validLength,
-                        tileElements,
-                        innerRunMetadata.runElements);
+                    if (useCompactSinglePeriod) {
+                        outputTransport.Copy(
+                            outputOffset, currentRows * validLength);
+                    } else {
+                        outputTransport.CopyStridedRows(
+                            outputOffset,
+                            currentRows,
+                            validLength,
+                            tileElements,
+                            innerRunMetadata.runElements);
+                    }
 
                     if (outerWork + 1 < ownedOuterCount) {
                         ++outerIndex;
