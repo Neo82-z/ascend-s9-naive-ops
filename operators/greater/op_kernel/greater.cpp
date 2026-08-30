@@ -2675,6 +2675,7 @@ public:
         inputTransport.template EnQue<OperandSide::OTHER>(changingProduced);
 
         AscendC::LocalTensor<T> residentReusedLocal;
+        AscendC::LocalTensor<T> residentMaterializedReused;
         if constexpr (Policy::IS_RESIDENT_REUSE) {
             AscendC::LocalTensor<T> reusedProduced =
                 inputTransport.template AllocInnerRun<OperandSide::SELF>(
@@ -2685,6 +2686,15 @@ public:
             inputTransport.template EnQue<OperandSide::SELF>(reusedProduced);
             residentReusedLocal =
                 inputTransport.template DeQue<OperandSide::SELF>();
+            // The compact materialization is a pure function of the reused
+            // row and the prepared lookup table.  Keep it resident for the
+            // complete selfBase domain instead of rebuilding it for every
+            // changing period in that domain.
+            residentMaterializedReused = materializer.GatherRows(
+                residentReusedLocal,
+                offsets,
+                patternElements,
+                lookupPhaseCount);
         }
 
         while (true) {
@@ -2717,12 +2727,16 @@ public:
                     nextChangingProduced);
             }
 
-            AscendC::LocalTensor<T> materializedReused =
-                materializer.GatherRows(
+            AscendC::LocalTensor<T> materializedReused;
+            if constexpr (Policy::IS_RESIDENT_REUSE) {
+                materializedReused = residentMaterializedReused;
+            } else {
+                materializedReused = materializer.GatherRows(
                     reusedLocal,
                     offsets,
                     patternElements,
                     lookupPhaseCount);
+            }
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
             ComputeCompactGroups<OperandSide::SELF>(
@@ -2762,6 +2776,11 @@ public:
                         nextReusedProduced);
                     residentReusedLocal =
                         inputTransport.template DeQue<OperandSide::SELF>();
+                    residentMaterializedReused = materializer.GatherRows(
+                        residentReusedLocal,
+                        offsets,
+                        patternElements,
+                        lookupPhaseCount);
                 }
             }
             current = next;
