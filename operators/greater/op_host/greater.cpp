@@ -1307,6 +1307,48 @@ uint64_t EstimateInt32CompactGatherUbBytes(
         DATA_COPY_ALIGN_BYTES;
 }
 
+uint64_t EstimateBf16CompactGatherUbBytes(
+    const BroadcastTiling &tiling, uint32_t batchRows,
+    uint32_t gatherIndexCount)
+{
+    const uint32_t typeSize = sizeof(uint16_t);
+    const uint64_t computeGroupRows = std::min<uint64_t>(
+        batchRows,
+        DATA_COPY_ALIGN_BYTES / GreatestCommonDivisor(
+            static_cast<uint32_t>(tiling.runElements),
+            DATA_COPY_ALIGN_BYTES));
+    const uint64_t computeAlignment = VECTOR_BYTES / typeSize;
+    const uint64_t computeElements = AlignUp(
+        computeGroupRows * tiling.runElements, computeAlignment);
+    const uint64_t reusedQueueBytes =
+        static_cast<uint64_t>(tiling.tileElements) * typeSize;
+    const uint64_t changingQueueBytes =
+        static_cast<uint64_t>(tiling.tileElements) * batchRows * typeSize;
+    const uint64_t changingGuardBytes = AlignUp(
+        (computeAlignment - 1U) * typeSize,
+        DATA_COPY_ALIGN_BYTES);
+    const uint64_t outputQueueBytes =
+        static_cast<uint64_t>(batchRows) *
+        AlignUp(tiling.tileElements, DATA_COPY_ALIGN_BYTES);
+    const uint64_t maskBytes = AlignUp(
+        CeilDiv(computeElements, 8), DATA_COPY_ALIGN_BYTES);
+    const uint64_t halfScratchBytes =
+        computeElements * sizeof(uint16_t);
+    const uint64_t fp32CastBytes =
+        2 * computeElements * sizeof(float);
+    const uint64_t materializedBytes = computeElements * typeSize;
+    const uint64_t lookupBytes =
+        static_cast<uint64_t>(gatherIndexCount) * sizeof(uint32_t);
+
+    // The compact policy owns depth-2 changing and output queues. BF16 keeps
+    // the existing Cast -> Compare -> Select -> Cast compute contract; only
+    // the physical row layout and the number of chain launches change.
+    return reusedQueueBytes +
+        2 * (changingQueueBytes + changingGuardBytes) +
+        2 * outputQueueBytes + maskBytes + 2 * halfScratchBytes +
+        fp32CastBytes + materializedBytes + lookupBytes;
+}
+
 struct CompactGatherReciprocal {
     uint32_t multiplier = 0;
     uint32_t shift = 0;
@@ -1445,6 +1487,75 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
     // INNER_RUN keys do not consume the materialized-period fields. Reuse
     // their existing payload slots so this experiment does not increase the
     // 320-byte TilingData copied to every AIV.
+    tiling.paddedRepeatElements = reciprocal.multiplier;
+    tiling.periodCount = reciprocal.shift;
+    return true;
+}
+
+bool ConfigureBf16CompactGather(const TargetInfo &target,
+    BroadcastTiling &tiling, ge::DataType dataType, uint32_t blockDim)
+{
+    // Start with the already proven resident narrow-row family. Unlike the
+    // established key23/24 executor, this candidate stores a complete changing
+    // period in packed form and executes the BF16->FP32 comparison chain over
+    // aligned eight-row groups instead of relaunching it once per row.
+    if (dataType != ge::DT_BF16 || blockDim == 0 ||
+        tiling.segmentCount != 1 || tiling.batchRows < 2 ||
+        tiling.periodRows == 0 ||
+        tiling.periodRows > std::numeric_limits<uint32_t>::max() ||
+        tiling.selfMode != INNER_RUN_CONTIGUOUS ||
+        tiling.otherMode != INNER_RUN_CONTIGUOUS ||
+        tiling.runElements <= COMPACT_GATHER_REPEAT_ELEMENTS ||
+        tiling.runElements >= tiling.tileElements) {
+        return false;
+    }
+    const bool reuseSelf = tiling.selfRowStep == 0 &&
+        tiling.otherRowStep == tiling.runElements;
+    const bool reuseOther = tiling.otherRowStep == 0 &&
+        tiling.selfRowStep == tiling.runElements;
+    if (reuseSelf == reuseOther ||
+        !HasAdjacentPeriodReuse(tiling, reuseSelf)) {
+        return false;
+    }
+
+    const uint32_t runElements = static_cast<uint32_t>(tiling.runElements);
+    const uint32_t periodRows = static_cast<uint32_t>(tiling.periodRows);
+    const uint32_t computeGroupRows = std::min<uint32_t>(
+        BATCH_ROWS,
+        DATA_COPY_ALIGN_BYTES / GreatestCommonDivisor(
+            runElements, DATA_COPY_ALIGN_BYTES));
+    const uint32_t computeAlignment =
+        VECTOR_BYTES / static_cast<uint32_t>(sizeof(uint16_t));
+    const uint32_t gatherIndexCount = static_cast<uint32_t>(AlignUp(
+        static_cast<uint64_t>(computeGroupRows) * runElements,
+        computeAlignment));
+    const uint32_t gatherRepeatCount =
+        gatherIndexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
+    const uint32_t legacyPhaseCount = runElements /
+        GreatestCommonDivisor(runElements, COMPACT_GATHER_REPEAT_ELEMENTS);
+    const uint32_t legacyGatherIndexCount =
+        legacyPhaseCount * COMPACT_GATHER_REPEAT_ELEMENTS;
+    if (computeGroupRows == 0 || legacyPhaseCount == 0 ||
+        legacyPhaseCount > 255 || gatherRepeatCount == 0 ||
+        gatherRepeatCount > 255) {
+        return false;
+    }
+
+    CompactGatherReciprocal reciprocal{};
+    if (!FindExactCompactGatherReciprocal(
+            runElements, gatherIndexCount, reciprocal) ||
+        EstimateBf16CompactGatherUbBytes(
+            tiling, periodRows, legacyGatherIndexCount) >
+            UsableTpipeUbBytes(target.ubBytes)) {
+        return false;
+    }
+
+    // One slot now owns a complete period. This is the physical change under
+    // test: one packed MTE2/MTE3 period and a small number of flat Vector
+    // groups replace eight-row pitched transfers plus per-row compute chains.
+    tiling.batchRows = periodRows;
+    tiling.gatherIndexCount = gatherIndexCount;
+    tiling.repeatElements = computeGroupRows;
     tiling.paddedRepeatElements = reciprocal.multiplier;
     tiling.periodCount = reciprocal.shift;
     return true;
@@ -1980,7 +2091,8 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
     ConfigureScalarInnerRunOutputBatching(tiling, dataType);
     ConfigureInt32ReusedRowBatch(target, tiling, dataType, blockDim);
     ConfigureNarrowResidentRowBatch(target, tiling, dataType, blockDim);
-    if (ConfigureInt32CompactGather(target, tiling, dataType, blockDim)) {
+    if (ConfigureInt32CompactGather(target, tiling, dataType, blockDim) ||
+        ConfigureBf16CompactGather(target, tiling, dataType, blockDim)) {
         const bool reuseSelf = tiling.selfRowStep == 0;
         const bool resident =
             HasAdjacentCompactPeriodReuse(tiling, reuseSelf);

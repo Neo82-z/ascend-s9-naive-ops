@@ -1480,7 +1480,8 @@ public:
 
     __aicore__ inline uint32_t ScratchElements() const
     {
-        return scratchElements;
+        return scratchElements * static_cast<uint32_t>(sizeof(T)) /
+            static_cast<uint32_t>(sizeof(int32_t));
     }
 
     __aicore__ inline AscendC::LocalTensor<T> GatherRows(
@@ -1521,7 +1522,7 @@ template <bool Enabled>
 class CompactGatherIndex {
 public:
     __aicore__ inline void Init(
-        AscendC::TPipe &, GM_ADDR, const BroadcastTiling &) {}
+        AscendC::TPipe &, GM_ADDR, const BroadcastTiling &, uint32_t) {}
 };
 
 template <>
@@ -1530,12 +1531,14 @@ public:
     __aicore__ inline void Init(
         AscendC::TPipe &pipe,
         GM_ADDR,
-        const BroadcastTiling &tiling)
+        const BroadcastTiling &tiling,
+        uint32_t elementBytes)
     {
         indexCount = tiling.gatherIndexCount;
         runElements = static_cast<uint32_t>(tiling.runElements);
         reciprocalMultiplier = tiling.paddedRepeatElements;
         reciprocalShift = static_cast<uint32_t>(tiling.periodCount);
+        this->elementBytes = elementBytes;
         // Cross-outer key27 also instantiates this owner. Established
         // row-pitched plans carry no lookup table, but TPipe still requires a
         // non-zero aligned allocation for the compile-time resource owner.
@@ -1576,7 +1579,7 @@ public:
             AscendC::PipeBarrier<PIPE_V>();
             AscendC::Muls(
                 offsets[completed], offsets[completed],
-                static_cast<int32_t>(sizeof(int32_t)), current);
+                static_cast<int32_t>(elementBytes), current);
             AscendC::PipeBarrier<PIPE_V>();
             completed += current;
         }
@@ -1593,6 +1596,7 @@ private:
     uint32_t runElements = 0;
     uint32_t reciprocalMultiplier = 0;
     uint32_t reciprocalShift = 0;
+    uint32_t elementBytes = sizeof(int32_t);
 };
 
 __aicore__ inline void CompareHalfScalarLess(
@@ -2337,7 +2341,9 @@ template <typename T,
 class Kernel {
     using Queues = QueueConfiguration<Policy::PIPELINE>;
     static constexpr bool USE_INPUT_MATERIALIZER =
-        ComparePolicy<T>::USE_EXACT_INT32_VECTOR && USE_INT32_UB_BROADCAST;
+        Policy::IS_COMPACT_GATHER ||
+        (ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+         USE_INT32_UB_BROADCAST);
     static constexpr uint32_t OUTPUT_QUEUE_DEPTH =
         Policy::PIPELINE != PipelineKind::NONE &&
         ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
@@ -2401,7 +2407,9 @@ public:
         // InitBuffer 调用顺序仍在三条 queue 之后。
         compute.Init(pipe, resourcePlan.computeElements);
         materializer.Init(pipe, resourcePlan.materializedElements);
-        gatherIndex.Init(pipe, tilingGm, tiling);
+        gatherIndex.Init(
+            pipe, tilingGm, tiling,
+            static_cast<uint32_t>(sizeof(T)));
         if constexpr (Policy::IS_MATERIALIZED_PERIOD) {
             // Broadcast 不允许 src/dst 地址重叠。两侧 VECIN queue 中的
             // materialized-side tensor 只保存 compact repeat；独立 TBuf
@@ -4336,6 +4344,8 @@ __aicore__ inline void RunKey(
         (Policy::IS_COMPACT_GATHER &&
          ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
          USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST) ||
+        (Policy::IS_COMPACT_GATHER &&
+         AscendC::IsSameType<T, bfloat16_t>::value) ||
         (Policy::IS_RESIDENT_REUSE &&
          !Policy::IS_COMPACT_GATHER &&
          ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
