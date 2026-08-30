@@ -2612,7 +2612,7 @@ public:
                     inputTransport.template DeQue<OperandSide::OTHER>();
                 AscendC::LocalTensor<uint8_t> outputLocal =
                     outputTransport.Alloc();
-                ComputeCompactGroups(
+                ComputeCompactGroups<OperandSide::SELF>(
                     materializedReused,
                     changingLocal,
                     outputLocal,
@@ -2706,7 +2706,7 @@ public:
                     lookupPhaseCount);
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
-            ComputeCompactGroups(
+            ComputeCompactGroups<OperandSide::SELF>(
                 materializedReused,
                 changingLocal,
                 outputLocal,
@@ -2749,6 +2749,7 @@ public:
         }
     }
 
+    template <OperandSide ReusedSide>
     __aicore__ inline void ComputeCompactGroups(
         AscendC::LocalTensor<T> materializedReused,
         AscendC::LocalTensor<T> changingLocal,
@@ -2767,7 +2768,7 @@ public:
             const uint32_t logicalElements = currentRows * rowLength;
             const uint32_t computeElements = AlignUp(
                 logicalElements, ComputeAlignmentElements<T>());
-            ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
+            ComputeLoadedInputsOrderedTo<ReusedSide>(
                 materializedReused,
                 changingLocal[completedRows * rowLength],
                 outputLocal[completedRows * rowLength],
@@ -2932,6 +2933,8 @@ public:
 
         AscendC::LocalTensor<uint32_t> compactOffsets;
         uint32_t compactLookupPhaseCount = 0;
+        uint32_t compactComputeGroupRows = 1;
+        uint32_t compactPatternElements = 0;
         if (useCompactSinglePeriod) {
             gatherIndex.Prepare(
                 materializer.ScratchInt32(),
@@ -2939,6 +2942,18 @@ public:
             compactOffsets = gatherIndex.Offsets();
             compactLookupPhaseCount =
                 compactGatherIndexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
+            const uint32_t rowPowerOfTwo =
+                validLength & (~validLength + 1U);
+            const uint32_t rowAlignment =
+                rowPowerOfTwo < 32U ? rowPowerOfTwo : 32U;
+            const uint32_t alignedGroupRows = 32U / rowAlignment;
+            compactComputeGroupRows =
+                alignedGroupRows < innerRunMetadata.batchRows
+                    ? alignedGroupRows
+                    : innerRunMetadata.batchRows;
+            compactPatternElements = AlignUp(
+                compactComputeGroupRows * validLength,
+                ComputeAlignmentElements<T>());
         }
 
         // A complete period is too coarse a scheduling unit when the number
@@ -3040,22 +3055,19 @@ public:
                     AscendC::LocalTensor<uint8_t> outputLocal =
                         outputTransport.Alloc();
                     if (useCompactSinglePeriod) {
-                        const uint32_t logicalElements =
-                            currentRows * validLength;
-                        const uint32_t computeElements = AlignUp(
-                            logicalElements,
-                            ComputeAlignmentElements<T>());
                         AscendC::LocalTensor<T> materializedReused =
                             materializer.GatherRows(
                                 reusedLocal,
                                 compactOffsets,
-                                computeElements,
+                                compactPatternElements,
                                 compactLookupPhaseCount);
-                        ComputeLoadedInputsOrderedTo<ReusedSide>(
+                        ComputeCompactGroups<ReusedSide>(
                             materializedReused,
                             changingLocal,
                             outputLocal,
-                            computeElements);
+                            currentRows,
+                            validLength,
+                            compactComputeGroupRows);
                     } else if (currentRows == 1) {
                         ComputeLoadedInputsOrderedTo<ReusedSide>(
                             reusedLocal,
