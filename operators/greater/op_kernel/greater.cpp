@@ -783,11 +783,15 @@ public:
     {
         this->tileElements = tiling.tileElements;
         outputGm.SetGlobalBuffer((__gm__ uint8_t *)output, tiling.totalElements);
-        const uint32_t outputElementBytes =
-            AliasInt32Scratch ? sizeof(int32_t) : sizeof(uint8_t);
-        const uint32_t outputBytes = AlignUp(
-            tiling.tileElements * outputElementBytes, UB_ALIGN_BYTES);
-        pipe.InitBuffer(outputQueue, QueueDepth, outputBytes * plan.outputBatchRows);
+        const uint32_t logicalOutputBytes = AlignUp(
+            tiling.tileElements, UB_ALIGN_BYTES) * plan.outputBatchRows;
+        const uint32_t scratchAliasBytes = AliasInt32Scratch
+            ? plan.computeElements * static_cast<uint32_t>(sizeof(int32_t))
+            : 0U;
+        const uint32_t outputSlotBytes = logicalOutputBytes > scratchAliasBytes
+            ? logicalOutputBytes
+            : scratchAliasBytes;
+        pipe.InitBuffer(outputQueue, QueueDepth, outputSlotBytes);
     }
 
     __aicore__ inline AscendC::LocalTensor<uint8_t> Alloc()
@@ -2326,6 +2330,10 @@ class Kernel {
         !Policy::IS_COMPACT_GATHER &&
         (Policy::IS_REUSED_SELF_SINGLE_BUFFER ||
          Policy::PIPELINE == PipelineKind::REUSED_SELF);
+    static constexpr bool USE_INT32_COMPUTE_SCRATCH_ALIAS =
+        USE_INT32_OUTPUT_SCRATCH_ALIAS ||
+        (ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+         Policy::IS_RESIDENT_REUSE && Policy::IS_COMPACT_GATHER);
 
 
 public:
@@ -4228,11 +4236,11 @@ private:
     CompareCompute<T,
         Policy::IS_REUSED_SELF_SINGLE_BUFFER ||
         (Policy::IS_RESIDENT_REUSE && Policy::IS_COMPACT_GATHER),
-        false, USE_INT32_OUTPUT_SCRATCH_ALIAS> compute;
+        false, USE_INT32_COMPUTE_SCRATCH_ALIAS> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     CompactGatherIndex<
         Policy::IS_COMPACT_GATHER || Policy::IS_CROSS_OUTER_REUSE> gatherIndex;
-    OutputEpilogue<OUTPUT_QUEUE_DEPTH, USE_INT32_OUTPUT_SCRATCH_ALIAS> outputTransport;
+    OutputEpilogue<OUTPUT_QUEUE_DEPTH, USE_INT32_COMPUTE_SCRATCH_ALIAS> outputTransport;
     AscendC::TBuf<AscendC::TPosition::VECCALC>
         outputPhaseSpacer;
     AscendC::TBuf<AscendC::TPosition::VECCALC>
