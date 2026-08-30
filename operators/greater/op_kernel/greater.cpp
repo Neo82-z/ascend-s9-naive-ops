@@ -1635,6 +1635,25 @@ public:
     {
         if constexpr (Policy::USE_EXACT_INT32_VECTOR) {
             ComputeExactInt32Vector(selfLocal, otherLocal, outputLocal, computeLength);
+        } else if constexpr (AscendC::IsSameType<T, int8_t>::value) {
+            // INT8 values widen to half exactly. A positive integer difference
+            // remains non-zero after saturating SubReluCast, while every
+            // non-positive difference becomes zero. Bool storage therefore
+            // consumes the fused int8 result directly; it does not require the
+            // old Compare -> Select -> Cast materialization chain.
+            AscendC::LocalTensor<half> selfCompute =
+                selfComputeBuffer.Get<half>();
+            AscendC::LocalTensor<half> otherCompute =
+                otherComputeBuffer.Get<half>();
+            AscendC::Cast(
+                selfCompute, selfLocal, AscendC::RoundMode::CAST_NONE,
+                computeLength);
+            AscendC::Cast(
+                otherCompute, otherLocal, AscendC::RoundMode::CAST_NONE,
+                computeLength);
+            AscendC::SubReluCast(
+                outputLocal.template ReinterpretCast<int8_t>(),
+                selfCompute, otherCompute, computeLength);
         } else {
             AscendC::LocalTensor<uint8_t> maskLocal =
                 maskBuffer.Get<uint8_t>();
