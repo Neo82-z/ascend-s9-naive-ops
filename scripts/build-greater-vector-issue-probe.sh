@@ -74,6 +74,7 @@ variants=(
   int32_gather_reciprocal_compact_batch
   int32_gather_lut_compact_batch
   compact_run300_mte2_roofline
+  compact_run300_mte2_align512
   dense_transport_full
   dense_fp32_count
   dense_fp32_repeat
