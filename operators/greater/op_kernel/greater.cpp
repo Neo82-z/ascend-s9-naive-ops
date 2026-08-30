@@ -2559,9 +2559,10 @@ public:
             : 32U;
         const uint32_t alignedGroupRows =
             32U / rowAlignment;
+        const uint32_t doubledGroupRows = 2U * alignedGroupRows;
         const uint32_t compactComputeGroupRows =
-            alignedGroupRows < innerRunMetadata.batchRows
-            ? alignedGroupRows
+            doubledGroupRows < innerRunMetadata.batchRows
+            ? doubledGroupRows
             : innerRunMetadata.batchRows;
         const uint32_t patternElements = AlignUp(
             compactComputeGroupRows * rowLength,
