@@ -12,7 +12,6 @@ constexpr uint32_t PERIOD_ELEMENTS = ROW_LENGTH * PERIOD_ROWS;
 constexpr uint32_t SELF_SLOT_ELEMENTS = 320;
 constexpr uint32_t CHANGING_SLOT_ELEMENTS = 320 * PERIOD_ROWS + 63;
 
-template <bool AlignChangingTo512>
 class CompactRun300Mte2Roofline {
 public:
     __aicore__ inline void Init(GM_ADDR reused, GM_ADDR changing)
@@ -79,17 +78,9 @@ private:
     {
         AscendC::LocalTensor<int32_t> local =
             changingQueue.AllocTensor<int32_t>();
-        const uint64_t logicalByteOffset =
-            static_cast<uint64_t>(period) * PERIOD_ELEMENTS *
-            sizeof(int32_t);
-        const uint32_t prefixBytes = AlignChangingTo512
-            ? static_cast<uint32_t>(logicalByteOffset & 511U)
-            : 0U;
-        const uint64_t sourceByteOffset = logicalByteOffset - prefixBytes;
         const AscendC::DataCopyExtParams copyParams{
             1,
-            prefixBytes +
-                PERIOD_ELEMENTS * static_cast<uint32_t>(sizeof(int32_t)),
+            PERIOD_ELEMENTS * static_cast<uint32_t>(sizeof(int32_t)),
             0,
             0,
             0,
@@ -97,7 +88,7 @@ private:
         AscendC::DataCopyPadExtParams<int32_t> padParams{false, 0, 0, 0};
         AscendC::DataCopyPad(
             local,
-            changingGm[sourceByteOffset / sizeof(int32_t)],
+            changingGm[period * PERIOD_ELEMENTS],
             copyParams,
             padParams);
         changingQueue.EnQue(local);
@@ -110,10 +101,9 @@ private:
     AscendC::GlobalTensor<int32_t> changingGm;
 };
 
-template <bool AlignChangingTo512 = false>
 __aicore__ inline void Run(GM_ADDR reused, GM_ADDR changing)
 {
-    CompactRun300Mte2Roofline<AlignChangingTo512> probe;
+    CompactRun300Mte2Roofline probe;
     probe.Init(reused, changing);
     probe.Process();
 }

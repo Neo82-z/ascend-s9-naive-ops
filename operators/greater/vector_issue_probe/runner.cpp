@@ -189,8 +189,7 @@ ProbeData BuildCompactTransportData()
 
 bool IsCompactTransportVariant(const std::string &variant)
 {
-    return variant == "compact_run300_mte2_roofline" ||
-        variant == "compact_run300_mte2_align512";
+    return variant == "compact_run300_mte2_roofline";
 }
 
 bool IsDenseVariant(const std::string &variant)
@@ -250,7 +249,6 @@ std::string KernelName(const std::string &variant)
         variant != "int32_gather_reciprocal_compact_batch" &&
         variant != "int32_gather_lut_compact_batch" &&
         variant != "compact_run300_mte2_roofline" &&
-        variant != "compact_run300_mte2_align512" &&
         variant != "dense_transport_full" &&
         variant != "dense_fp32_count" &&
         variant != "dense_fp32_repeat" &&
