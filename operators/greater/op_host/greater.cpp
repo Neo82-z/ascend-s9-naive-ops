@@ -1272,8 +1272,12 @@ uint64_t EstimateInt32CompactGatherUbBytes(
     const BroadcastTiling &tiling, uint32_t batchRows,
     uint32_t gatherIndexCount)
 {
+    const uint64_t computeGroupRows = std::min<uint64_t>(
+        batchRows,
+        DATA_COPY_ALIGN_BYTES / GreatestCommonDivisor(
+            static_cast<uint32_t>(tiling.runElements), DATA_COPY_ALIGN_BYTES));
     const uint64_t computeElements = AlignUp(
-        static_cast<uint64_t>(batchRows) * tiling.runElements,
+        computeGroupRows * tiling.runElements,
         INT32_MAX_REPEAT_ELEMENTS);
     const uint64_t reusedQueueBytes =
         static_cast<uint64_t>(tiling.tileElements) * sizeof(int32_t);
@@ -1286,6 +1290,7 @@ uint64_t EstimateInt32CompactGatherUbBytes(
         CeilDiv(computeElements, 8), DATA_COPY_ALIGN_BYTES);
     const uint64_t halfScratchBytes = computeElements * sizeof(uint16_t);
     const uint64_t materializedBytes = computeElements * sizeof(int32_t);
+    const uint64_t maximumBytes = computeElements * sizeof(int32_t);
     const uint64_t lookupBytes =
         static_cast<uint64_t>(gatherIndexCount) * sizeof(uint32_t);
     // key21 pipelines complete periods: changing VECIN and packed VECOUT use
@@ -1294,7 +1299,8 @@ uint64_t EstimateInt32CompactGatherUbBytes(
     return reusedQueueBytes + 2 * changingQueueBytes +
         2 * outputQueueBytes +
         maskBytes + halfScratchBytes +
-        materializedBytes + lookupBytes + DATA_COPY_ALIGN_BYTES;
+        materializedBytes + maximumBytes + lookupBytes +
+        DATA_COPY_ALIGN_BYTES;
 }
 
 struct CompactGatherReciprocal {
@@ -1384,6 +1390,12 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
         return false;
     }
     tiling.gatherIndexCount = gatherIndexCount;
+    // The smallest row group whose packed bool result starts on a 32-byte
+    // boundary.  The same group also aligns INT32 input starts.
+    tiling.repeatElements = std::min<uint32_t>(
+        tiling.batchRows,
+        DATA_COPY_ALIGN_BYTES / GreatestCommonDivisor(
+            runElements, DATA_COPY_ALIGN_BYTES));
     // INNER_RUN keys do not consume the materialized-period fields. Reuse
     // their existing payload slots so this experiment does not increase the
     // 320-byte TilingData copied to every AIV.

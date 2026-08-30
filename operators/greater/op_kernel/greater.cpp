@@ -2101,8 +2101,11 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
         }
     }
     if constexpr (Policy::IS_COMPACT_GATHER) {
+        const uint32_t computeGroupRows = tiling.repeatElements == 0
+            ? 1
+            : static_cast<uint32_t>(tiling.repeatElements);
         plan.computeElements = AlignUp(
-            batchRows * static_cast<uint32_t>(tiling.runElements),
+            computeGroupRows * static_cast<uint32_t>(tiling.runElements),
             ComputeAlignmentElements<T>());
         plan.materializedElements = plan.computeElements;
     }
@@ -2229,6 +2232,9 @@ public:
     {
         this->tileElements = tiling.tileElements;
         this->compactGatherIndexCount = tiling.gatherIndexCount;
+        this->compactComputeGroupRows = tiling.repeatElements == 0
+            ? 1
+            : static_cast<uint32_t>(tiling.repeatElements);
         const ResourcePlan resourcePlan =
             BuildResourcePlan<T, Policy>(tiling);
 
@@ -2535,10 +2541,14 @@ public:
             static_cast<uint32_t>(innerRunMetadata.runElements);
         const uint32_t lookupPhaseCount =
             compactGatherIndexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
+        const uint32_t patternElements = AlignUp(
+            compactComputeGroupRows * rowLength,
+            ComputeAlignmentElements<T>());
 
         if (innerRunMetadata.batchRows == innerRunMetadata.periodRows) {
             ProcessPipelinedCompactGatherPeriods(
-                offsets, rowLength, lookupPhaseCount);
+                offsets, rowLength, lookupPhaseCount,
+                patternElements);
             return;
         }
 
@@ -2553,6 +2563,12 @@ public:
             inputTransport.template EnQue<OperandSide::SELF>(reusedProduced);
             AscendC::LocalTensor<T> reusedLocal =
                 inputTransport.template DeQue<OperandSide::SELF>();
+            AscendC::LocalTensor<T> materializedReused =
+                materializer.GatherRows(
+                    reusedLocal,
+                    offsets,
+                    patternElements,
+                    lookupPhaseCount);
 
             uint64_t completedRows = 0;
             while (completedRows < work.rowCount) {
@@ -2562,8 +2578,6 @@ public:
                     ? remainingRows
                     : innerRunMetadata.batchRows);
                 const uint32_t logicalElements = currentRows * rowLength;
-                const uint32_t computeElements = AlignUp(
-                    logicalElements, ComputeAlignmentElements<T>());
                 AscendC::LocalTensor<T> changingProduced =
                     inputTransport.template AllocCompactRows<OperandSide::OTHER>(
                         work.otherBase + completedRows * rowLength,
@@ -2573,17 +2587,14 @@ public:
                     changingProduced);
                 AscendC::LocalTensor<T> changingLocal =
                     inputTransport.template DeQue<OperandSide::OTHER>();
-                AscendC::LocalTensor<T> materializedReused =
-                    materializer.GatherRows(
-                        reusedLocal, offsets, computeElements,
-                        lookupPhaseCount);
                 AscendC::LocalTensor<uint8_t> outputLocal =
                     outputTransport.Alloc();
-                ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
+                ComputeCompactGroups(
                     materializedReused,
                     changingLocal,
                     outputLocal,
-                    computeElements);
+                    currentRows,
+                    rowLength);
                 inputTransport.template Free<OperandSide::OTHER>(
                     changingLocal);
                 outputTransport.EnQue(outputLocal);
@@ -2599,13 +2610,12 @@ public:
     __aicore__ inline void ProcessPipelinedCompactGatherPeriods(
         AscendC::LocalTensor<uint32_t> offsets,
         uint32_t rowLength,
-        uint32_t lookupPhaseCount)
+        uint32_t lookupPhaseCount,
+        uint32_t patternElements)
     {
         const uint32_t currentRows =
             static_cast<uint32_t>(innerRunMetadata.periodRows);
         const uint32_t logicalElements = currentRows * rowLength;
-        const uint32_t computeElements = AlignUp(
-            logicalElements, ComputeAlignmentElements<T>());
 
         CompactGatherPeriodWorkIterator workIterator;
         workIterator.Init(broadcastMetadata, innerRunMetadata);
@@ -2667,15 +2677,16 @@ public:
                 materializer.GatherRows(
                     reusedLocal,
                     offsets,
-                    computeElements,
+                    patternElements,
                     lookupPhaseCount);
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
-            ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
+            ComputeCompactGroups(
                 materializedReused,
                 changingLocal,
                 outputLocal,
-                computeElements);
+                currentRows,
+                rowLength);
             inputTransport.template Free<OperandSide::OTHER>(
                 changingLocal);
             outputTransport.EnQue(outputLocal);
@@ -2709,6 +2720,32 @@ public:
                 }
             }
             current = next;
+        }
+    }
+
+    __aicore__ inline void ComputeCompactGroups(
+        AscendC::LocalTensor<T> materializedReused,
+        AscendC::LocalTensor<T> changingLocal,
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        uint32_t rowCount,
+        uint32_t rowLength)
+    {
+        uint32_t completedRows = 0;
+        while (completedRows < rowCount) {
+            const uint32_t remainingRows = rowCount - completedRows;
+            const uint32_t currentRows =
+                remainingRows < compactComputeGroupRows
+                ? remainingRows
+                : compactComputeGroupRows;
+            const uint32_t logicalElements = currentRows * rowLength;
+            const uint32_t computeElements = AlignUp(
+                logicalElements, ComputeAlignmentElements<T>());
+            ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
+                materializedReused,
+                changingLocal[completedRows * rowLength],
+                outputLocal[completedRows * rowLength],
+                computeElements);
+            completedRows += currentRows;
         }
     }
 
@@ -3932,7 +3969,7 @@ private:
         Policy::IS_RESIDENT_REUSE &&
         Policy::PIPELINE == PipelineKind::REUSED_OTHER> inputTransport;
     CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER,
-        Policy::IS_COMPACT_GATHER, USE_INT32_OUTPUT_SCRATCH_ALIAS> compute;
+        false, USE_INT32_OUTPUT_SCRATCH_ALIAS> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     CompactGatherIndex<
         Policy::IS_COMPACT_GATHER || Policy::IS_CROSS_OUTER_REUSE> gatherIndex;
@@ -3945,6 +3982,7 @@ private:
     uint64_t coreLength = 0;
     uint32_t tileElements = 0;
     uint32_t compactGatherIndexCount = 0;
+    uint32_t compactComputeGroupRows = 1;
     BroadcastMetadata broadcastMetadata;
     InnerRunMetadata innerRunMetadata;
     MaterializedPeriodMetadata materializedPeriodMetadata;
