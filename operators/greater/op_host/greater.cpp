@@ -45,6 +45,7 @@ constexpr uint32_t FALLBACK_BLOCK_DIM = 1;
 constexpr uint32_t VECTOR_BYTES = 256;
 constexpr uint32_t DATA_COPY_ALIGN_BYTES = 32;
 constexpr uint32_t MAX_INPUT_TILE_BYTES = 16 * 1024;
+constexpr uint32_t INT8_DENSE_TILE_BYTES = 24 * 1024;
 constexpr uint64_t KeyValue(BroadcastKey key)
 {
     return static_cast<uint64_t>(key);
@@ -2132,8 +2133,9 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
 
     const uint32_t vectorElements = VECTOR_BYTES / layout.typeSize;
     // FP32 SAME_SHAPE keeps its dense-tile override. Compact INT32 Max/EQ
-    // reused layouts may also evaluate a wider tile; all remaining
-    // dtype/layout combinations retain the 16 KiB input-block limit.
+    // reused layouts may also evaluate a wider tile. Fused INT8 dense
+    // executors no longer allocate mask/ones/select, so their physical UB
+    // budget admits a 24 KiB input tile (48 aligned 512-byte transactions).
     const bool useInt32AdaptiveReusedTile =
         layout.pattern == BroadcastPattern::INNER_RUN &&
         USE_INT32_ROW_BATCH && USE_INT32_MAX_EQ &&
@@ -2142,12 +2144,22 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
     const uint32_t int32AdaptiveTileLimit = INT32_TILE_CAP == 0
         ? INT32_WIDE_TILE_CANDIDATE
         : INT32_TILE_CAP;
+    const bool useInt8WideDenseTile =
+        layout.dataType == ge::DT_INT8 &&
+        (layout.pattern == BroadcastPattern::SAME_SHAPE ||
+         layout.pattern == BroadcastPattern::SELF_FLAT_REPEAT ||
+         layout.pattern == BroadcastPattern::OTHER_FLAT_REPEAT ||
+         layout.pattern == BroadcastPattern::SELF_UNALIGNED_REPEAT ||
+         layout.pattern == BroadcastPattern::OTHER_UNALIGNED_REPEAT ||
+         layout.pattern == BroadcastPattern::GENERAL);
     const uint32_t maxTileElements =
         layout.dataType == ge::DT_FLOAT &&
             layout.pattern == BroadcastPattern::SAME_SHAPE
         ? FP32_DENSE_TILE
         : useInt32AdaptiveReusedTile
         ? int32AdaptiveTileLimit
+        : useInt8WideDenseTile
+        ? INT8_DENSE_TILE_BYTES / layout.typeSize
         : MAX_INPUT_TILE_BYTES / layout.typeSize;
     // A tile may not cross an unaligned repeat or INNER_RUN run boundary.
     uint64_t logicalTileLength = std::min<uint64_t>(tiling.totalElements, maxTileElements);
