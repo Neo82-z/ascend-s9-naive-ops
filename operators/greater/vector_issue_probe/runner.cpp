@@ -242,8 +242,6 @@ std::string KernelName(const std::string &variant)
     if (variant != "row_loop" && variant != "repeat_stride" &&
         variant != "flat_count" && variant != "int32_row_loop" &&
         variant != "int32_flat_materialized" &&
-        variant != "int32_maxeq_select" &&
-        variant != "int32_maxsub_mins" &&
         variant != "int32_ub_broadcast_flat" &&
         variant != "int32_row_padded_batch" &&
         variant != "int32_compact_batch" &&
