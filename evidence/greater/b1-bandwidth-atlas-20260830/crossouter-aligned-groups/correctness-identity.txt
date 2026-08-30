@@ -1,0 +1,11 @@
+experiment=crossouter-aligned-groups-b1-20260830T032921Z-p262768
+artifact_root=/data/ma-user/crossouter-aligned-groups
+commit=ceb519dd863a512639958a4f734b16b61d948d4a
+case_dir=/data/official-s9/case_910b/Greater
+local_opp_root=/data/ma-user/crossouter-aligned-groups/build/greater-910b-crossouter-aligned-groups-b1-20260830T032921Z-p262768/installed-opp
+custom_opapi=/data/ma-user/crossouter-aligned-groups/build/greater-910b-crossouter-aligned-groups-b1-20260830T032921Z-p262768/installed-opp/vendors/customize/op_api/lib/libcust_opapi.so
+ASCEND_CUSTOM_OPP_PATH=/data/ma-user/crossouter-aligned-groups/build/greater-910b-crossouter-aligned-groups-b1-20260830T032921Z-p262768/installed-opp/vendors/customize
+quick=0
+large=1
+case_filters=
+dtype_filters=
