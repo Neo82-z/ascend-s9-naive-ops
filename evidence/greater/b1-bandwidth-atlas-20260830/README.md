@@ -217,3 +217,11 @@ Scalar falls by 25.9% and MTE2 by 5.2%, while the larger UB working set raises
 Vector by 14.9%. The 16-row experiment `abd7aa0` was reverted in `38cb9cc`.
 Eight rows is the measured hardware sweet spot for this proxy; group-size
 tuning stops here. Full evidence is under `compact-aligned-group16/`.
+
+### UB phase-padding stop decision
+
+The guarded group8 path has about 13.5% total Vector conflicts, but inserting
+128 bytes between exact scratch and zero-half does not reduce the bank-group
+counter. Task changes from `66.68 us` to `66.80 us`, while bank conflicts rise
+from about 2.2% to 4.0%. Commit `0025653` is reverted in `7871f95`; blind
+key21 padding stops. Full evidence is under `compact-zero-phase128/`.
