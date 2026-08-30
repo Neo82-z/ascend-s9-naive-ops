@@ -161,6 +161,14 @@ template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_GAT
     : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
         LoaderKind::CONTIGUOUS, OperandSide::SELF, PipelineKind::REUSED_SELF,
         false, false, true, true> {};
+template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_OTHER_COMPACT_GATHER>
+    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
+        LoaderKind::CONTIGUOUS, OperandSide::OTHER, PipelineKind::REUSED_OTHER,
+        false, false, true> {};
+template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_GATHER>
+    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
+        LoaderKind::CONTIGUOUS, OperandSide::OTHER, PipelineKind::REUSED_OTHER,
+        false, false, true, true> {};
 template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_SINGLE_BUFFER>
     : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
         LoaderKind::CONTIGUOUS, OperandSide::SELF, PipelineKind::NONE,
@@ -332,6 +340,7 @@ struct ResourcePlan {
     bool initializeOther = true;
     uint32_t selfBatchRows = 1;
     uint32_t otherBatchRows = 1;
+    uint32_t selfGuardElements = 0;
     uint32_t otherGuardElements = 0;
     uint32_t outputBatchRows = 1;
     uint32_t computeElements = 0;
@@ -588,6 +597,7 @@ struct CompactGatherPeriodPairWorkIterator {
         iterator.Init(broadcast, innerRun);
     }
 
+    template <OperandSide ReusedSide>
     __aicore__ inline bool Next(
         const BroadcastMetadata &broadcast,
         const InnerRunMetadata &innerRun,
@@ -612,10 +622,19 @@ struct CompactGatherPeriodPairWorkIterator {
         }
         const uint64_t firstElements =
             first.rowCount * innerRun.runElements;
+        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
+        const uint64_t firstReusedBase = SelectOperandValue<ReusedSide>(
+            first.selfBase, first.otherBase);
+        const uint64_t secondReusedBase = SelectOperandValue<ReusedSide>(
+            second.selfBase, second.otherBase);
+        const uint64_t firstChangingBase = SelectOperandValue<ChangingSide>(
+            first.selfBase, first.otherBase);
+        const uint64_t secondChangingBase = SelectOperandValue<ChangingSide>(
+            second.selfBase, second.otherBase);
         if (first.rowCount == innerRun.periodRows &&
             second.rowCount == innerRun.periodRows &&
-            second.selfBase == first.selfBase &&
-            second.otherBase == first.otherBase + firstElements &&
+            secondReusedBase == firstReusedBase &&
+            secondChangingBase == firstChangingBase + firstElements &&
             second.outputOffset == first.outputOffset + firstElements) {
             group.rowCount += static_cast<uint32_t>(second.rowCount);
         } else {
@@ -971,6 +990,7 @@ public:
                 selfQueue,
                 SelfQueueDepth,
                 inputBytes * plan.selfBatchRows +
+                    plan.selfGuardElements * static_cast<uint32_t>(sizeof(T)) +
                     (PadSelfQueue && !UseSeparateSelfPhaseSpacer
                         ? SELF_BANK_PADDING_BYTES : 0));
             if constexpr (UseSeparateSelfPhaseSpacer) {
@@ -2210,7 +2230,11 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
         // The final packed group may be shorter than the Vector count
         // alignment. Keep its ignored read padding inside every changing-input
         // queue slot instead of relying on the following UB allocation.
-        plan.otherGuardElements = computeAlignment - 1U;
+        if constexpr (Policy::SIDE == OperandSide::SELF) {
+            plan.otherGuardElements = computeAlignment - 1U;
+        } else {
+            plan.selfGuardElements = computeAlignment - 1U;
+        }
     }
     if constexpr (ComparePolicy<T>::USE_EXACT_INT32_VECTOR && USE_INT32_UB_BROADCAST) {
         if (batchRows > 1 && !Policy::IS_COMPACT_GATHER) {
@@ -2633,6 +2657,8 @@ public:
 
     __aicore__ inline void ProcessCompactGatherInnerRun()
     {
+        constexpr OperandSide ReusedSide = Policy::SIDE;
+        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
         gatherIndex.Prepare(
             materializer.ScratchInt32(),
             materializer.ScratchElements());
@@ -2664,14 +2690,14 @@ public:
             if constexpr (Policy::IS_RESIDENT_REUSE) {
                 if (innerRunMetadata.batchRows >=
                     2U * innerRunMetadata.periodRows) {
-                    ProcessPipelinedCompactGatherPeriodPairs(
+                    ProcessPipelinedCompactGatherPeriodPairs<ReusedSide>(
                         offsets, rowLength, lookupPhaseCount,
                         patternElements,
                         compactComputeGroupRows);
                     return;
                 }
             }
-            ProcessPipelinedCompactGatherPeriods(
+            ProcessPipelinedCompactGatherPeriods<ReusedSide>(
                 offsets, rowLength, lookupPhaseCount,
                 patternElements,
                 compactComputeGroupRows);
@@ -2683,12 +2709,16 @@ public:
         InnerRunPeriodWork work{};
         while (workIterator.Next(
             broadcastMetadata, innerRunMetadata, work)) {
+            const uint64_t reusedBase = SelectOperandValue<ReusedSide>(
+                work.selfBase, work.otherBase);
+            const uint64_t changingBase = SelectOperandValue<ChangingSide>(
+                work.selfBase, work.otherBase);
             AscendC::LocalTensor<T> reusedProduced =
-                inputTransport.template AllocInnerRun<OperandSide::SELF>(
-                    work.selfBase, 0, rowLength, INNER_RUN_CONTIGUOUS);
-            inputTransport.template EnQue<OperandSide::SELF>(reusedProduced);
+                inputTransport.template AllocInnerRun<ReusedSide>(
+                    reusedBase, 0, rowLength, INNER_RUN_CONTIGUOUS);
+            inputTransport.template EnQue<ReusedSide>(reusedProduced);
             AscendC::LocalTensor<T> reusedLocal =
-                inputTransport.template DeQue<OperandSide::SELF>();
+                inputTransport.template DeQue<ReusedSide>();
             AscendC::LocalTensor<T> materializedReused =
                 materializer.GatherRows(
                     reusedLocal,
@@ -2705,24 +2735,24 @@ public:
                     : innerRunMetadata.batchRows);
                 const uint32_t logicalElements = currentRows * rowLength;
                 AscendC::LocalTensor<T> changingProduced =
-                    inputTransport.template AllocCompactRows<OperandSide::OTHER>(
-                        work.otherBase + completedRows * rowLength,
+                    inputTransport.template AllocCompactRows<ChangingSide>(
+                        changingBase + completedRows * rowLength,
                         currentRows,
                         rowLength);
-                inputTransport.template EnQue<OperandSide::OTHER>(
+                inputTransport.template EnQue<ChangingSide>(
                     changingProduced);
                 AscendC::LocalTensor<T> changingLocal =
-                    inputTransport.template DeQue<OperandSide::OTHER>();
+                    inputTransport.template DeQue<ChangingSide>();
                 AscendC::LocalTensor<uint8_t> outputLocal =
                     outputTransport.Alloc();
-                ComputeCompactGroups<OperandSide::SELF>(
+                ComputeCompactGroups<ReusedSide>(
                     materializedReused,
                     changingLocal,
                     outputLocal,
                     currentRows,
                     rowLength,
                     compactComputeGroupRows);
-                inputTransport.template Free<OperandSide::OTHER>(
+                inputTransport.template Free<ChangingSide>(
                     changingLocal);
                 outputTransport.EnQue(outputLocal);
                 outputTransport.Copy(
@@ -2730,10 +2760,11 @@ public:
                     logicalElements);
                 completedRows += currentRows;
             }
-            inputTransport.template Free<OperandSide::SELF>(reusedLocal);
+            inputTransport.template Free<ReusedSide>(reusedLocal);
         }
     }
 
+    template <OperandSide ReusedSide>
     __aicore__ inline void ProcessPipelinedCompactGatherPeriodPairs(
         AscendC::LocalTensor<uint32_t> offsets,
         uint32_t rowLength,
@@ -2741,28 +2772,34 @@ public:
         uint32_t patternElements,
         uint32_t compactComputeGroupRows)
     {
+        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
         CompactGatherPeriodPairWorkIterator workIterator;
         workIterator.Init(broadcastMetadata, innerRunMetadata);
         CompactGatherPeriodGroupWork current{};
-        if (!workIterator.Next(
+        if (!workIterator.template Next<ReusedSide>(
                 broadcastMetadata, innerRunMetadata, current)) {
             return;
         }
 
+        const uint64_t firstChangingBase =
+            SelectOperandValue<ChangingSide>(
+                current.selfBase, current.otherBase);
         AscendC::LocalTensor<T> changingProduced =
-            inputTransport.template AllocCompactRows<OperandSide::OTHER>(
-                current.otherBase, current.rowCount, rowLength);
-        inputTransport.template EnQue<OperandSide::OTHER>(changingProduced);
+            inputTransport.template AllocCompactRows<ChangingSide>(
+                firstChangingBase, current.rowCount, rowLength);
+        inputTransport.template EnQue<ChangingSide>(changingProduced);
 
+        const uint64_t firstReusedBase = SelectOperandValue<ReusedSide>(
+            current.selfBase, current.otherBase);
         AscendC::LocalTensor<T> reusedProduced =
-            inputTransport.template AllocInnerRun<OperandSide::SELF>(
-                current.selfBase,
+            inputTransport.template AllocInnerRun<ReusedSide>(
+                firstReusedBase,
                 0,
                 rowLength,
                 INNER_RUN_CONTIGUOUS);
-        inputTransport.template EnQue<OperandSide::SELF>(reusedProduced);
+        inputTransport.template EnQue<ReusedSide>(reusedProduced);
         AscendC::LocalTensor<T> residentReusedLocal =
-            inputTransport.template DeQue<OperandSide::SELF>();
+            inputTransport.template DeQue<ReusedSide>();
         AscendC::LocalTensor<T> residentMaterializedReused =
             materializer.GatherRows(
                 residentReusedLocal,
@@ -2772,53 +2809,60 @@ public:
 
         while (true) {
             AscendC::LocalTensor<T> changingLocal =
-                inputTransport.template DeQue<OperandSide::OTHER>();
+                inputTransport.template DeQue<ChangingSide>();
 
             CompactGatherPeriodGroupWork next{};
-            const bool hasNext = workIterator.Next(
+            const bool hasNext = workIterator.template Next<ReusedSide>(
                 broadcastMetadata, innerRunMetadata, next);
             if (hasNext) {
+                const uint64_t nextChangingBase =
+                    SelectOperandValue<ChangingSide>(
+                        next.selfBase, next.otherBase);
                 AscendC::LocalTensor<T> nextChangingProduced =
                     inputTransport.template AllocCompactRows<
-                        OperandSide::OTHER>(
-                            next.otherBase, next.rowCount, rowLength);
-                inputTransport.template EnQue<OperandSide::OTHER>(
+                        ChangingSide>(
+                            nextChangingBase, next.rowCount, rowLength);
+                inputTransport.template EnQue<ChangingSide>(
                     nextChangingProduced);
             }
 
             const uint32_t logicalElements = current.rowCount * rowLength;
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
-            ComputeCompactGroups<OperandSide::SELF>(
+            ComputeCompactGroups<ReusedSide>(
                 residentMaterializedReused,
                 changingLocal,
                 outputLocal,
                 current.rowCount,
                 rowLength,
                 compactComputeGroupRows);
-            inputTransport.template Free<OperandSide::OTHER>(
+            inputTransport.template Free<ChangingSide>(
                 changingLocal);
             outputTransport.EnQue(outputLocal);
             outputTransport.Copy(current.outputOffset, logicalElements);
 
             if (!hasNext) {
-                inputTransport.template Free<OperandSide::SELF>(
+                inputTransport.template Free<ReusedSide>(
                     residentReusedLocal);
                 break;
             }
-            if (next.selfBase != current.selfBase) {
-                inputTransport.template Free<OperandSide::SELF>(
+            const uint64_t nextReusedBase = SelectOperandValue<ReusedSide>(
+                next.selfBase, next.otherBase);
+            const uint64_t currentReusedBase = SelectOperandValue<ReusedSide>(
+                current.selfBase, current.otherBase);
+            if (nextReusedBase != currentReusedBase) {
+                inputTransport.template Free<ReusedSide>(
                     residentReusedLocal);
                 AscendC::LocalTensor<T> nextReusedProduced =
-                    inputTransport.template AllocInnerRun<OperandSide::SELF>(
-                        next.selfBase,
+                    inputTransport.template AllocInnerRun<ReusedSide>(
+                        nextReusedBase,
                         0,
                         rowLength,
                         INNER_RUN_CONTIGUOUS);
-                inputTransport.template EnQue<OperandSide::SELF>(
+                inputTransport.template EnQue<ReusedSide>(
                     nextReusedProduced);
                 residentReusedLocal =
-                    inputTransport.template DeQue<OperandSide::SELF>();
+                    inputTransport.template DeQue<ReusedSide>();
                 residentMaterializedReused = materializer.GatherRows(
                     residentReusedLocal,
                     offsets,
@@ -2829,6 +2873,7 @@ public:
         }
     }
 
+    template <OperandSide ReusedSide>
     __aicore__ inline void ProcessPipelinedCompactGatherPeriods(
         AscendC::LocalTensor<uint32_t> offsets,
         uint32_t rowLength,
@@ -2836,6 +2881,7 @@ public:
         uint32_t patternElements,
         uint32_t compactComputeGroupRows)
     {
+        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
         const uint32_t currentRows =
             static_cast<uint32_t>(innerRunMetadata.periodRows);
         const uint32_t logicalElements = currentRows * rowLength;
@@ -2848,23 +2894,29 @@ public:
             return;
         }
 
+        const uint64_t firstChangingBase =
+            SelectOperandValue<ChangingSide>(
+                current.selfBase, current.otherBase);
         AscendC::LocalTensor<T> changingProduced =
-            inputTransport.template AllocCompactRows<OperandSide::OTHER>(
-                current.otherBase, currentRows, rowLength);
-        inputTransport.template EnQue<OperandSide::OTHER>(changingProduced);
+            inputTransport.template AllocCompactRows<ChangingSide>(
+                firstChangingBase, currentRows, rowLength);
+        inputTransport.template EnQue<ChangingSide>(changingProduced);
 
         AscendC::LocalTensor<T> residentReusedLocal;
         AscendC::LocalTensor<T> residentMaterializedReused;
         if constexpr (Policy::IS_RESIDENT_REUSE) {
+            const uint64_t firstReusedBase =
+                SelectOperandValue<ReusedSide>(
+                    current.selfBase, current.otherBase);
             AscendC::LocalTensor<T> reusedProduced =
-                inputTransport.template AllocInnerRun<OperandSide::SELF>(
-                    current.selfBase,
+                inputTransport.template AllocInnerRun<ReusedSide>(
+                    firstReusedBase,
                     0,
                     rowLength,
                     INNER_RUN_CONTIGUOUS);
-            inputTransport.template EnQue<OperandSide::SELF>(reusedProduced);
+            inputTransport.template EnQue<ReusedSide>(reusedProduced);
             residentReusedLocal =
-                inputTransport.template DeQue<OperandSide::SELF>();
+                inputTransport.template DeQue<ReusedSide>();
             // The compact materialization is a pure function of the reused
             // row and the prepared lookup table.  Keep it resident for the
             // complete selfBase domain instead of rebuilding it for every
@@ -2881,28 +2933,34 @@ public:
             if constexpr (Policy::IS_RESIDENT_REUSE) {
                 reusedLocal = residentReusedLocal;
             } else {
+                const uint64_t currentReusedBase =
+                    SelectOperandValue<ReusedSide>(
+                        current.selfBase, current.otherBase);
                 AscendC::LocalTensor<T> reusedProduced =
-                    inputTransport.template AllocInnerRun<OperandSide::SELF>(
-                        current.selfBase,
+                    inputTransport.template AllocInnerRun<ReusedSide>(
+                        currentReusedBase,
                         0,
                         rowLength,
                         INNER_RUN_CONTIGUOUS);
-                inputTransport.template EnQue<OperandSide::SELF>(reusedProduced);
+                inputTransport.template EnQue<ReusedSide>(reusedProduced);
                 reusedLocal =
-                    inputTransport.template DeQue<OperandSide::SELF>();
+                    inputTransport.template DeQue<ReusedSide>();
             }
             AscendC::LocalTensor<T> changingLocal =
-                inputTransport.template DeQue<OperandSide::OTHER>();
+                inputTransport.template DeQue<ChangingSide>();
 
             InnerRunPeriodWork next{};
             const bool hasNext = workIterator.Next(
                 broadcastMetadata, innerRunMetadata, next);
             if (hasNext) {
+                const uint64_t nextChangingBase =
+                    SelectOperandValue<ChangingSide>(
+                        next.selfBase, next.otherBase);
                 AscendC::LocalTensor<T> nextChangingProduced =
                     inputTransport.template AllocCompactRows<
-                        OperandSide::OTHER>(
-                            next.otherBase, currentRows, rowLength);
-                inputTransport.template EnQue<OperandSide::OTHER>(
+                        ChangingSide>(
+                            nextChangingBase, currentRows, rowLength);
+                inputTransport.template EnQue<ChangingSide>(
                     nextChangingProduced);
             }
 
@@ -2918,43 +2976,49 @@ public:
             }
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
-            ComputeCompactGroups<OperandSide::SELF>(
+            ComputeCompactGroups<ReusedSide>(
                 materializedReused,
                 changingLocal,
                 outputLocal,
                 currentRows,
                 rowLength,
                 compactComputeGroupRows);
-            inputTransport.template Free<OperandSide::OTHER>(
+            inputTransport.template Free<ChangingSide>(
                 changingLocal);
             outputTransport.EnQue(outputLocal);
             outputTransport.Copy(current.outputOffset, logicalElements);
 
             if constexpr (!Policy::IS_RESIDENT_REUSE) {
-                inputTransport.template Free<OperandSide::SELF>(reusedLocal);
+                inputTransport.template Free<ReusedSide>(reusedLocal);
             }
 
             if (!hasNext) {
                 if constexpr (Policy::IS_RESIDENT_REUSE) {
-                    inputTransport.template Free<OperandSide::SELF>(
+                    inputTransport.template Free<ReusedSide>(
                         residentReusedLocal);
                 }
                 break;
             }
             if constexpr (Policy::IS_RESIDENT_REUSE) {
-                if (next.selfBase != current.selfBase) {
-                    inputTransport.template Free<OperandSide::SELF>(
+                const uint64_t nextReusedBase =
+                    SelectOperandValue<ReusedSide>(
+                        next.selfBase, next.otherBase);
+                const uint64_t currentReusedBase =
+                    SelectOperandValue<ReusedSide>(
+                        current.selfBase, current.otherBase);
+                if (nextReusedBase != currentReusedBase) {
+                    inputTransport.template Free<ReusedSide>(
                         residentReusedLocal);
                     AscendC::LocalTensor<T> nextReusedProduced =
-                        inputTransport.template AllocInnerRun<OperandSide::SELF>(
-                            next.selfBase,
+                        inputTransport.template AllocInnerRun<ReusedSide>(
+                            nextReusedBase,
                             0,
                             rowLength,
                             INNER_RUN_CONTIGUOUS);
-                    inputTransport.template EnQue<OperandSide::SELF>(
+                    inputTransport.template EnQue<ReusedSide>(
                         nextReusedProduced);
                     residentReusedLocal =
-                        inputTransport.template DeQue<OperandSide::SELF>();
+                        inputTransport.template DeQue<ReusedSide>();
                     residentMaterializedReused = materializer.GatherRows(
                         residentReusedLocal,
                         offsets,
@@ -4220,10 +4284,12 @@ private:
     AscendC::TPipe pipe;
     InputTileIterator<T, Queues::SELF_DEPTH, Queues::OTHER_DEPTH,
         Policy::SIDE == OperandSide::OTHER &&
+        !Policy::IS_COMPACT_GATHER &&
         (Policy::IS_CROSS_OUTER_REUSE ||
          (Policy::IS_RESIDENT_REUSE &&
           Policy::PIPELINE == PipelineKind::REUSED_OTHER)),
         Policy::IS_RESIDENT_REUSE &&
+        !Policy::IS_COMPACT_GATHER &&
         Policy::PIPELINE == PipelineKind::REUSED_OTHER> inputTransport;
     CompareCompute<T,
         Policy::IS_REUSED_SELF_SINGLE_BUFFER ||
@@ -4341,6 +4407,8 @@ extern "C" __global__ __aicore__ void greater(
     DISPATCH_KEY(26, INNER_RUN_REUSED_OTHER_RESIDENT_PIPELINE)
     DISPATCH_KEY(27, INNER_RUN_REUSED_SELF_CROSS_OUTER)
     DISPATCH_KEY(28, INNER_RUN_REUSED_OTHER_CROSS_OUTER)
+    DISPATCH_KEY(29, INNER_RUN_REUSED_OTHER_COMPACT_GATHER)
+    DISPATCH_KEY(30, INNER_RUN_REUSED_OTHER_RESIDENT_GATHER)
 
 #undef DISPATCH_KEY
 }

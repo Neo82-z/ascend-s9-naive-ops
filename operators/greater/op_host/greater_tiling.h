@@ -56,6 +56,11 @@ enum class BroadcastKey : uint64_t {
     // perturbing their latency-sensitive fallback code.
     INNER_RUN_REUSED_SELF_CROSS_OUTER = 27,
     INNER_RUN_REUSED_OTHER_CROSS_OUTER = 28,
+    // Operand-symmetric compact gather executors.  Keys 21/22 keep their
+    // established reused-SELF code generation; these keys isolate the
+    // reversed broadcast orientation so it can be measured independently.
+    INNER_RUN_REUSED_OTHER_COMPACT_GATHER = 29,
+    INNER_RUN_REUSED_OTHER_RESIDENT_GATHER = 30,
 };
 
 struct BroadcastTiling {

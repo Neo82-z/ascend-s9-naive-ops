@@ -150,14 +150,13 @@ CASES = {
             (2024, 30, 100),
             "inner-run(both-contiguous)",
         ),
-        # Current production routing selects compact gather key21 for these
-        # one-period-per-AIV short-run shapes. Keep them as explicit route
-        # controls rather than relying on their historical key9 identity.
+        # Operand-symmetric compact gather routes these one-period-per-AIV
+        # short-run shapes to isolated key29/key21 executors.
         BenchmarkCase(
             "middle-axis-40x30x100",
             (40, 30, 100),
             (40, 1, 100),
-            "inner-run(reused-other,key21-compact-gather)",
+            "inner-run(reused-other,key29-compact-gather)",
         ),
         BenchmarkCase(
             "reverse-middle-axis-40x30x100",

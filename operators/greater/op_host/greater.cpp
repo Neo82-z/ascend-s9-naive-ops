@@ -1361,10 +1361,15 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
         tiling.segmentCount != 1 || tiling.batchRows < 2 ||
         tiling.selfMode != INNER_RUN_CONTIGUOUS ||
         tiling.otherMode != INNER_RUN_CONTIGUOUS ||
-        tiling.selfRowStep != 0 ||
-        tiling.otherRowStep != tiling.runElements ||
         tiling.runElements <= COMPACT_GATHER_REPEAT_ELEMENTS ||
         tiling.runElements >= tiling.tileElements) {
+        return false;
+    }
+    const bool reuseSelf = tiling.selfRowStep == 0 &&
+        tiling.otherRowStep == tiling.runElements;
+    const bool reuseOther = tiling.otherRowStep == 0 &&
+        tiling.selfRowStep == tiling.runElements;
+    if (reuseSelf == reuseOther) {
         return false;
     }
 
@@ -1387,7 +1392,7 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
     // re-entering count mode for every 832-element group at run=100.  Key21
     // keeps its established 64-element lookup prefix and routing contract.
     const uint32_t gatherAlignment =
-        HasAdjacentPeriodReuse(tiling, true)
+        HasAdjacentPeriodReuse(tiling, reuseSelf)
         ? INT32_DIRECT_COUNT_ELEMENTS
         : COMPACT_GATHER_REPEAT_ELEMENTS;
     const uint32_t gatherIndexCount = static_cast<uint32_t>(AlignUp(
@@ -1424,7 +1429,7 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
     // falls back to a single period at domain/core boundaries.
     if (tiling.batchRows == tiling.periodRows &&
         tiling.periodRows <= std::numeric_limits<uint32_t>::max() / 2U &&
-        HasAdjacentPeriodReuse(tiling, true)) {
+        HasAdjacentPeriodReuse(tiling, reuseSelf)) {
         const uint32_t pairedBatchRows =
             static_cast<uint32_t>(tiling.periodRows) * 2U;
         if (EstimateInt32CompactGatherUbBytes(
@@ -1467,10 +1472,11 @@ bool HasAdjacentPeriodReuse(
     return false;
 }
 
-bool HasAdjacentSelfPeriodReuse(const BroadcastTiling &tiling)
+bool HasAdjacentCompactPeriodReuse(
+    const BroadcastTiling &tiling, bool reuseSelf)
 {
     return tiling.batchRows >= tiling.periodRows &&
-        HasAdjacentPeriodReuse(tiling, true);
+        HasAdjacentPeriodReuse(tiling, reuseSelf);
 }
 
 bool ShouldUseCrossOuterReuse(
@@ -1975,9 +1981,17 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
     ConfigureInt32ReusedRowBatch(target, tiling, dataType, blockDim);
     ConfigureNarrowResidentRowBatch(target, tiling, dataType, blockDim);
     if (ConfigureInt32CompactGather(target, tiling, dataType, blockDim)) {
-        return KeyValue(HasAdjacentSelfPeriodReuse(tiling)
-            ? BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_GATHER
-            : BroadcastKey::INNER_RUN_REUSED_SELF_COMPACT_GATHER);
+        const bool reuseSelf = tiling.selfRowStep == 0;
+        const bool resident =
+            HasAdjacentCompactPeriodReuse(tiling, reuseSelf);
+        if (reuseSelf) {
+            return KeyValue(resident
+                ? BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_GATHER
+                : BroadcastKey::INNER_RUN_REUSED_SELF_COMPACT_GATHER);
+        }
+        return KeyValue(resident
+            ? BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_GATHER
+            : BroadcastKey::INNER_RUN_REUSED_OTHER_COMPACT_GATHER);
     }
 
     const bool reuseSelf = tiling.selfRowStep == 0 &&
@@ -2236,7 +2250,11 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
         if (plan.tilingKey == KeyValue(
                 BroadcastKey::INNER_RUN_REUSED_SELF_COMPACT_GATHER) ||
             plan.tilingKey == KeyValue(
-                BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_GATHER)) {
+                BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_GATHER) ||
+            plan.tilingKey == KeyValue(
+                BroadcastKey::INNER_RUN_REUSED_OTHER_COMPACT_GATHER) ||
+            plan.tilingKey == KeyValue(
+                BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_GATHER)) {
             // Re-evaluate the row batch after switching the partition domain
             // from rows to complete periods.  In particular, small public
             // shapes should use four period owners instead of 48 row owners,
@@ -2246,11 +2264,10 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
             plan.tilingKey = GetInnerRunTilingKey(
                 target, tiling, layout.dataType, plan.blockDim);
         }
-        // A reused-OTHER cross-outer shape can legitimately fall back to the
-        // generic key9 here: unlike reused SELF, compact gather has no
-        // reversed-operand Host key. Let the already strict cross-outer
-        // legality/profitability check admit that one asymmetric case instead
-        // of requiring an unrelated resident key first.
+        // Preserve the generic fallback for cross-outer layouts that do not
+        // satisfy compact-gather admission.  Symmetric compact keys are also
+        // valid base plans and may still be promoted to the dedicated
+        // loop-interchange executor below.
         const bool hasGenericReusedOtherBase =
             plan.tilingKey == KeyValue(BroadcastKey::INNER_RUN) &&
             tiling.otherRowStep == 0 && tiling.selfRowStep != 0;
@@ -2262,7 +2279,11 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
             plan.tilingKey == KeyValue(
                 BroadcastKey::INNER_RUN_REUSED_SELF_COMPACT_GATHER) ||
             plan.tilingKey == KeyValue(
-                BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_GATHER);
+                BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_GATHER) ||
+            plan.tilingKey == KeyValue(
+                BroadcastKey::INNER_RUN_REUSED_OTHER_COMPACT_GATHER) ||
+            plan.tilingKey == KeyValue(
+                BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_GATHER);
         if (hasCrossOuterBaseKey && ShouldUseCrossOuterReuse(
                 tiling, layout.dataType, plan.blockDim)) {
             plan.tilingKey = tiling.selfRowStep == 0

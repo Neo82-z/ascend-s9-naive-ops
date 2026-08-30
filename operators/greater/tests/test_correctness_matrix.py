@@ -312,9 +312,21 @@ LARGE_CASES = (
         (torch.int32,),
     ),
     MatrixCase(
+        "int32-compact-gather-reuse-other-run300",
+        (2024, 30, 300),
+        (2024, 1, 300),
+        (torch.int32,),
+    ),
+    MatrixCase(
         "int32-compact-gather-reuse-self-run500",
         (256, 1, 500),
         (256, 30, 500),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-compact-gather-reuse-other-run500",
+        (256, 30, 500),
+        (256, 1, 500),
         (torch.int32,),
     ),
     # Reused-SELF zero-repeat-stride regressions. These row lengths select
