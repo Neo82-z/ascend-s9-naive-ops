@@ -204,7 +204,7 @@ preserving one packed MTE2 and one packed MTE3 per period.
 
 For the run-300 proxy, the group is eight rows and the period decomposes as
 `8 + 8 + 8 + 6`. Against production `24ce2b0`, five-repeat Task falls from
-`86.50 us` to `66.94 us` (`-22.61%`); Vector falls from `60.602 us` to
+`86.50 us` to `66.34 us` (`-23.31%`); Vector falls from `60.602 us` to
 `37.913 us`. Correctness passes `335/335` and `441/441`. This clears the
 10% structural gate and is the next B4/OJ candidate. Full evidence is under
-`compact-aligned-groups/`; code candidate `f0a04e2`.
+`compact-aligned-groups/`; guarded code candidate `a48f33d`.

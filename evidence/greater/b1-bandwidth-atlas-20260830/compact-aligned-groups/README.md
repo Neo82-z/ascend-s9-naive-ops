@@ -17,6 +17,8 @@ For the measured `runElements=300` proxy:
   cannot overwrite a pattern needed by a later group;
 - the changing input is still loaded as one packed period and the bool result
   is still written as one packed period;
+- each changing-input queue slot includes an explicit 63-element Vector tail
+  guard, and the Host UB estimate accounts for both guarded slots;
 - the existing TilingData payload is reused; no key or public field is added.
 
 The executor-local group state is derived inside the compact path. Unrelated
@@ -29,14 +31,14 @@ warmups, and five independent single-launch `msprof op` repetitions.
 
 | proxy | production Task | candidate Task | change |
 |---|---:|---:|---:|
-| INT32 compact gather, run 300 | 86.50 us | 66.94 us | -22.61% |
+| INT32 compact gather, run 300 | 86.50 us | 66.34 us | -23.31% |
 
 The stage movement identifies the intended mechanism:
 
 | build | Scalar | MTE2 | Vector | MTE3 |
 |---|---:|---:|---:|---:|
 | production | 19.282 us | 31.868 us | 60.602 us | 12.045 us |
-| candidate | 30.415 us | 35.855 us | 37.913 us | 13.375 us |
+| candidate | 30.218 us | 35.920 us | 37.913 us | 13.233 us |
 
 Vector drops by 37.4%, more than paying for the extra four aligned group
 launches and their Scalar/MTE overlap. The candidate's five Task samples are
@@ -56,8 +58,8 @@ launches and their Scalar/MTE overlap. The candidate's five Task samples are
 
 Production baseline: `24ce2b0`.
 
-Code candidate: `f0a04e2` (implementation in `0b1ec6f`, state isolation in
-`f0a04e2`).
+Code candidate: `a48f33d` (implementation in `0b1ec6f`, state isolation in
+`f0a04e2`, guarded queue slots in `a48f33d`).
 
 The raw five-repeat summaries and both correctness logs are retained beside
 this file. B4/OJ coverage and performance remain a separate admission gate.

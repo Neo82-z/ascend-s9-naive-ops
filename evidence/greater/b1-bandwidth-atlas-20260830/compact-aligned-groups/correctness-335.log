@@ -20,12 +20,12 @@
 [ok] CANN ops: Ascend-cann-910b-ops 8.5.0
 [ok] ASCEND_OPP_PATH: /home/ma-user/Ascend/cann-8.5.0/opp
 doctor checks passed
-ASCEND_CUSTOM_OPP_PATH=/data/ma-user/compact-group8-isolated/build/greater-910b-compact-group8-isolated-b1-20260830T012758Z-p224014/installed-opp/vendors/customize
-Greater custom op-api: /data/ma-user/compact-group8-isolated/build/greater-910b-compact-group8-isolated-b1-20260830T012758Z-p224014/installed-opp/vendors/customize/op_api/lib/libcust_opapi.so
+ASCEND_CUSTOM_OPP_PATH=/data/ma-user/compact-group8-guarded/build/greater-910b-compact-group8-guarded-b1-20260830T015806Z-p236241/installed-opp/vendors/customize
+Greater custom op-api: /data/ma-user/compact-group8-guarded/build/greater-910b-compact-group8-guarded-b1-20260830T015806Z-p236241/installed-opp/vendors/customize/op_api/lib/libcust_opapi.so
 Greater case-local extensions:
 /data/official-s9/case_910b/Greater/build/lib.linux-aarch64-cpython-39/custom_ops_lib.cpython-39-aarch64-linux-gnu.so
 /data/official-s9/case_910b/Greater/custom_ops_lib.cpython-39-aarch64-linux-gnu.so
-custom op-api loaded: /data/ma-user/compact-group8-isolated/build/greater-910b-compact-group8-isolated-b1-20260830T012758Z-p224014/installed-opp/vendors/customize/op_api/lib/libcust_opapi.so
+custom op-api loaded: /data/ma-user/compact-group8-guarded/build/greater-910b-compact-group8-guarded-b1-20260830T015806Z-p236241/installed-opp/vendors/customize/op_api/lib/libcust_opapi.so
 custom_ops_lib origin: /data/official-s9/case_910b/Greater/build/lib.linux-aarch64-cpython-39/custom_ops_lib.cpython-39-aarch64-linux-gnu.so
 [PASS] torch.float16 scalar self=() other=()
 [PASS] torch.float16 empty-1d self=(0,) other=(0,)
@@ -363,4 +363,4 @@ custom_ops_lib origin: /data/official-s9/case_910b/Greater/build/lib.linux-aarch
 [PASS] torch.int8 length-16385 self=(16385,) other=(16385,)
 [PASS] torch.int8 length-16387 self=(16387,) other=(16387,)
 Greater correctness matrix passed: 335/335
-Correctness evidence: /data/ma-user/compact-group8-isolated/profiles/greater/review-input/compact-group8-isolated-b1-20260830T012758Z-p224014/correctness-20260830T013741Z
+Correctness evidence: /data/ma-user/compact-group8-guarded/profiles/greater/review-input/compact-group8-guarded-b1-20260830T015806Z-p236241/correctness-20260830T020210Z
