@@ -45,6 +45,7 @@ constexpr uint32_t FALLBACK_BLOCK_DIM = 1;
 constexpr uint32_t VECTOR_BYTES = 256;
 constexpr uint32_t DATA_COPY_ALIGN_BYTES = 32;
 constexpr uint32_t MAX_INPUT_TILE_BYTES = 16 * 1024;
+constexpr uint32_t BF16_DENSE_TILE = 13824;
 constexpr uint64_t KeyValue(BroadcastKey key)
 {
     return static_cast<uint64_t>(key);
@@ -2183,6 +2184,9 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
         layout.dataType == ge::DT_FLOAT &&
             layout.pattern == BroadcastPattern::SAME_SHAPE
         ? FP32_DENSE_TILE
+        : layout.dataType == ge::DT_BF16 &&
+            layout.pattern == BroadcastPattern::SAME_SHAPE
+        ? BF16_DENSE_TILE
         : useInt32AdaptiveReusedTile
         ? int32AdaptiveTileLimit
         : MAX_INPUT_TILE_BYTES / layout.typeSize;

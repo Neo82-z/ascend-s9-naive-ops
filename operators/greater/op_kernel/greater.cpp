@@ -941,7 +941,8 @@ __aicore__ inline uint32_t CompactComputeAlignmentElements()
 // 对称路径折叠为同一个编译期实现，不在热循环增加运行时分支。
 template <typename T, uint32_t SelfQueueDepth, uint32_t OtherQueueDepth,
           bool PadSelfQueue = false,
-          bool UseSeparateSelfPhaseSpacer = false>
+          bool UseSeparateSelfPhaseSpacer = false,
+          bool WidenInputsInsideQueue = false>
 class InputTileIterator {
     struct LocalPair {
         AscendC::LocalTensor<T> self;
@@ -962,7 +963,8 @@ public:
         selfGm.SetGlobalBuffer((__gm__ T *)self, tiling.selfElements);
         otherGm.SetGlobalBuffer((__gm__ T *)other, tiling.otherElements);
 
-        const uint32_t inputBytes = tiling.tileElements * sizeof(T);
+        const uint32_t inputBytes = tiling.tileElements *
+            (WidenInputsInsideQueue ? sizeof(float) : sizeof(T));
         if (plan.initializeSelf) {
             // Preserve natural slot spacing, then phase-shift the following
             // operand once regardless of SELF queue depth.
@@ -1042,8 +1044,8 @@ public:
     __aicore__ inline void LoadAlignedPair(uint64_t offset, uint32_t length)
     {
         LocalPair local = AllocPair();
-        AscendC::DataCopy(local.self, selfGm[offset], length);
-        AscendC::DataCopy(local.other, otherGm[offset], length);
+        AscendC::DataCopy(InputLoadView(local.self), selfGm[offset], length);
+        AscendC::DataCopy(InputLoadView(local.other), otherGm[offset], length);
         EnQuePair(local);
     }
 
@@ -1354,7 +1356,23 @@ private:
         const AscendC::DataCopyExtParams &copyParams,
         const AscendC::DataCopyPadExtParams<T> &padParams)
     {
-        AscendC::DataCopyPad(destination, Global<Side>()[offset], copyParams, padParams);
+        AscendC::DataCopyPad(
+            InputLoadView(destination),
+            Global<Side>()[offset],
+            copyParams,
+            padParams);
+    }
+
+    __aicore__ inline AscendC::LocalTensor<T> InputLoadView(
+        AscendC::LocalTensor<T> local)
+    {
+        if constexpr (WidenInputsInsideQueue) {
+            // Load packed BF16 into the upper half of a 4-byte-per-element
+            // queue slot. Forward Cast expands toward lower addresses and
+            // only overwrites source elements already consumed.
+            return local[tileElements];
+        }
+        return local;
     }
 
     template <OperandSide Side>
@@ -1630,7 +1648,8 @@ __aicore__ inline void CompareHalfScalarGreater(
 // Vector owner：管理 Compare/Cast/Select 的全部 TBuf，并封装五 dtype 的
 // 数值语义。它不做 GM 寻址，也不拥有输入或输出 queue。
 template <typename T, bool ReloadInt32SelectOne = false,
-    bool InPlaceInt32Max = false, bool AliasInt32ScratchToOutput = false>
+    bool InPlaceInt32Max = false, bool AliasInt32ScratchToOutput = false,
+    bool WidenInputsInsideQueue = false>
 class CompareCompute {
     using Policy = ComparePolicy<T>;
     using ComputeType = typename Policy::ComputeType;
@@ -1638,6 +1657,7 @@ class CompareCompute {
 public:
     __aicore__ inline void Init(AscendC::TPipe &pipe, uint32_t computeElements)
     {
+        this->inputAliasSourceOffset = computeElements;
         // Vector Compare produces a packed mask; Select expands it to half
         // zero/one and Cast writes uint8/bool. Max/EQ already owns a zero
         // tensor, so it uses scalar one and does not allocate/initialize the
@@ -1653,7 +1673,7 @@ public:
             pipe.InitBuffer(selectBuffer, selectBytes);
         }
 
-        if constexpr (Policy::NEED_CAST) {
+        if constexpr (Policy::NEED_CAST && !WidenInputsInsideQueue) {
             // BF16/INT8 继续使用两块 ComputeType 转换区；这里只移动了
             // buffer 的所有权，没有改变类型、大小或 InitBuffer 顺序。
             const uint32_t computeBytes = computeElements * sizeof(ComputeType);
@@ -1730,12 +1750,30 @@ public:
             AscendC::LocalTensor<uint8_t> maskLocal =
                 maskBuffer.Get<uint8_t>();
             if constexpr (Policy::NEED_CAST) {
-                AscendC::LocalTensor<ComputeType> selfCompute =
-                    selfComputeBuffer.Get<ComputeType>();
-                AscendC::LocalTensor<ComputeType> otherCompute =
-                    otherComputeBuffer.Get<ComputeType>();
-                AscendC::Cast(selfCompute, selfLocal, AscendC::RoundMode::CAST_NONE, computeLength);
-                AscendC::Cast(otherCompute, otherLocal, AscendC::RoundMode::CAST_NONE, computeLength);
+                AscendC::LocalTensor<ComputeType> selfCompute;
+                AscendC::LocalTensor<ComputeType> otherCompute;
+                AscendC::LocalTensor<T> selfSource = selfLocal;
+                AscendC::LocalTensor<T> otherSource = otherLocal;
+                if constexpr (WidenInputsInsideQueue) {
+                    static_assert(
+                        AscendC::IsSameType<T, bfloat16_t>::value,
+                        "in-queue widening is restricted to BF16");
+                    selfCompute =
+                        selfLocal.template ReinterpretCast<ComputeType>();
+                    otherCompute =
+                        otherLocal.template ReinterpretCast<ComputeType>();
+                    selfSource = selfLocal[inputAliasSourceOffset];
+                    otherSource = otherLocal[inputAliasSourceOffset];
+                } else {
+                    selfCompute = selfComputeBuffer.Get<ComputeType>();
+                    otherCompute = otherComputeBuffer.Get<ComputeType>();
+                }
+                AscendC::Cast(
+                    selfCompute, selfSource,
+                    AscendC::RoundMode::CAST_NONE, computeLength);
+                AscendC::Cast(
+                    otherCompute, otherSource,
+                    AscendC::RoundMode::CAST_NONE, computeLength);
                 AscendC::Compare(maskLocal, selfCompute, otherCompute, AscendC::CMPMODE::GT, computeLength);
             } else {
                 AscendC::Compare(maskLocal, selfLocal, otherLocal, AscendC::CMPMODE::GT, computeLength);
@@ -2180,6 +2218,7 @@ private:
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32SelectOneBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32SameSignResultBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32FinalResultBuffer;
+    uint32_t inputAliasSourceOffset = 0;
 };
 
 template <typename T, typename Policy>
@@ -2312,6 +2351,10 @@ template <typename T,
           typename Policy = KernelPolicy<BroadcastKey::CONTIGUOUS>>
 class Kernel {
     using Queues = QueueConfiguration<Policy::PIPELINE>;
+    static constexpr bool USE_BF16_IN_QUEUE_WIDENING =
+        Policy::MAINLOOP == MainloopKind::DENSE_TILES &&
+        Policy::LOADER == LoaderKind::CONTIGUOUS &&
+        AscendC::IsSameType<T, bfloat16_t>::value;
     static constexpr bool USE_INPUT_MATERIALIZER =
         ComparePolicy<T>::USE_EXACT_INT32_VECTOR && USE_INT32_UB_BROADCAST;
     static constexpr uint32_t OUTPUT_QUEUE_DEPTH =
@@ -4224,11 +4267,13 @@ private:
          (Policy::IS_RESIDENT_REUSE &&
           Policy::PIPELINE == PipelineKind::REUSED_OTHER)),
         Policy::IS_RESIDENT_REUSE &&
-        Policy::PIPELINE == PipelineKind::REUSED_OTHER> inputTransport;
+        Policy::PIPELINE == PipelineKind::REUSED_OTHER,
+        USE_BF16_IN_QUEUE_WIDENING> inputTransport;
     CompareCompute<T,
         Policy::IS_REUSED_SELF_SINGLE_BUFFER ||
         (Policy::IS_RESIDENT_REUSE && Policy::IS_COMPACT_GATHER),
-        false, USE_INT32_OUTPUT_SCRATCH_ALIAS> compute;
+        false, USE_INT32_OUTPUT_SCRATCH_ALIAS,
+        USE_BF16_IN_QUEUE_WIDENING> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     CompactGatherIndex<
         Policy::IS_COMPACT_GATHER || Policy::IS_CROSS_OUTER_REUSE> gatherIndex;
