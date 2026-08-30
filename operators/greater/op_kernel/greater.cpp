@@ -1634,8 +1634,7 @@ __aicore__ inline void CompareHalfScalarGreater(
 // Vector owner：管理 Compare/Cast/Select 的全部 TBuf，并封装五 dtype 的
 // 数值语义。它不做 GM 寻址，也不拥有输入或输出 queue。
 template <typename T, bool ReloadInt32SelectOne = false,
-    bool InPlaceInt32Max = false, bool AliasInt32ScratchToOutput = false,
-    bool SeparateAliasedInt32Result = false>
+    bool InPlaceInt32Max = false, bool AliasInt32ScratchToOutput = false>
 class CompareCompute {
     using Policy = ComparePolicy<T>;
     using ComputeType = typename Policy::ComputeType;
@@ -1674,9 +1673,6 @@ public:
             if constexpr (USE_INT32_MAX_EQ) {
                 if constexpr (!InPlaceInt32Max && !AliasInt32ScratchToOutput) {
                     pipe.InitBuffer(int32Scratch0Buffer, int32Bytes);
-                }
-                if constexpr (SeparateAliasedInt32Result) {
-                    pipe.InitBuffer(int32AliasedResultBuffer, halfBytes);
                 }
                 pipe.InitBuffer(int32ZeroHalfBuffer, halfBytes);
                 if constexpr (ReloadInt32SelectOne) {
@@ -1947,13 +1943,7 @@ private:
         MaxInt32Aligned<T>(maximum, selfLocal, otherLocal, computeLength);
         AscendC::Compare(notGreaterMask, maximum, otherLocal, AscendC::CMPMODE::EQ, computeLength);
 
-        if constexpr (SeparateAliasedInt32Result) {
-            MaterializeInt32NotGreaterMaskTo(
-                notGreaterMask,
-                outputLocal,
-                int32AliasedResultBuffer.Get<half>(),
-                computeLength);
-        } else if constexpr (InPlaceInt32Max || AliasInt32ScratchToOutput) {
+        if constexpr (InPlaceInt32Max || AliasInt32ScratchToOutput) {
             MaterializeInt32NotGreaterMaskTo(
                 notGreaterMask,
                 outputLocal,
@@ -2190,7 +2180,6 @@ private:
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32Scratch0Buffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32Scratch1Buffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32Scratch2Buffer;
-    AscendC::TBuf<AscendC::TPosition::VECCALC> int32AliasedResultBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32ZeroHalfBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32SelectOneBuffer;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int32SameSignResultBuffer;
@@ -4247,8 +4236,7 @@ private:
     CompareCompute<T,
         Policy::IS_REUSED_SELF_SINGLE_BUFFER ||
         (Policy::IS_RESIDENT_REUSE && Policy::IS_COMPACT_GATHER),
-        false, USE_INT32_COMPUTE_SCRATCH_ALIAS,
-        Policy::IS_RESIDENT_REUSE && Policy::IS_COMPACT_GATHER> compute;
+        false, USE_INT32_COMPUTE_SCRATCH_ALIAS> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     CompactGatherIndex<
         Policy::IS_COMPACT_GATHER || Policy::IS_CROSS_OUTER_REUSE> gatherIndex;
