@@ -588,6 +588,7 @@ elif [[ "${profile_suite}" == "int32-row-batch" ]]; then
     "int32-row-batch-reuse-other|middle-axis-2024x30x100|int32"
     "int32-row-batch-reuse-self|reverse-middle-axis-2024x30x100|int32"
     "int32-compact-gather-run300|int32-compact-gather-reuse-self-run300|int32"
+    "int32-compact-gather-other-run300|int32-compact-gather-reuse-other-run300|int32"
     "int32-compact-gather-run500|int32-compact-gather-reuse-self-run500|int32"
     "int32-full-tile-run512|int32-full-tile-reuse-self-run512|int32"
     "int32-full-tile-run1024|int32-full-tile-reuse-self-run1024|int32"

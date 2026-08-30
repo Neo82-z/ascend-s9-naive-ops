@@ -358,6 +358,12 @@ CASES = {
             "inner-run(int32,reuse-self;compact-gather-75-phases)",
         ),
         BenchmarkCase(
+            "int32-compact-gather-reuse-other-run300",
+            (2024, 30, 300),
+            (2024, 1, 300),
+            "inner-run(int32,reuse-other;compact-gather-75-phases)",
+        ),
+        BenchmarkCase(
             "int32-compact-gather-reuse-self-run500",
             (256, 1, 500),
             (256, 30, 500),
