@@ -83,14 +83,6 @@ variants=(
   window_domain_same
   window_stagger1
   window_colour2
-  window_start_8x32
-  window_start_8x64
-  window_start_40x16
-  window_start_40x32
-  window_start_8x4
-  window_start_8x8
-  window_start_40x1
-  window_start_40x2
 )
 for variant in "${variants[@]}"; do
   target="greater_vector_issue_${variant}"

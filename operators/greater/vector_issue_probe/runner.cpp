@@ -257,15 +257,7 @@ std::string KernelName(const std::string &variant)
         variant != "window_round_robin40" &&
         variant != "window_domain_same" &&
         variant != "window_stagger1" &&
-        variant != "window_colour2" &&
-        variant != "window_start_8x32" &&
-        variant != "window_start_8x64" &&
-        variant != "window_start_40x16" &&
-        variant != "window_start_40x32" &&
-        variant != "window_start_8x4" &&
-        variant != "window_start_8x8" &&
-        variant != "window_start_40x1" &&
-        variant != "window_start_40x2") {
+        variant != "window_colour2") {
         throw std::invalid_argument("unknown variant: " + variant);
     }
     return "greater_vector_issue_" + variant;
@@ -401,8 +393,7 @@ int main(int argc, char **argv)
             uint32_t blockDim = 1;
             if (variant == "window_quotient40" ||
                 variant == "window_bidirectional40" ||
-                variant == "window_round_robin40" ||
-                variant.rfind("window_start_", 0) == 0) {
+                variant == "window_round_robin40") {
                 blockDim = 40;
             } else if (IsWindowVariant(variant)) {
                 blockDim = kWindowDomainCount;

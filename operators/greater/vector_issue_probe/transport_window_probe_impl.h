@@ -21,14 +21,6 @@ enum class WindowMode : uint8_t {
     DOMAIN_SAME,
     DOMAIN_STAGGER_1,
     DOMAIN_COLOUR_2,
-    START_STAGGER_8X32,
-    START_STAGGER_8X64,
-    START_STAGGER_40X16,
-    START_STAGGER_40X32,
-    START_STAGGER_8X4,
-    START_STAGGER_8X8,
-    START_STAGGER_40X1,
-    START_STAGGER_40X2,
 };
 
 template <WindowMode Mode>
@@ -48,31 +40,7 @@ public:
     __aicore__ inline void Process()
     {
         const uint32_t core = AscendC::GetBlockIdx();
-        if constexpr (Mode == WindowMode::START_STAGGER_8X4) {
-            DelayStart(core & 7U, 4U);
-            ProcessQuotientRange(core);
-        } else if constexpr (Mode == WindowMode::START_STAGGER_8X8) {
-            DelayStart(core & 7U, 8U);
-            ProcessQuotientRange(core);
-        } else if constexpr (Mode == WindowMode::START_STAGGER_40X1) {
-            DelayStart(core, 1U);
-            ProcessQuotientRange(core);
-        } else if constexpr (Mode == WindowMode::START_STAGGER_40X2) {
-            DelayStart(core, 2U);
-            ProcessQuotientRange(core);
-        } else if constexpr (Mode == WindowMode::START_STAGGER_8X32) {
-            DelayStart(core & 7U, 32U);
-            ProcessQuotientRange(core);
-        } else if constexpr (Mode == WindowMode::START_STAGGER_8X64) {
-            DelayStart(core & 7U, 64U);
-            ProcessQuotientRange(core);
-        } else if constexpr (Mode == WindowMode::START_STAGGER_40X16) {
-            DelayStart(core, 16U);
-            ProcessQuotientRange(core);
-        } else if constexpr (Mode == WindowMode::START_STAGGER_40X32) {
-            DelayStart(core, 32U);
-            ProcessQuotientRange(core);
-        } else if constexpr (Mode == WindowMode::QUOTIENT_40) {
+        if constexpr (Mode == WindowMode::QUOTIENT_40) {
             ProcessQuotientRange(core);
         } else if constexpr (Mode == WindowMode::BIDIRECTIONAL_40) {
             if ((core & 1U) == 0) {
@@ -90,15 +58,6 @@ public:
     }
 
 private:
-    __aicore__ inline void DelayStart(uint32_t phase, uint32_t cyclesPerPhase)
-    {
-        const uint64_t delay =
-            static_cast<uint64_t>(phase) * cyclesPerPhase;
-        const uint64_t begin = AscendC::GetSystemCycle();
-        while (AscendC::GetSystemCycle() - begin < delay) {
-        }
-    }
-
     __aicore__ inline AscendC::LocalTensor<int32_t> LoadReused(
         uint32_t domain)
     {
