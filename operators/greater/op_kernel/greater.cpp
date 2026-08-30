@@ -2232,9 +2232,6 @@ public:
     {
         this->tileElements = tiling.tileElements;
         this->compactGatherIndexCount = tiling.gatherIndexCount;
-        this->compactComputeGroupRows = tiling.repeatElements == 0
-            ? 1
-            : static_cast<uint32_t>(tiling.repeatElements);
         const ResourcePlan resourcePlan =
             BuildResourcePlan<T, Policy>(tiling);
 
@@ -2541,6 +2538,21 @@ public:
             static_cast<uint32_t>(innerRunMetadata.runElements);
         const uint32_t lookupPhaseCount =
             compactGatherIndexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
+        // Derive compact-only alignment state here so unrelated policies do
+        // not carry another persistent Kernel member. For a power-of-two
+        // alignment, gcd(rowLength, alignment) is the smaller of these values.
+        const uint32_t rowPowerOfTwo =
+            rowLength & (~rowLength + 1U);
+        const uint32_t rowAlignment =
+            rowPowerOfTwo < 32U
+            ? rowPowerOfTwo
+            : 32U;
+        const uint32_t alignedGroupRows =
+            32U / rowAlignment;
+        const uint32_t compactComputeGroupRows =
+            alignedGroupRows < innerRunMetadata.batchRows
+            ? alignedGroupRows
+            : innerRunMetadata.batchRows;
         const uint32_t patternElements = AlignUp(
             compactComputeGroupRows * rowLength,
             ComputeAlignmentElements<T>());
@@ -2548,7 +2560,8 @@ public:
         if (innerRunMetadata.batchRows == innerRunMetadata.periodRows) {
             ProcessPipelinedCompactGatherPeriods(
                 offsets, rowLength, lookupPhaseCount,
-                patternElements);
+                patternElements,
+                compactComputeGroupRows);
             return;
         }
 
@@ -2594,7 +2607,8 @@ public:
                     changingLocal,
                     outputLocal,
                     currentRows,
-                    rowLength);
+                    rowLength,
+                    compactComputeGroupRows);
                 inputTransport.template Free<OperandSide::OTHER>(
                     changingLocal);
                 outputTransport.EnQue(outputLocal);
@@ -2611,7 +2625,8 @@ public:
         AscendC::LocalTensor<uint32_t> offsets,
         uint32_t rowLength,
         uint32_t lookupPhaseCount,
-        uint32_t patternElements)
+        uint32_t patternElements,
+        uint32_t compactComputeGroupRows)
     {
         const uint32_t currentRows =
             static_cast<uint32_t>(innerRunMetadata.periodRows);
@@ -2686,7 +2701,8 @@ public:
                 changingLocal,
                 outputLocal,
                 currentRows,
-                rowLength);
+                rowLength,
+                compactComputeGroupRows);
             inputTransport.template Free<OperandSide::OTHER>(
                 changingLocal);
             outputTransport.EnQue(outputLocal);
@@ -2728,7 +2744,8 @@ public:
         AscendC::LocalTensor<T> changingLocal,
         AscendC::LocalTensor<uint8_t> outputLocal,
         uint32_t rowCount,
-        uint32_t rowLength)
+        uint32_t rowLength,
+        uint32_t compactComputeGroupRows)
     {
         uint32_t completedRows = 0;
         while (completedRows < rowCount) {
@@ -3982,7 +3999,6 @@ private:
     uint64_t coreLength = 0;
     uint32_t tileElements = 0;
     uint32_t compactGatherIndexCount = 0;
-    uint32_t compactComputeGroupRows = 1;
     BroadcastMetadata broadcastMetadata;
     InnerRunMetadata innerRunMetadata;
     MaterializedPeriodMetadata materializedPeriodMetadata;
