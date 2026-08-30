@@ -53,6 +53,14 @@ set(
   window_domain_same
   window_stagger1
   window_colour2
+  window_start_8x32
+  window_start_8x64
+  window_start_40x16
+  window_start_40x32
+  window_start_8x4
+  window_start_8x8
+  window_start_40x1
+  window_start_40x2
 )
 foreach(probe_variant IN LISTS vector_issue_variants)
   set(probe_target "greater_vector_issue_${probe_variant}")
