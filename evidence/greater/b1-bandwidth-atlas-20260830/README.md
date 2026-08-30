@@ -208,3 +208,12 @@ For the run-300 proxy, the group is eight rows and the period decomposes as
 `37.913 us`. Correctness passes `335/335` and `441/441`. This clears the
 10% structural gate and is the next B4/OJ candidate. Full evidence is under
 `compact-aligned-groups/`; guarded code candidate `a48f33d`.
+
+### Aligned-group size stop decision
+
+Doubling the run-300 compute group from eight to 16 rows reduces exact chains
+from four to two, but raises Task from `66.34 us` to `70.16 us` (`+5.8%`).
+Scalar falls by 25.9% and MTE2 by 5.2%, while the larger UB working set raises
+Vector by 14.9%. The 16-row experiment `abd7aa0` was reverted in `38cb9cc`.
+Eight rows is the measured hardware sweet spot for this proxy; group-size
+tuning stops here. Full evidence is under `compact-aligned-group16/`.
