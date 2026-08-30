@@ -1272,11 +1272,10 @@ uint64_t EstimateInt32CompactGatherUbBytes(
     const BroadcastTiling &tiling, uint32_t batchRows,
     uint32_t gatherIndexCount)
 {
-    const uint64_t alignedGroupRows =
-        DATA_COPY_ALIGN_BYTES / GreatestCommonDivisor(
-            static_cast<uint32_t>(tiling.runElements), DATA_COPY_ALIGN_BYTES);
     const uint64_t computeGroupRows = std::min<uint64_t>(
-        batchRows, 2U * alignedGroupRows);
+        batchRows,
+        DATA_COPY_ALIGN_BYTES / GreatestCommonDivisor(
+            static_cast<uint32_t>(tiling.runElements), DATA_COPY_ALIGN_BYTES));
     const uint64_t computeElements = AlignUp(
         computeGroupRows * tiling.runElements,
         INT32_MAX_REPEAT_ELEMENTS);
@@ -1395,14 +1394,12 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
         return false;
     }
     tiling.gatherIndexCount = gatherIndexCount;
-    // Process two minimal aligned row groups per Vector chain. This keeps every
-    // group start legal while testing whether fewer chains dominate the extra
-    // scratch footprint.
-    const uint32_t alignedGroupRows =
-        DATA_COPY_ALIGN_BYTES / GreatestCommonDivisor(
-            runElements, DATA_COPY_ALIGN_BYTES);
+    // The smallest row group whose packed bool result starts on a 32-byte
+    // boundary.  The same group also aligns INT32 input starts.
     tiling.repeatElements = std::min<uint32_t>(
-        tiling.batchRows, 2U * alignedGroupRows);
+        tiling.batchRows,
+        DATA_COPY_ALIGN_BYTES / GreatestCommonDivisor(
+            runElements, DATA_COPY_ALIGN_BYTES));
     // INNER_RUN keys do not consume the materialized-period fields. Reuse
     // their existing payload slots so this experiment does not increase the
     // 320-byte TilingData copied to every AIV.
