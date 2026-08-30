@@ -194,3 +194,17 @@ path on this toolchain. No production source was changed.
 - Return to Case2 only through a semantic compact/super-tile design that keeps
   forward GM streaming and amortizes its address plan; do not add another
   global stagger, tile-cap, queue-depth, or direct-repeat candidate.
+
+## Compact aligned-group production candidate
+
+The next semantic compact design passed its B1 gate. INT32 key21 now
+materializes the reused pattern only for the smallest row group that restores
+32-byte alignment, then compares a packed period as aligned groups while
+preserving one packed MTE2 and one packed MTE3 per period.
+
+For the run-300 proxy, the group is eight rows and the period decomposes as
+`8 + 8 + 8 + 6`. Against production `24ce2b0`, five-repeat Task falls from
+`86.50 us` to `66.94 us` (`-22.61%`); Vector falls from `60.602 us` to
+`37.913 us`. Correctness passes `335/335` and `441/441`. This clears the
+10% structural gate and is the next B4/OJ candidate. Full evidence is under
+`compact-aligned-groups/`; code candidate `f0a04e2`.
