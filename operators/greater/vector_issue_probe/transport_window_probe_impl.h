@@ -16,6 +16,7 @@ constexpr uint32_t CHANGING_SLOT_ELEMENTS = REUSED_SLOT_ELEMENTS * PERIOD_ROWS;
 
 enum class WindowMode : uint8_t {
     QUOTIENT_40,
+    QUOTIENT_PHASED_40,
     BIDIRECTIONAL_40,
     ROUND_ROBIN_40,
     DOMAIN_SAME,
@@ -42,6 +43,8 @@ public:
         const uint32_t core = AscendC::GetBlockIdx();
         if constexpr (Mode == WindowMode::QUOTIENT_40) {
             ProcessQuotientRange(core);
+        } else if constexpr (Mode == WindowMode::QUOTIENT_PHASED_40) {
+            ProcessPhasedQuotientRange(core);
         } else if constexpr (Mode == WindowMode::BIDIRECTIONAL_40) {
             if ((core & 1U) == 0) {
                 ProcessReverseQuotientRange(core);
@@ -134,6 +137,57 @@ private:
                 ++next;
             }
             reusedQueue.FreeTensor(reused);
+        }
+    }
+
+    __aicore__ inline void ProcessPhasedQuotientRange(uint32_t core)
+    {
+        // Offline search changes only request order inside each quotient
+        // segment.  Every core retains the same periods, resident-row loads,
+        // queue depth and forward direction; one wrap per segment separates
+        // simultaneous 512-byte windows without round-robin domain reloads.
+        constexpr uint8_t firstPhase[CORE_COUNT] = {
+            1, 3, 8, 28, 21, 11, 3, 0, 22, 2,
+            17, 6, 15, 5, 44, 45, 4, 16, 2, 1,
+            6, 6, 3, 2, 45, 22, 3, 8, 1, 27,
+            44, 0, 0, 0, 0, 6, 6, 20, 17, 28,
+        };
+        constexpr uint8_t secondPhase[CORE_COUNT] = {
+            0, 35, 5, 7, 3, 0, 43, 2, 11, 0,
+            0, 37, 0, 9, 2, 0, 20, 6, 13, 3,
+            0, 39, 19, 8, 2, 0, 29, 0, 3, 0,
+            0, 5, 22, 2, 0, 0, 15, 17, 12, 0,
+        };
+
+        constexpr uint32_t periodsPerCore = PERIOD_COUNT / CORE_COUNT;
+        constexpr uint32_t extraPeriods = PERIOD_COUNT % CORE_COUNT;
+        uint32_t segmentBegin = core * periodsPerCore +
+            (core < extraPeriods ? core : extraPeriods);
+        const uint32_t rangeEnd = segmentBegin + periodsPerCore +
+            static_cast<uint32_t>(core < extraPeriods);
+        uint32_t segmentOrdinal = 0;
+        while (segmentBegin < rangeEnd) {
+            const uint32_t domain = segmentBegin / PERIODS_PER_DOMAIN;
+            const uint32_t segmentEnd =
+                ((domain + 1) * PERIODS_PER_DOMAIN < rangeEnd)
+                ? (domain + 1) * PERIODS_PER_DOMAIN
+                : rangeEnd;
+            const uint32_t segmentLength = segmentEnd - segmentBegin;
+            const uint32_t phase = segmentOrdinal == 0
+                ? firstPhase[core]
+                : secondPhase[core];
+            uint32_t next = segmentBegin + phase;
+            AscendC::LocalTensor<int32_t> reused = LoadReused(domain);
+            for (uint32_t order = 0; order < segmentLength; ++order) {
+                LoadChanging(next % PERIODS_PER_DOMAIN);
+                ++next;
+                if (next == segmentEnd) {
+                    next = segmentBegin;
+                }
+            }
+            reusedQueue.FreeTensor(reused);
+            segmentBegin = segmentEnd;
+            ++segmentOrdinal;
         }
     }
 

@@ -60,6 +60,7 @@ if [[ "${suite}" == "compact-batch" ]]; then
 elif [[ "${suite}" == "window" ]]; then
   variants=(
     window_quotient40
+    window_phased40
     window_bidirectional40
     window_round_robin40
     window_domain_same
@@ -89,6 +90,7 @@ else
     dense_fp32_count
     dense_fp32_repeat
     window_quotient40
+    window_phased40
     window_bidirectional40
     window_round_robin40
     window_domain_same
