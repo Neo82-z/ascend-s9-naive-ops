@@ -37,6 +37,8 @@ set(
   flat_count
   int32_row_loop
   int32_flat_materialized
+  int32_maxeq_select
+  int32_maxsub_mins
   int32_ub_broadcast_flat
   int32_row_padded_batch
   int32_compact_batch
