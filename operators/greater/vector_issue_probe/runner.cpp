@@ -253,7 +253,6 @@ std::string KernelName(const std::string &variant)
         variant != "dense_fp32_count" &&
         variant != "dense_fp32_repeat" &&
         variant != "window_quotient40" &&
-        variant != "window_phased40" &&
         variant != "window_bidirectional40" &&
         variant != "window_round_robin40" &&
         variant != "window_domain_same" &&
@@ -393,7 +392,6 @@ int main(int argc, char **argv)
         auto launch = [&]() {
             uint32_t blockDim = 1;
             if (variant == "window_quotient40" ||
-                variant == "window_phased40" ||
                 variant == "window_bidirectional40" ||
                 variant == "window_round_robin40") {
                 blockDim = 40;
