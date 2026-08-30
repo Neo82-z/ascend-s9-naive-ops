@@ -225,3 +225,11 @@ The guarded group8 path has about 13.5% total Vector conflicts, but inserting
 counter. Task changes from `66.68 us` to `66.80 us`, while bank conflicts rise
 from about 2.2% to 4.0%. Commit `0025653` is reverted in `7871f95`; blind
 key21 padding stops. Full evidence is under `compact-zero-phase128/`.
+
+### Compact input API stop decision
+
+For an aligned 36,000-byte compact period, replacing DataCopyPad with
+DataCopy improves same-window Task only from `66.68 us` to `65.60 us`
+(`-1.62%`). MTE2 moves by just `0.239 us`; the change is reverted. Future
+transport work must change physical bytes or geometry. Full evidence is under
+`compact-aligned-input-copy/`.
