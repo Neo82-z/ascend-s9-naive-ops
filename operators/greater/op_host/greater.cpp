@@ -60,6 +60,9 @@ constexpr bool USE_INT32_ROW_BATCH = CONFIG_INT32_ROW_BATCH != 0;
 constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
 constexpr uint32_t INT32_TILE_CAP = CONFIG_INT32_TILE_CAP;
+// 31 Vector repeats keep the chunk aligned while remaining below the
+// 8-bit INT32 binary repeat-stride boundary.
+constexpr uint32_t INT32_CHUNKED_COMPUTE_ELEMENTS = 31 * 64;
 constexpr uint32_t INT32_BATCH_TILE_CANDIDATE = 2048;
 constexpr uint32_t INT32_FOUR_ROW_TILE_CANDIDATE = 2560;
 constexpr uint32_t INT32_BASE_TILE_CANDIDATE = 4096;
@@ -1545,6 +1548,48 @@ bool ShouldUseCrossOuterReuse(
     return true;
 }
 
+uint64_t EstimateInt32ChunkedBatchUbBytes(
+    const BroadcastTiling &tiling, uint32_t batchRows)
+{
+    const uint64_t rowBytes = AlignUp(
+        static_cast<uint64_t>(tiling.tileElements) * sizeof(int32_t),
+        DATA_COPY_ALIGN_BYTES);
+    const uint64_t computeElements = std::min<uint64_t>(
+        tiling.tileElements, INT32_CHUNKED_COMPUTE_ELEMENTS);
+    const uint64_t maskBytes = AlignUp(
+        CeilDiv(computeElements, 8), DATA_COPY_ALIGN_BYTES);
+    const uint64_t halfBytes = computeElements * sizeof(uint16_t);
+    // Reused row + changing rows + int32-sized output/extrema rows. The exact
+    // scratch is bounded by one column chunk rather than tile*batch. Reserve
+    // one full UB-bank cycle for the existing output phase spacer.
+    constexpr uint64_t UB_BANK_CYCLE_BYTES =
+        48U * DATA_COPY_ALIGN_BYTES;
+    return rowBytes +
+        static_cast<uint64_t>(batchRows) * 2U * rowBytes +
+        maskBytes + halfBytes + DATA_COPY_ALIGN_BYTES +
+        UB_BANK_CYCLE_BYTES;
+}
+
+uint32_t ChooseInt32ChunkedBatchRows(
+    const BroadcastTiling &tiling, uint32_t blockDim, uint64_t ubBytes)
+{
+    if (blockDim == 0 || ubBytes == 0) {
+        return 1;
+    }
+    const uint64_t maximumRows = std::min<uint64_t>(
+        std::min<uint64_t>(
+            tiling.periodRows, tiling.rowCount / blockDim),
+        MAX_PIPELINED_BATCH_ROWS);
+    uint32_t selected = 1;
+    for (uint32_t rows = 2; rows <= maximumRows; ++rows) {
+        if (EstimateInt32ChunkedBatchUbBytes(tiling, rows) > ubBytes) {
+            break;
+        }
+        selected = rows;
+    }
+    return selected;
+}
+
 
 uint32_t ChooseInt32ReusedRowBatchRows(const BroadcastTiling &tiling,
     uint32_t blockDim, uint64_t ubBytes)
@@ -1951,6 +1996,25 @@ uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
         HasAdjacentPeriodReuse(tiling, true);
     const bool residentOther = reuseOther &&
         HasAdjacentPeriodReuse(tiling, false);
+    const bool canUseChunkedReusedSelfBatch =
+        dataType == ge::DT_INT32 && USE_INT32_ROW_BATCH &&
+        USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST && reuseSelf && !residentSelf &&
+        tiling.segmentCount == 1 && tiling.batchRows == 1 &&
+        tiling.tileElements >= INT32_BASE_TILE_CANDIDATE &&
+        tiling.selfMode == INNER_RUN_CONTIGUOUS &&
+        tiling.otherMode == INNER_RUN_CONTIGUOUS;
+    if (canUseChunkedReusedSelfBatch) {
+        const uint32_t chunkedBatchRows = ChooseInt32ChunkedBatchRows(
+            tiling, blockDim, UsableTpipeUbBytes(target.ubBytes));
+        if (chunkedBatchRows >= 2) {
+            tiling.batchRows = chunkedBatchRows;
+            tiling.repeatElements = std::min<uint64_t>(
+                tiling.tileElements,
+                INT32_CHUNKED_COMPUTE_ELEMENTS);
+            return KeyValue(
+                BroadcastKey::INNER_RUN_REUSED_SELF_CHUNKED_BATCH);
+        }
+    }
     const bool useNarrowResidentRepeat =
         (dataType == ge::DT_BF16 || dataType == ge::DT_INT8) &&
         tiling.segmentCount == 1 &&

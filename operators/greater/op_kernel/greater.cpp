@@ -100,7 +100,8 @@ template <MetadataKind Metadata, MainloopKind Mainloop,
     LoaderKind Loader = LoaderKind::CONTIGUOUS, OperandSide Side = OperandSide::SELF,
     PipelineKind Pipeline = PipelineKind::NONE, bool PaddedRows = false,
     bool ReusedSelfSingleBuffer = false, bool CompactGather = false,
-    bool ResidentReuse = false, bool CrossOuterReuse = false>
+    bool ResidentReuse = false, bool CrossOuterReuse = false,
+    bool ChunkedReusedSelfBatch = false>
 struct PolicySpec {
     static constexpr MetadataKind METADATA = Metadata;
     static constexpr MainloopKind MAINLOOP = Mainloop;
@@ -114,6 +115,7 @@ struct PolicySpec {
     static constexpr bool IS_COMPACT_GATHER = CompactGather;
     static constexpr bool IS_RESIDENT_REUSE = ResidentReuse;
     static constexpr bool IS_CROSS_OUTER_REUSE = CrossOuterReuse;
+    static constexpr bool IS_CHUNKED_REUSED_SELF_BATCH = ChunkedReusedSelfBatch;
 };
 
 template <BroadcastKey Key>
@@ -185,6 +187,10 @@ template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_OTHER_CROSS_OUTER
     : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
         LoaderKind::CONTIGUOUS, OperandSide::OTHER, PipelineKind::NONE,
         false, false, false, true, true> {};
+template <> struct KernelPolicy<BroadcastKey::INNER_RUN_REUSED_SELF_CHUNKED_BATCH>
+    : PolicySpec<MetadataKind::INNER_RUN, MainloopKind::INNER_RUN,
+        LoaderKind::CONTIGUOUS, OperandSide::SELF, PipelineKind::NONE,
+        false, false, false, false, false, true> {};
 template <> struct KernelPolicy<BroadcastKey::MATERIALIZED_PERIOD_SELF>
     : PolicySpec<MetadataKind::MATERIALIZED_PERIOD, MainloopKind::MATERIALIZED_PERIOD> {};
 template <> struct KernelPolicy<BroadcastKey::MATERIALIZED_PERIOD_OTHER>
@@ -1775,6 +1781,25 @@ public:
     }
         }
 
+    __aicore__ inline void CompareInputsWithExternalMaximum(
+        AscendC::LocalTensor<int32_t> selfLocal,
+        AscendC::LocalTensor<int32_t> otherLocal,
+        AscendC::LocalTensor<uint8_t> outputLocal,
+        AscendC::LocalTensor<int32_t> maximum,
+        uint32_t computeLength)
+    {
+        AscendC::LocalTensor<uint8_t> notGreaterMask =
+            maskBuffer.Get<uint8_t>();
+        MaxInt32Aligned<T>(
+            maximum, selfLocal, otherLocal, computeLength);
+        AscendC::Compare(
+            notGreaterMask, maximum, otherLocal,
+            AscendC::CMPMODE::EQ, computeLength);
+        MaterializeInt32NotGreaterMaskTo(
+            notGreaterMask, outputLocal,
+            maximum.template ReinterpretCast<half>(), computeLength);
+    }
+
     template <OperandSide ScalarSide>
     __aicore__ inline void CompareScalar(
         AscendC::LocalTensor<T> contiguousLocal,
@@ -2119,8 +2144,14 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
         plan.otherGuardElements =
             ComputeAlignmentElements<T>() - 1U;
     }
+    if constexpr (Policy::IS_CHUNKED_REUSED_SELF_BATCH) {
+        // Transport owns full rows; Vector scratch owns one bounded column
+        // chunk independent of batchRows.
+        plan.computeElements = static_cast<uint32_t>(tiling.repeatElements);
+    }
     if constexpr (ComparePolicy<T>::USE_EXACT_INT32_VECTOR && USE_INT32_UB_BROADCAST) {
-        if (batchRows > 1 && !Policy::IS_COMPACT_GATHER) {
+        if (batchRows > 1 && !Policy::IS_COMPACT_GATHER &&
+            !Policy::IS_CHUNKED_REUSED_SELF_BATCH) {
             plan.computeElements *= batchRows;
             const uint32_t rowStrideBlocks =
                 tiling.tileElements * static_cast<uint32_t>(sizeof(int32_t)) /
@@ -2232,7 +2263,8 @@ class Kernel {
         !Policy::IS_RESIDENT_REUSE &&
         !Policy::IS_COMPACT_GATHER &&
         (Policy::IS_REUSED_SELF_SINGLE_BUFFER ||
-         Policy::PIPELINE == PipelineKind::REUSED_SELF);
+         Policy::PIPELINE == PipelineKind::REUSED_SELF ||
+         Policy::IS_CHUNKED_REUSED_SELF_BATCH);
 
 
 public:
@@ -2242,6 +2274,8 @@ public:
     {
         this->tileElements = tiling.tileElements;
         this->compactGatherIndexCount = tiling.gatherIndexCount;
+        this->chunkedComputeElements =
+            static_cast<uint32_t>(tiling.repeatElements);
         const ResourcePlan resourcePlan =
             BuildResourcePlan<T, Policy>(tiling);
 
@@ -3312,7 +3346,9 @@ public:
 
         // key 10/11 的 Host 契约已经把 pipeline side 固定为唯一复用侧。
         // 编译期直接进入对应 executor，避免为两个特化实例化无关 fallback。
-        if constexpr (Policy::IS_REUSED_SELF_SINGLE_BUFFER) {
+        if constexpr (Policy::IS_CHUNKED_REUSED_SELF_BATCH) {
+            ProcessChunkedReusedSelfRows(tile);
+        } else if constexpr (Policy::IS_REUSED_SELF_SINGLE_BUFFER) {
             if (tile.rowCount > 1) {
                 ProcessReusedInnerRunSegmentByPolicy<OperandSide::SELF>(tile);
             } else {
@@ -3527,6 +3563,86 @@ public:
             reusedLocal = inputTransport.template DeQue<ReusedSide>();
         }
     }
+    __aicore__ inline void ProcessChunkedReusedSelfRows(
+        const InnerRunTileWork &tile)
+    {
+        // Keep transport at the complete-row geometry chosen by Host, but bound
+        // Vector scratch to chunkedComputeElements columns. This admits multiple
+        // changing rows in one queue slot without materializing the reused row
+        // or splitting the GM row into additional MTE2/MTE3 segments.
+        const uint64_t reusedBase = tile.selfBase;
+        uint64_t changingBase = tile.otherBase;
+        const uint64_t changingRowStep = innerRunMetadata.otherRowStep;
+
+        AscendC::LocalTensor<T> reusedProduced =
+            inputTransport.template AllocInnerRun<OperandSide::SELF>(
+                reusedBase,
+                tile.segmentOffset,
+                tile.validLength,
+                innerRunMetadata.selfMode);
+        inputTransport.template EnQue<OperandSide::SELF>(reusedProduced);
+        AscendC::LocalTensor<T> reusedLocal =
+            inputTransport.template DeQue<OperandSide::SELF>();
+
+        uint64_t completedRows = 0;
+        while (completedRows < tile.rowCount) {
+            const uint64_t remainingRows = tile.rowCount - completedRows;
+            const uint32_t currentRows = static_cast<uint32_t>(
+                remainingRows < innerRunMetadata.batchRows
+                    ? remainingRows
+                    : innerRunMetadata.batchRows);
+
+            AscendC::LocalTensor<T> changingProduced =
+                inputTransport.template AllocInnerRunRows<OperandSide::OTHER>(
+                    changingBase,
+                    tile.segmentOffset,
+                    currentRows,
+                    changingRowStep,
+                    tile.validLength);
+            inputTransport.template EnQue<OperandSide::OTHER>(changingProduced);
+            AscendC::LocalTensor<T> changingLocal =
+                inputTransport.template DeQue<OperandSide::OTHER>();
+            AscendC::LocalTensor<uint8_t> outputLocal =
+                outputTransport.Alloc();
+            AscendC::LocalTensor<int32_t> maximum =
+                outputLocal.template ReinterpretCast<int32_t>();
+
+            for (uint32_t row = 0; row < currentRows; ++row) {
+                const uint32_t rowOffset = row * tileElements;
+                for (uint32_t column = 0;
+                     column < tileElements;
+                     column += chunkedComputeElements) {
+                    const uint32_t remainingColumns = tileElements - column;
+                    const uint32_t currentElements =
+                        remainingColumns < chunkedComputeElements
+                            ? remainingColumns
+                            : chunkedComputeElements;
+                    compute.CompareInputsWithExternalMaximum(
+                        reusedLocal[column],
+                        changingLocal[rowOffset + column],
+                        outputLocal[rowOffset + column],
+                        maximum[rowOffset + column],
+                        currentElements);
+                }
+            }
+
+            inputTransport.template Free<OperandSide::OTHER>(changingLocal);
+            outputTransport.EnQue(outputLocal);
+            outputTransport.CopyStridedRows(
+                tile.outputOffset +
+                    completedRows * innerRunMetadata.runElements,
+                currentRows,
+                tile.validLength,
+                tileElements,
+                innerRunMetadata.runElements);
+
+            changingBase +=
+                static_cast<uint64_t>(currentRows) * changingRowStep;
+            completedRows += currentRows;
+        }
+        inputTransport.template Free<OperandSide::SELF>(reusedLocal);
+    }
+
 
     template <OperandSide ReusedSide, MaterializeKind Materialize>
     __aicore__ inline void ProcessSingleBufferedReusedRows(const InnerRunTileWork &tile)
@@ -4007,7 +4123,8 @@ private:
           Policy::PIPELINE == PipelineKind::REUSED_OTHER)),
         Policy::IS_RESIDENT_REUSE &&
         Policy::PIPELINE == PipelineKind::REUSED_OTHER> inputTransport;
-    CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER,
+    CompareCompute<T,
+        Policy::IS_REUSED_SELF_SINGLE_BUFFER || Policy::IS_CHUNKED_REUSED_SELF_BATCH,
         false, USE_INT32_OUTPUT_SCRATCH_ALIAS> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     CompactGatherIndex<
@@ -4021,6 +4138,7 @@ private:
     uint64_t coreLength = 0;
     uint32_t tileElements = 0;
     uint32_t compactGatherIndexCount = 0;
+    uint32_t chunkedComputeElements = 0;
     BroadcastMetadata broadcastMetadata;
     InnerRunMetadata innerRunMetadata;
     MaterializedPeriodMetadata materializedPeriodMetadata;
@@ -4040,11 +4158,16 @@ __aicore__ inline void RunKey(
         (!Policy::IS_MATERIALIZED_PERIOD &&
          !Policy::IS_CROSS_SCALAR_PERIOD &&
          !Policy::IS_COMPACT_GATHER &&
+         !Policy::IS_CHUNKED_REUSED_SELF_BATCH &&
          !Policy::IS_RESIDENT_REUSE &&
          Policy::PIPELINE == PipelineKind::NONE) ||
+        (Policy::IS_CHUNKED_REUSED_SELF_BATCH &&
+         ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+         USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST) ||
         (Policy::IS_MATERIALIZED_PERIOD &&
          ComparePolicy<T>::NEED_CAST) ||
         (!Policy::IS_COMPACT_GATHER &&
+         !Policy::IS_CHUNKED_REUSED_SELF_BATCH &&
          !Policy::IS_RESIDENT_REUSE &&
          ComparePolicy<T>::USE_COMPARE_SCALAR) ||
         (Policy::IS_COMPACT_GATHER &&
@@ -4121,6 +4244,7 @@ extern "C" __global__ __aicore__ void greater(
     DISPATCH_KEY(26, INNER_RUN_REUSED_OTHER_RESIDENT_PIPELINE)
     DISPATCH_KEY(27, INNER_RUN_REUSED_SELF_CROSS_OUTER)
     DISPATCH_KEY(28, INNER_RUN_REUSED_OTHER_CROSS_OUTER)
+    DISPATCH_KEY(29, INNER_RUN_REUSED_SELF_CHUNKED_BATCH)
 
 #undef DISPATCH_KEY
 }

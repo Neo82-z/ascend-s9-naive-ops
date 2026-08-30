@@ -56,6 +56,10 @@ enum class BroadcastKey : uint64_t {
     // perturbing their latency-sensitive fallback code.
     INNER_RUN_REUSED_SELF_CROSS_OUTER = 27,
     INNER_RUN_REUSED_OTHER_CROSS_OUTER = 28,
+    // Wide one-segment reused-SELF executor. Transport retains complete rows,
+    // but the exact INT32 chain consumes bounded column chunks so multiple
+    // rows fit without materializing the reused operand or adding segments.
+    INNER_RUN_REUSED_SELF_CHUNKED_BATCH = 29,
 };
 
 struct BroadcastTiling {
