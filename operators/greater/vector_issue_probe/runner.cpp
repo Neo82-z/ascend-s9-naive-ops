@@ -31,6 +31,9 @@ constexpr uint32_t kWindowPeriodsPerDomain = 64;
 constexpr uint32_t kWindowRowLength = 100;
 constexpr uint32_t kDenseTransportBlockCount = 48;
 constexpr uint32_t kDenseTransportElements = 6072000;
+constexpr uint32_t kCompactTransportPeriodCount = 2024;
+constexpr uint32_t kCompactTransportRowLength = 300;
+constexpr uint32_t kCompactTransportPeriodRows = 30;
 constexpr uint32_t kWindowPeriodRows = 30;
 constexpr uint32_t kWindowPeriodLength = kWindowRowLength * kWindowPeriodRows;
 
@@ -170,6 +173,25 @@ ProbeData BuildDenseData(bool semantic)
     return {ToBytes(self), ToBytes(other), std::move(output)};
 }
 
+ProbeData BuildCompactTransportData()
+{
+    const size_t reusedBytes =
+        static_cast<size_t>(kCompactTransportPeriodCount) *
+        kCompactTransportRowLength * sizeof(int32_t);
+    const size_t changingBytes = reusedBytes *
+        kCompactTransportPeriodRows;
+    return {
+        std::vector<uint8_t>(reusedBytes, 0),
+        std::vector<uint8_t>(changingBytes, 0),
+        std::vector<uint8_t>(1, 0xff),
+    };
+}
+
+bool IsCompactTransportVariant(const std::string &variant)
+{
+    return variant == "compact_run300_mte2_roofline";
+}
+
 bool IsDenseVariant(const std::string &variant)
 {
     return variant == "dense_transport_full" ||
@@ -226,6 +248,7 @@ std::string KernelName(const std::string &variant)
         variant != "int32_gather_compact_batch" &&
         variant != "int32_gather_reciprocal_compact_batch" &&
         variant != "int32_gather_lut_compact_batch" &&
+        variant != "compact_run300_mte2_roofline" &&
         variant != "dense_transport_full" &&
         variant != "dense_fp32_count" &&
         variant != "dense_fp32_repeat" &&
@@ -242,6 +265,9 @@ std::string KernelName(const std::string &variant)
 
 ProbeData BuildProbeData(const std::string &variant)
 {
+    if (IsCompactTransportVariant(variant)) {
+        return BuildCompactTransportData();
+    }
     if (IsDenseVariant(variant)) {
         return BuildDenseData(!IsDenseTransportVariant(variant));
     }
@@ -371,7 +397,8 @@ int main(int argc, char **argv)
                 blockDim = 40;
             } else if (IsWindowVariant(variant)) {
                 blockDim = kWindowDomainCount;
-            } else if (IsDenseVariant(variant)) {
+            } else if (IsDenseVariant(variant) ||
+                       IsCompactTransportVariant(variant)) {
                 blockDim = kDenseTransportBlockCount;
             }
             CHECK_ACL(aclrtLaunchKernelWithConfig(
@@ -398,6 +425,7 @@ int main(int argc, char **argv)
         for (size_t index = 0;
              !IsWindowVariant(variant) &&
                  !IsDenseTransportVariant(variant) &&
+                 !IsCompactTransportVariant(variant) &&
                  index < actual.size(); ++index) {
             if (actual[index] != data.expected[index]) {
                 if (mismatchCount == 0) {
