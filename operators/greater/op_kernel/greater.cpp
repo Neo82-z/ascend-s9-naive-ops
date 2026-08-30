@@ -580,7 +580,7 @@ private:
     InnerRunBroadcastCursor cursor;
 };
 
-struct CompactGatherPeriodPairWorkIterator {
+struct CompactGatherPeriodGroupWorkIterator {
     __aicore__ inline void Init(
         const BroadcastMetadata &broadcast,
         const InnerRunMetadata &innerRun)
@@ -591,6 +591,7 @@ struct CompactGatherPeriodPairWorkIterator {
     __aicore__ inline bool Next(
         const BroadcastMetadata &broadcast,
         const InnerRunMetadata &innerRun,
+        uint32_t maxPeriods,
         CompactGatherPeriodGroupWork &group)
     {
         InnerRunPeriodWork first{};
@@ -606,21 +607,24 @@ struct CompactGatherPeriodPairWorkIterator {
         group.outputOffset = first.outputOffset;
         group.rowCount = static_cast<uint32_t>(first.rowCount);
 
-        InnerRunPeriodWork second{};
-        if (!iterator.Next(broadcast, innerRun, second)) {
-            return true;
-        }
-        const uint64_t firstElements =
-            first.rowCount * innerRun.runElements;
-        if (first.rowCount == innerRun.periodRows &&
-            second.rowCount == innerRun.periodRows &&
-            second.selfBase == first.selfBase &&
-            second.otherBase == first.otherBase + firstElements &&
-            second.outputOffset == first.outputOffset + firstElements) {
-            group.rowCount += static_cast<uint32_t>(second.rowCount);
-        } else {
-            pending = second;
-            hasPending = true;
+        for (uint32_t period = 1; period < maxPeriods; ++period) {
+            InnerRunPeriodWork next{};
+            if (!iterator.Next(broadcast, innerRun, next)) {
+                break;
+            }
+            const uint64_t groupElements =
+                static_cast<uint64_t>(group.rowCount) *
+                innerRun.runElements;
+            if (next.rowCount == innerRun.periodRows &&
+                next.selfBase == first.selfBase &&
+                next.otherBase == first.otherBase + groupElements &&
+                next.outputOffset == first.outputOffset + groupElements) {
+                group.rowCount += static_cast<uint32_t>(next.rowCount);
+            } else {
+                pending = next;
+                hasPending = true;
+                break;
+            }
         }
         return true;
     }
@@ -2664,7 +2668,7 @@ public:
             if constexpr (Policy::IS_RESIDENT_REUSE) {
                 if (innerRunMetadata.batchRows >=
                     2U * innerRunMetadata.periodRows) {
-                    ProcessPipelinedCompactGatherPeriodPairs(
+                    ProcessPipelinedCompactGatherPeriodGroups(
                         offsets, rowLength, lookupPhaseCount,
                         patternElements,
                         compactComputeGroupRows);
@@ -2734,18 +2738,20 @@ public:
         }
     }
 
-    __aicore__ inline void ProcessPipelinedCompactGatherPeriodPairs(
+    __aicore__ inline void ProcessPipelinedCompactGatherPeriodGroups(
         AscendC::LocalTensor<uint32_t> offsets,
         uint32_t rowLength,
         uint32_t lookupPhaseCount,
         uint32_t patternElements,
         uint32_t compactComputeGroupRows)
     {
-        CompactGatherPeriodPairWorkIterator workIterator;
+        CompactGatherPeriodGroupWorkIterator workIterator;
         workIterator.Init(broadcastMetadata, innerRunMetadata);
+        const uint32_t maxPeriods = static_cast<uint32_t>(
+            innerRunMetadata.batchRows / innerRunMetadata.periodRows);
         CompactGatherPeriodGroupWork current{};
         if (!workIterator.Next(
-                broadcastMetadata, innerRunMetadata, current)) {
+                broadcastMetadata, innerRunMetadata, maxPeriods, current)) {
             return;
         }
 
@@ -2776,7 +2782,7 @@ public:
 
             CompactGatherPeriodGroupWork next{};
             const bool hasNext = workIterator.Next(
-                broadcastMetadata, innerRunMetadata, next);
+                broadcastMetadata, innerRunMetadata, maxPeriods, next);
             if (hasNext) {
                 AscendC::LocalTensor<T> nextChangingProduced =
                     inputTransport.template AllocCompactRows<
