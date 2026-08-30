@@ -1407,6 +1407,23 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
         UsableTpipeUbBytes(target.ubBytes)) {
         return false;
     }
+    // A resident reused row makes adjacent full periods independent slices
+    // of one packed changing stream.  When two complete periods fit in the
+    // established double-buffer budget, reserve one queue slot for both so
+    // the Device can replace two sub-16KiB transfers with one larger MTE2 and
+    // one larger MTE3.  The Device still validates physical contiguity and
+    // falls back to a single period at domain/core boundaries.
+    if (tiling.batchRows == tiling.periodRows &&
+        tiling.periodRows <= std::numeric_limits<uint32_t>::max() / 2U &&
+        HasAdjacentPeriodReuse(tiling, true)) {
+        const uint32_t pairedBatchRows =
+            static_cast<uint32_t>(tiling.periodRows) * 2U;
+        if (EstimateInt32CompactGatherUbBytes(
+                tiling, pairedBatchRows, legacyGatherIndexCount) <=
+            UsableTpipeUbBytes(target.ubBytes)) {
+            tiling.batchRows = pairedBatchRows;
+        }
+    }
     tiling.gatherIndexCount = gatherIndexCount;
     // The smallest row group whose packed bool result starts on a 32-byte
     // boundary.  The same group also aligns INT32 input starts.
@@ -1443,7 +1460,7 @@ bool HasAdjacentPeriodReuse(
 
 bool HasAdjacentSelfPeriodReuse(const BroadcastTiling &tiling)
 {
-    return tiling.batchRows == tiling.periodRows &&
+    return tiling.batchRows >= tiling.periodRows &&
         HasAdjacentPeriodReuse(tiling, true);
 }
 

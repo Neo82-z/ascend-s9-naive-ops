@@ -286,6 +286,13 @@ struct InnerRunPeriodWork {
     uint64_t rowCount;
 };
 
+struct CompactGatherPeriodGroupWork {
+    uint64_t selfBase;
+    uint64_t otherBase;
+    uint64_t outputOffset;
+    uint32_t rowCount;
+};
+
 struct InnerRunTileWork {
     uint64_t selfBase;
     uint64_t otherBase;
@@ -571,6 +578,57 @@ private:
     uint64_t nextPeriod = 0;
     uint64_t endPeriod = 0;
     InnerRunBroadcastCursor cursor;
+};
+
+struct CompactGatherPeriodPairWorkIterator {
+    __aicore__ inline void Init(
+        const BroadcastMetadata &broadcast,
+        const InnerRunMetadata &innerRun)
+    {
+        iterator.Init(broadcast, innerRun);
+    }
+
+    __aicore__ inline bool Next(
+        const BroadcastMetadata &broadcast,
+        const InnerRunMetadata &innerRun,
+        CompactGatherPeriodGroupWork &group)
+    {
+        InnerRunPeriodWork first{};
+        if (hasPending) {
+            first = pending;
+            hasPending = false;
+        } else if (!iterator.Next(broadcast, innerRun, first)) {
+            return false;
+        }
+
+        group.selfBase = first.selfBase;
+        group.otherBase = first.otherBase;
+        group.outputOffset = first.outputOffset;
+        group.rowCount = static_cast<uint32_t>(first.rowCount);
+
+        InnerRunPeriodWork second{};
+        if (!iterator.Next(broadcast, innerRun, second)) {
+            return true;
+        }
+        const uint64_t firstElements =
+            first.rowCount * innerRun.runElements;
+        if (first.rowCount == innerRun.periodRows &&
+            second.rowCount == innerRun.periodRows &&
+            second.selfBase == first.selfBase &&
+            second.otherBase == first.otherBase + firstElements &&
+            second.outputOffset == first.outputOffset + firstElements) {
+            group.rowCount += static_cast<uint32_t>(second.rowCount);
+        } else {
+            pending = second;
+            hasPending = true;
+        }
+        return true;
+    }
+
+private:
+    CompactGatherPeriodWorkIterator iterator;
+    InnerRunPeriodWork pending{};
+    bool hasPending = false;
 };
 
 struct MaterializedPeriodWorkIterator {
@@ -2586,7 +2644,17 @@ public:
             compactComputeGroupRows * rowLength,
             ComputeAlignmentElements<T>());
 
-        if (innerRunMetadata.batchRows == innerRunMetadata.periodRows) {
+        if (innerRunMetadata.batchRows >= innerRunMetadata.periodRows) {
+            if constexpr (Policy::IS_RESIDENT_REUSE) {
+                if (innerRunMetadata.batchRows >=
+                    2U * innerRunMetadata.periodRows) {
+                    ProcessPipelinedCompactGatherPeriodPairs(
+                        offsets, rowLength, lookupPhaseCount,
+                        patternElements,
+                        compactComputeGroupRows);
+                    return;
+                }
+            }
             ProcessPipelinedCompactGatherPeriods(
                 offsets, rowLength, lookupPhaseCount,
                 patternElements,
@@ -2647,6 +2715,101 @@ public:
                 completedRows += currentRows;
             }
             inputTransport.template Free<OperandSide::SELF>(reusedLocal);
+        }
+    }
+
+    __aicore__ inline void ProcessPipelinedCompactGatherPeriodPairs(
+        AscendC::LocalTensor<uint32_t> offsets,
+        uint32_t rowLength,
+        uint32_t lookupPhaseCount,
+        uint32_t patternElements,
+        uint32_t compactComputeGroupRows)
+    {
+        CompactGatherPeriodPairWorkIterator workIterator;
+        workIterator.Init(broadcastMetadata, innerRunMetadata);
+        CompactGatherPeriodGroupWork current{};
+        if (!workIterator.Next(
+                broadcastMetadata, innerRunMetadata, current)) {
+            return;
+        }
+
+        AscendC::LocalTensor<T> changingProduced =
+            inputTransport.template AllocCompactRows<OperandSide::OTHER>(
+                current.otherBase, current.rowCount, rowLength);
+        inputTransport.template EnQue<OperandSide::OTHER>(changingProduced);
+
+        AscendC::LocalTensor<T> reusedProduced =
+            inputTransport.template AllocInnerRun<OperandSide::SELF>(
+                current.selfBase,
+                0,
+                rowLength,
+                INNER_RUN_CONTIGUOUS);
+        inputTransport.template EnQue<OperandSide::SELF>(reusedProduced);
+        AscendC::LocalTensor<T> residentReusedLocal =
+            inputTransport.template DeQue<OperandSide::SELF>();
+        AscendC::LocalTensor<T> residentMaterializedReused =
+            materializer.GatherRows(
+                residentReusedLocal,
+                offsets,
+                patternElements,
+                lookupPhaseCount);
+
+        while (true) {
+            AscendC::LocalTensor<T> changingLocal =
+                inputTransport.template DeQue<OperandSide::OTHER>();
+
+            CompactGatherPeriodGroupWork next{};
+            const bool hasNext = workIterator.Next(
+                broadcastMetadata, innerRunMetadata, next);
+            if (hasNext) {
+                AscendC::LocalTensor<T> nextChangingProduced =
+                    inputTransport.template AllocCompactRows<
+                        OperandSide::OTHER>(
+                            next.otherBase, next.rowCount, rowLength);
+                inputTransport.template EnQue<OperandSide::OTHER>(
+                    nextChangingProduced);
+            }
+
+            const uint32_t logicalElements = current.rowCount * rowLength;
+            AscendC::LocalTensor<uint8_t> outputLocal =
+                outputTransport.Alloc();
+            ComputeCompactGroups<OperandSide::SELF>(
+                residentMaterializedReused,
+                changingLocal,
+                outputLocal,
+                current.rowCount,
+                rowLength,
+                compactComputeGroupRows);
+            inputTransport.template Free<OperandSide::OTHER>(
+                changingLocal);
+            outputTransport.EnQue(outputLocal);
+            outputTransport.Copy(current.outputOffset, logicalElements);
+
+            if (!hasNext) {
+                inputTransport.template Free<OperandSide::SELF>(
+                    residentReusedLocal);
+                break;
+            }
+            if (next.selfBase != current.selfBase) {
+                inputTransport.template Free<OperandSide::SELF>(
+                    residentReusedLocal);
+                AscendC::LocalTensor<T> nextReusedProduced =
+                    inputTransport.template AllocInnerRun<OperandSide::SELF>(
+                        next.selfBase,
+                        0,
+                        rowLength,
+                        INNER_RUN_CONTIGUOUS);
+                inputTransport.template EnQue<OperandSide::SELF>(
+                    nextReusedProduced);
+                residentReusedLocal =
+                    inputTransport.template DeQue<OperandSide::SELF>();
+                residentMaterializedReused = materializer.GatherRows(
+                    residentReusedLocal,
+                    offsets,
+                    patternElements,
+                    lookupPhaseCount);
+            }
+            current = next;
         }
     }
 
