@@ -1,0 +1,128 @@
+{
+  "artifacts": {
+    "device_capabilities": "device-capabilities.json",
+    "median_summary": "profile-summary-medians.csv",
+    "profile_identity": "profile-identity.txt",
+    "raw_summary": "profile-summary.csv"
+  },
+  "build_provenance": {
+    "binding_status": "verified",
+    "commit": "3f3af141c15241c37b250a866fa2e30a87ec8a6a",
+    "device_identity": "build-provenance/device-identity.json",
+    "identity": "build-provenance/build-identity.txt",
+    "installed_file_hashes": "build-provenance/installed-files.sha256",
+    "tooling_commit": "190eb0b8eb8ee2541d2fc2981945baf9e179b67b",
+    "worktree": "clean"
+  },
+  "case_wrapper": {
+    "extension": "/data/official-s9/case_910b/Greater/custom_ops_lib.cpython-39-aarch64-linux-gnu.so",
+    "extension_sha256": "d833af623d18b575bc09ae92177c94d8d421ea5b58d3544316a6e3f4360c32a9",
+    "source_file_count": 5,
+    "source_fingerprint": "642d9fd8e6b7d98bdb12644373bbbcfb1132eda5a90cd23ff2fc0c1c8385c2f0"
+  },
+  "commit": "190eb0b8eb8ee2541d2fc2981945baf9e179b67b",
+  "environment": {
+    "asc_cmake_dir": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0/aarch64-linux/lib64/cmake",
+    "ascend_opp_path": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0/opp",
+    "cann_environment": {
+      "ASCEND_AICPU_PATH": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0",
+      "ASCEND_HOME_PATH": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0",
+      "ASCEND_TOOLKIT_HOME": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0"
+    },
+    "cann_install_info": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0/aarch64-linux/ascend_toolkit_install.info",
+    "cann_install_info_sha256": "adf17278aa71b22af818a11ce3b6ca089ba82a363687feae92098c9365354429",
+    "cann_root": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0",
+    "cann_version": "8.5.0",
+    "captured_at_utc": "2026-08-30T21:12:39+00:00",
+    "ccec_realpath": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0/tools/bisheng_compiler/bin/bisheng",
+    "ccec_version": "2026-01-13T09:46:36+08:00 clang version 15.0.5 (clang-5c68a1cb1231 flang-5c68a1cb1231)",
+    "chip_id": 0,
+    "cmake_cache": "/data/ma-user/reused-other-compact/build/greater-910b-reused-other-compact-20260830T205421Z-p206635/CMakeCache.txt",
+    "cmake_cache_sha256": "cae87999b226450746f31a703f6d204e0d2f33c5e97734efd8c7becc860ebafb",
+    "commands": {
+      "board": [
+        "/usr/local/sbin/npu-smi",
+        "info",
+        "-t",
+        "board",
+        "-i",
+        "7",
+        "-c",
+        "0"
+      ],
+      "common": [
+        "/usr/local/sbin/npu-smi",
+        "info",
+        "-t",
+        "common",
+        "-i",
+        "7"
+      ],
+      "info": [
+        "/usr/local/sbin/npu-smi",
+        "info"
+      ],
+      "list": [
+        "/usr/local/sbin/npu-smi",
+        "info",
+        "-l"
+      ]
+    },
+    "compile_target": "ascend910b",
+    "compile_target_source": "/data/ma-user/reused-other-compact/build/greater-910b-reused-other-compact-20260830T205421Z-p206635/CMakeCache.txt",
+    "device_id": 7,
+    "device_mapping_status": "single-visible-npu-smi-and-acl-required",
+    "driver_version": "25.5.1",
+    "expected_cann_version": "8.5.0",
+    "expected_compile_target": "ascend910b",
+    "expected_ops_package": "Ascend-cann-910b-ops",
+    "expected_physical_soc": "Ascend910B1",
+    "hardware_fingerprint": "d6f41d9f18c4db049b9e32ed877e724e2fd989b2a0ed6147561d5e90602dc789",
+    "hostname": "c0047a565580",
+    "msprof_realpath": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0/tools/profiler/bin/msprof",
+    "msprof_version": "unavailable(exit=255)",
+    "ops_install_info": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0/aarch64-linux/ascend_ops_install.info",
+    "ops_install_info_sha256": "e138602edccdf242a2bbff837f583e1380135451ed84271ddba0b48f253ea7a1",
+    "ops_package_name": "Ascend-cann-910b-ops",
+    "ops_version": "8.5.0",
+    "pcie_bus_id": "0000:42:00.0",
+    "physical_chip_name": "910B1",
+    "physical_chip_version": "V1",
+    "physical_soc": "Ascend910B1",
+    "removed_stale_cann_paths": "PATH=/usr/local/Ascend/cann-9.0.0/tools/bishengir/bin|PATH=/usr/local/Ascend/cann-9.0.0/bin|PATH=/usr/local/Ascend/cann-9.0.0/tools/ccec_compiler/bin|PATH=/usr/local/Ascend/cann-9.0.0/tools/profiler/bin|PATH=/usr/local/Ascend/cann-9.0.0/tools/ascend_system_advisor/asys|PATH=/usr/local/Ascend/cann-9.0.0/tools/show_kernel_debug_data|PATH=/usr/local/Ascend/cann-9.0.0/tools/msobjdump|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/tools/aml/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/tools/aml/lib64/plugin|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64/plugin/opskernel|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64/plugin/nnengine|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe/op_tiling/lib/linux/x86_64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/tools/aml/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/tools/aml/lib64/plugin|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64/plugin/opskernel|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64/plugin/nnengine|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe/op_tiling/lib/linux/x86_64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/tools/aml/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/tools/aml/lib64/plugin|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64/plugin/opskernel|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64/plugin/nnengine|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe/op_tiling|LD_LIBRARY_PATH=/usr/local/Ascend/cann-9.0.0/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/cann-9.0.0/lib64/plugin/opskernel|LD_LIBRARY_PATH=/usr/local/Ascend/cann-9.0.0/lib64/plugin/nnengine|LD_LIBRARY_PATH=/usr/local/Ascend/cann-9.0.0/opp/built-in/op_impl/ai_core/tbe/op_tiling/lib/linux/aarch64|PYTHONPATH=/usr/local/Ascend/cann-9.0.0/python/site-packages|PYTHONPATH=/usr/local/Ascend/cann-9.0.0/opp/built-in/op_impl/ai_core/tbe",
+    "schema_version": 2,
+    "simulator_target": null,
+    "toolchain_fingerprint": "d9fda79e4d035be3484b26f433c06cfcdf37ae050d306c2e2192549159aca45f"
+  },
+  "measurement": {
+    "backend": "hardware",
+    "launch_protocol": {
+      "application_greater_launches": 1,
+      "application_warmup_launches": 0,
+      "msprof_launch_count": 1,
+      "msprof_replay_mode": "kernel",
+      "msprof_warmup_launches": 5,
+      "name": "greater-msprof-single-launch-v2",
+      "profiled_launch_is_correctness_checked": true,
+      "range": "none",
+      "scope": "single-launch",
+      "selected_op_count_per_repeat": 1,
+      "selection_status": "verified"
+    },
+    "metric": "PipeUtilization",
+    "repeats": 5
+  },
+  "operator": "Greater",
+  "schema_version": 4,
+  "sha256": {
+    "build_device_identity_sha256": "c62efd8cecfeff4e8f4d85e35a36130ec1a20f79c6176f624e12cf9f2d1b28f2",
+    "build_identity_sha256": "314b2338b96a84c26f07f9cf21908ed401df63df03aea5378e332fe97274febe",
+    "device_capabilities_sha256": "1b62f13d217223c5e4061854bb58b3d09581ca9f09893e7a36afd8b428e2b62e",
+    "installed_file_hashes_sha256": "1682b08f132fc9a923b5048cbc8d75dc48cc57dc4d4a85b718f5785d87961bb5",
+    "median_summary_sha256": "c9544ffb1b8a4cdb649c87139b9f1c41846b376964822c2ea87c1536cc280371",
+    "profile_identity_sha256": "3e09191cc45d7cb1ad50867f0486b22258e2cda5ebb6125b151f2e53cf502132",
+    "raw_summary_sha256": "68936db4e0987e6e9265038c331369d27bbc58ba76b11326ebd3f7c9f136a9ef"
+  },
+  "suite": "int32-joint-tile-batch",
+  "worktree": "clean"
+}

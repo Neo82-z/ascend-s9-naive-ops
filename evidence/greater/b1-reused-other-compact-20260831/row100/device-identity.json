@@ -1,0 +1,73 @@
+{
+  "asc_cmake_dir": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0/aarch64-linux/lib64/cmake",
+  "ascend_opp_path": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0/opp",
+  "cann_environment": {
+    "ASCEND_AICPU_PATH": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0",
+    "ASCEND_HOME_PATH": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0",
+    "ASCEND_TOOLKIT_HOME": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0"
+  },
+  "cann_install_info": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0/aarch64-linux/ascend_toolkit_install.info",
+  "cann_install_info_sha256": "adf17278aa71b22af818a11ce3b6ca089ba82a363687feae92098c9365354429",
+  "cann_root": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0",
+  "cann_version": "8.5.0",
+  "captured_at_utc": "2026-08-30T20:59:23+00:00",
+  "ccec_realpath": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0/tools/bisheng_compiler/bin/bisheng",
+  "ccec_version": "2026-01-13T09:46:36+08:00 clang version 15.0.5 (clang-5c68a1cb1231 flang-5c68a1cb1231)",
+  "chip_id": 0,
+  "cmake_cache": "/data/ma-user/reused-other-compact/build/greater-910b-reused-other-compact-20260830T205421Z-p206635/CMakeCache.txt",
+  "cmake_cache_sha256": "cae87999b226450746f31a703f6d204e0d2f33c5e97734efd8c7becc860ebafb",
+  "commands": {
+    "board": [
+      "/usr/local/sbin/npu-smi",
+      "info",
+      "-t",
+      "board",
+      "-i",
+      "7",
+      "-c",
+      "0"
+    ],
+    "common": [
+      "/usr/local/sbin/npu-smi",
+      "info",
+      "-t",
+      "common",
+      "-i",
+      "7"
+    ],
+    "info": [
+      "/usr/local/sbin/npu-smi",
+      "info"
+    ],
+    "list": [
+      "/usr/local/sbin/npu-smi",
+      "info",
+      "-l"
+    ]
+  },
+  "compile_target": "ascend910b",
+  "compile_target_source": "/data/ma-user/reused-other-compact/build/greater-910b-reused-other-compact-20260830T205421Z-p206635/CMakeCache.txt",
+  "device_id": 7,
+  "device_mapping_status": "single-visible-npu-smi-and-acl-required",
+  "driver_version": "25.5.1",
+  "expected_cann_version": "8.5.0",
+  "expected_compile_target": "ascend910b",
+  "expected_ops_package": "Ascend-cann-910b-ops",
+  "expected_physical_soc": "Ascend910B1",
+  "hardware_fingerprint": "d6f41d9f18c4db049b9e32ed877e724e2fd989b2a0ed6147561d5e90602dc789",
+  "hostname": "c0047a565580",
+  "msprof_realpath": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0/tools/profiler/bin/msprof",
+  "msprof_version": "unavailable(exit=255)",
+  "ops_install_info": "/data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0/aarch64-linux/ascend_ops_install.info",
+  "ops_install_info_sha256": "e138602edccdf242a2bbff837f583e1380135451ed84271ddba0b48f253ea7a1",
+  "ops_package_name": "Ascend-cann-910b-ops",
+  "ops_version": "8.5.0",
+  "pcie_bus_id": "0000:42:00.0",
+  "physical_chip_name": "910B1",
+  "physical_chip_version": "V1",
+  "physical_soc": "Ascend910B1",
+  "removed_stale_cann_paths": "PATH=/usr/local/Ascend/cann-9.0.0/tools/bishengir/bin|PATH=/usr/local/Ascend/cann-9.0.0/bin|PATH=/usr/local/Ascend/cann-9.0.0/tools/ccec_compiler/bin|PATH=/usr/local/Ascend/cann-9.0.0/tools/profiler/bin|PATH=/usr/local/Ascend/cann-9.0.0/tools/ascend_system_advisor/asys|PATH=/usr/local/Ascend/cann-9.0.0/tools/show_kernel_debug_data|PATH=/usr/local/Ascend/cann-9.0.0/tools/msobjdump|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/tools/aml/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/tools/aml/lib64/plugin|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64/plugin/opskernel|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64/plugin/nnengine|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe/op_tiling/lib/linux/x86_64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/tools/aml/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/tools/aml/lib64/plugin|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64/plugin/opskernel|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64/plugin/nnengine|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe/op_tiling/lib/linux/x86_64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/tools/aml/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/tools/aml/lib64/plugin|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64/plugin/opskernel|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/lib64/plugin/nnengine|LD_LIBRARY_PATH=/usr/local/Ascend/ascend-toolkit/latest/opp/built-in/op_impl/ai_core/tbe/op_tiling|LD_LIBRARY_PATH=/usr/local/Ascend/cann-9.0.0/lib64|LD_LIBRARY_PATH=/usr/local/Ascend/cann-9.0.0/lib64/plugin/opskernel|LD_LIBRARY_PATH=/usr/local/Ascend/cann-9.0.0/lib64/plugin/nnengine|LD_LIBRARY_PATH=/usr/local/Ascend/cann-9.0.0/opp/built-in/op_impl/ai_core/tbe/op_tiling/lib/linux/aarch64|PYTHONPATH=/usr/local/Ascend/cann-9.0.0/python/site-packages|PYTHONPATH=/usr/local/Ascend/cann-9.0.0/opp/built-in/op_impl/ai_core/tbe",
+  "schema_version": 2,
+  "simulator_target": null,
+  "toolchain_fingerprint": "d9fda79e4d035be3484b26f433c06cfcdf37ae050d306c2e2192549159aca45f"
+}

@@ -1,0 +1,8 @@
+Greater case-local extensions:
+/data/official-s9/case_910b/Greater/build/lib.linux-aarch64-cpython-39/custom_ops_lib.cpython-39-aarch64-linux-gnu.so
+/data/official-s9/case_910b/Greater/custom_ops_lib.cpython-39-aarch64-linux-gnu.so
+custom op-api loaded: /data/ma-user/reused-other-compact/build/greater-910b-reused-other-compact-20260830T205421Z-p206635/installed-opp/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib origin: /data/official-s9/case_910b/Greater/build/lib.linux-aarch64-cpython-39/custom_ops_lib.cpython-39-aarch64-linux-gnu.so
+[PASS] torch.int32 int32-adjacent-period-resident-reuse-self self=(32, 1, 1, 100) other=(32, 64, 30, 100)
+[PASS] torch.int32 int32-adjacent-period-resident-reuse-other self=(32, 64, 30, 100) other=(32, 1, 1, 100)
+Greater correctness matrix passed: 2/2

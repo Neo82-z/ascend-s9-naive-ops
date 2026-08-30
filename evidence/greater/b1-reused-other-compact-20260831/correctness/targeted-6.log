@@ -1,0 +1,22 @@
+Greater case-local extensions:
+/data/official-s9/case_910b/Greater/build/lib.linux-aarch64-cpython-39/custom_ops_lib.cpython-39-aarch64-linux-gnu.so
+/data/official-s9/case_910b/Greater/custom_ops_lib.cpython-39-aarch64-linux-gnu.so
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/utils/collect_env.py:58: UserWarning: Warning: The /data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0 owner does not match the current owner.
+  warnings.warn(f"Warning: The {path} owner does not match the current owner.")
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/utils/collect_env.py:58: UserWarning: Warning: The /data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0/aarch64-linux/ascend_ops_install.info owner does not match the current owner.
+  warnings.warn(f"Warning: The {path} owner does not match the current owner.")
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/utils/_path_manager.py:67: UserWarning: Permission mismatch: The owner of /home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/lib/libop_plugin_atb.so does not match.
+  warnings.warn(f"Permission mismatch: The owner of {path} does not match.")
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/utils/collect_env.py:58: UserWarning: Warning: The /data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0 owner does not match the current owner.
+  warnings.warn(f"Warning: The {path} owner does not match the current owner.")
+/home/ma-user/anaconda3/envs/MindSpore/lib/python3.9/site-packages/torch_npu/utils/collect_env.py:58: UserWarning: Warning: The /data/official-images/cann8.5-s8-bundle/rootfs/home/ma-user/Ascend/cann-8.5.0/aarch64-linux/ascend_ops_install.info owner does not match the current owner.
+  warnings.warn(f"Warning: The {path} owner does not match the current owner.")
+custom op-api loaded: /data/ma-user/reused-other-compact/build/greater-910b-reused-other-compact-20260830T205421Z-p206635/installed-opp/vendors/customize/op_api/lib/libcust_opapi.so
+custom_ops_lib origin: /data/official-s9/case_910b/Greater/build/lib.linux-aarch64-cpython-39/custom_ops_lib.cpython-39-aarch64-linux-gnu.so
+[PASS] torch.int32 int32-cross-period-pipeline-reuse-other-2024x30x100 self=(2024, 30, 100) other=(2024, 1, 100)
+[PASS] torch.int32 int32-cross-period-pipeline-reuse-self-2024x30x100 self=(2024, 1, 100) other=(2024, 30, 100)
+[PASS] torch.int32 int32-compact-gather-reuse-self-run300 self=(2024, 1, 300) other=(2024, 30, 300)
+[PASS] torch.int32 int32-compact-gather-reuse-other-run300 self=(2024, 30, 300) other=(2024, 1, 300)
+[PASS] torch.int32 int32-compact-gather-reuse-self-run500 self=(256, 1, 500) other=(256, 30, 500)
+[PASS] torch.int32 int32-compact-gather-reuse-other-run500 self=(256, 30, 500) other=(256, 1, 500)
+Greater correctness matrix passed: 6/6
