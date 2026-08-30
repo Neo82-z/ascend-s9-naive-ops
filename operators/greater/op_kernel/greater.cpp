@@ -325,6 +325,7 @@ struct ResourcePlan {
     bool initializeOther = true;
     uint32_t selfBatchRows = 1;
     uint32_t otherBatchRows = 1;
+    uint32_t otherGuardElements = 0;
     uint32_t outputBatchRows = 1;
     uint32_t computeElements = 0;
     uint32_t materializedElements = 0;
@@ -905,7 +906,11 @@ public:
             }
         }
         if (plan.initializeOther) {
-            pipe.InitBuffer(otherQueue, OtherQueueDepth, inputBytes * plan.otherBatchRows);
+            pipe.InitBuffer(
+                otherQueue,
+                OtherQueueDepth,
+                inputBytes * plan.otherBatchRows +
+                    plan.otherGuardElements * static_cast<uint32_t>(sizeof(T)));
         }
     }
 
@@ -2108,6 +2113,11 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
             computeGroupRows * static_cast<uint32_t>(tiling.runElements),
             ComputeAlignmentElements<T>());
         plan.materializedElements = plan.computeElements;
+        // The final packed group may be shorter than the Vector count
+        // alignment. Keep its ignored read padding inside every changing-input
+        // queue slot instead of relying on the following UB allocation.
+        plan.otherGuardElements =
+            ComputeAlignmentElements<T>() - 1U;
     }
     if constexpr (ComparePolicy<T>::USE_EXACT_INT32_VECTOR && USE_INT32_UB_BROADCAST) {
         if (batchRows > 1 && !Policy::IS_COMPACT_GATHER) {

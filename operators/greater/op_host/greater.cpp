@@ -1283,6 +1283,10 @@ uint64_t EstimateInt32CompactGatherUbBytes(
         static_cast<uint64_t>(tiling.tileElements) * sizeof(int32_t);
     const uint64_t changingQueueBytes =
         static_cast<uint64_t>(tiling.tileElements) * batchRows * sizeof(int32_t);
+    const uint64_t changingGuardBytes = AlignUp(
+        static_cast<uint64_t>(INT32_MAX_REPEAT_ELEMENTS - 1U) *
+            sizeof(int32_t),
+        DATA_COPY_ALIGN_BYTES);
     const uint64_t outputQueueBytes =
         static_cast<uint64_t>(batchRows) *
         AlignUp(tiling.tileElements, DATA_COPY_ALIGN_BYTES);
@@ -1296,7 +1300,7 @@ uint64_t EstimateInt32CompactGatherUbBytes(
     // key21 pipelines complete periods: changing VECIN and packed VECOUT use
     // two physical slots so the next MTE2 and previous MTE3 can overlap the
     // current Vector chain.  The compact reused row remains single-buffered.
-    return reusedQueueBytes + 2 * changingQueueBytes +
+    return reusedQueueBytes + 2 * (changingQueueBytes + changingGuardBytes) +
         2 * outputQueueBytes +
         maskBytes + halfScratchBytes +
         materializedBytes + maximumBytes + lookupBytes +
