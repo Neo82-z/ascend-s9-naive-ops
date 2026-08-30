@@ -71,6 +71,7 @@ constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
 constexpr uint64_t CROSS_OUTER_MIN_DMA_BYTES = 16 * 1024;
 constexpr uint64_t CROSS_OUTER_SINGLE_PERIOD_MIN_DMA_BYTES = 12000;
 constexpr uint32_t CROSS_OUTER_MAX_BATCHES_PER_PERIOD = 2;
+constexpr uint32_t COMPACT_GATHER_MAX_PERIOD_BATCH = 4;
 constexpr uint32_t INT32_DIRECT_COUNT_ELEMENTS =
     2 * INT32_MAX_REPEAT_ELEMENTS;
 // dav-c220 exposes 192 KiB of physical UB, but CANN 8.5 reserves the top
@@ -1270,17 +1271,19 @@ uint64_t EstimateInt32DoubleBufferFlatUbBytes(
 
 uint64_t EstimateInt32CompactGatherUbBytes(
     const BroadcastTiling &tiling, uint32_t batchRows,
-    uint32_t gatherIndexCount)
+    uint32_t gatherIndexCount, uint32_t periodBatch)
 {
     const uint64_t computeElements = AlignUp(
         static_cast<uint64_t>(batchRows) * tiling.runElements,
         INT32_MAX_REPEAT_ELEMENTS);
     const uint64_t reusedQueueBytes =
-        static_cast<uint64_t>(tiling.tileElements) * sizeof(int32_t);
+        static_cast<uint64_t>(periodBatch) *
+        tiling.tileElements * sizeof(int32_t);
     const uint64_t changingQueueBytes =
-        static_cast<uint64_t>(tiling.tileElements) * batchRows * sizeof(int32_t);
+        static_cast<uint64_t>(periodBatch) *
+        tiling.tileElements * batchRows * sizeof(int32_t);
     const uint64_t outputQueueBytes =
-        static_cast<uint64_t>(batchRows) *
+        static_cast<uint64_t>(periodBatch) * batchRows *
         AlignUp(tiling.tileElements, DATA_COPY_ALIGN_BYTES);
     const uint64_t maskBytes = AlignUp(
         CeilDiv(computeElements, 8), DATA_COPY_ALIGN_BYTES);
@@ -1378,12 +1381,32 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
     // Compact gather must earn its place without reducing the row batch chosen
     // by the row-pitched planner. A smaller batch adds period/queue work and,
     // for wide runs, can cost more than packed transport saves.
+    uint32_t periodBatch = 1;
+    if (!HasAdjacentPeriodReuse(tiling, true)) {
+        const uint64_t periodCount =
+            tiling.rowCount / tiling.periodRows;
+        const uint64_t periodsPerCore = periodCount / blockDim;
+        periodBatch = static_cast<uint32_t>(std::min<uint64_t>(
+            COMPACT_GATHER_MAX_PERIOD_BATCH,
+            std::max<uint64_t>(periodsPerCore, 1)));
+        while (periodBatch > 1 &&
+               EstimateInt32CompactGatherUbBytes(
+                   tiling, tiling.batchRows, gatherIndexCount,
+                   periodBatch) >
+                   UsableTpipeUbBytes(target.ubBytes)) {
+            --periodBatch;
+        }
+    }
     if (EstimateInt32CompactGatherUbBytes(
-            tiling, tiling.batchRows, gatherIndexCount) >
+            tiling, tiling.batchRows, gatherIndexCount, periodBatch) >
         UsableTpipeUbBytes(target.ubBytes)) {
         return false;
     }
     tiling.gatherIndexCount = gatherIndexCount;
+    // INNER_RUN does not consume repeatElements. Reuse that fixed payload slot
+    // for the number of physically contiguous periods carried by one queue
+    // slot; no TilingData growth or new semantic key is required.
+    tiling.repeatElements = periodBatch;
     // INNER_RUN keys do not consume the materialized-period fields. Reuse
     // their existing payload slots so this experiment does not increase the
     // 320-byte TilingData copied to every AIV.

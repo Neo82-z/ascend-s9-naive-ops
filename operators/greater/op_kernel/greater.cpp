@@ -232,6 +232,8 @@ struct InnerRunMetadata {
         selfMode = tiling.selfMode;
         otherMode = tiling.otherMode;
         batchRows = tiling.batchRows;
+        compactPeriodBatch = tiling.repeatElements == 0
+            ? 1 : static_cast<uint32_t>(tiling.repeatElements);
     }
 
     template <OperandSide Side>
@@ -262,6 +264,7 @@ struct InnerRunMetadata {
     uint32_t selfMode = INNER_RUN_CONTIGUOUS;
     uint32_t otherMode = INNER_RUN_CONTIGUOUS;
     uint32_t batchRows = 1;
+    uint32_t compactPeriodBatch = 1;
 };
 
 struct MaterializedPeriodMetadata {
@@ -562,6 +565,54 @@ struct CompactGatherPeriodWorkIterator {
         if (nextPeriod < endPeriod) {
             cursor.AdvanceRows(
                 innerRun.periodRows, broadcast, innerRun);
+        }
+        return true;
+    }
+
+    __aicore__ inline bool NextContiguousBatch(
+        const BroadcastMetadata &broadcast,
+        const InnerRunMetadata &innerRun,
+        uint32_t maxPeriods,
+        InnerRunPeriodWork &work)
+    {
+        if (nextPeriod >= endPeriod || maxPeriods == 0) {
+            return false;
+        }
+
+        work.selfBase = cursor.selfOffset;
+        work.otherBase = cursor.otherOffset;
+        work.outputOffset = cursor.outputOffset;
+        uint32_t periodBatch = 1;
+        InnerRunBroadcastCursor probe = cursor;
+        while (periodBatch < maxPeriods &&
+               nextPeriod + periodBatch < endPeriod) {
+            probe.AdvanceRows(
+                innerRun.periodRows, broadcast, innerRun);
+            const uint64_t expectedReusedBase =
+                work.selfBase +
+                static_cast<uint64_t>(periodBatch) *
+                    innerRun.runElements;
+            const uint64_t expectedChangingBase =
+                work.otherBase +
+                static_cast<uint64_t>(periodBatch) *
+                    innerRun.periodRows * innerRun.runElements;
+            const uint64_t expectedOutputOffset =
+                work.outputOffset +
+                static_cast<uint64_t>(periodBatch) *
+                    innerRun.periodRows * innerRun.runElements;
+            if (probe.selfOffset != expectedReusedBase ||
+                probe.otherOffset != expectedChangingBase ||
+                probe.outputOffset != expectedOutputOffset) {
+                break;
+            }
+            ++periodBatch;
+        }
+
+        work.rowCount =
+            static_cast<uint64_t>(periodBatch) * innerRun.periodRows;
+        nextPeriod += periodBatch;
+        if (nextPeriod < endPeriod) {
+            cursor.AdvanceRows(work.rowCount, broadcast, innerRun);
         }
         return true;
     }
@@ -2194,6 +2245,16 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
             plan.selfBatchRows = batchRows;
         }
     }
+    if constexpr (Policy::IS_COMPACT_GATHER) {
+        const uint32_t periodBatch = tiling.repeatElements == 0
+            ? 1 : static_cast<uint32_t>(tiling.repeatElements);
+        if constexpr (!Policy::IS_RESIDENT_REUSE) {
+            plan.selfBatchRows = periodBatch;
+        }
+        plan.otherBatchRows = batchRows * periodBatch;
+        plan.outputBatchRows = batchRows * periodBatch;
+        return plan;
+    }
     plan.outputBatchRows = batchRows;
     return plan;
 }
@@ -2610,14 +2671,19 @@ public:
         CompactGatherPeriodWorkIterator workIterator;
         workIterator.Init(broadcastMetadata, innerRunMetadata);
         InnerRunPeriodWork current{};
-        if (!workIterator.Next(
-                broadcastMetadata, innerRunMetadata, current)) {
+        if (!workIterator.NextContiguousBatch(
+                broadcastMetadata,
+                innerRunMetadata,
+                innerRunMetadata.compactPeriodBatch,
+                current)) {
             return;
         }
 
         AscendC::LocalTensor<T> changingProduced =
             inputTransport.template AllocCompactRows<OperandSide::OTHER>(
-                current.otherBase, currentRows, rowLength);
+                current.otherBase,
+                static_cast<uint32_t>(current.rowCount),
+                rowLength);
         inputTransport.template EnQue<OperandSide::OTHER>(changingProduced);
 
         AscendC::LocalTensor<T> residentReusedLocal;
@@ -2634,17 +2700,19 @@ public:
         }
 
         while (true) {
+            const uint32_t periodBatch = static_cast<uint32_t>(
+                current.rowCount / innerRunMetadata.periodRows);
             AscendC::LocalTensor<T> reusedLocal;
             if constexpr (Policy::IS_RESIDENT_REUSE) {
                 reusedLocal = residentReusedLocal;
             } else {
                 AscendC::LocalTensor<T> reusedProduced =
-                    inputTransport.template AllocInnerRun<OperandSide::SELF>(
+                    inputTransport.template AllocCompactRows<OperandSide::SELF>(
                         current.selfBase,
-                        0,
-                        rowLength,
-                        INNER_RUN_CONTIGUOUS);
-                inputTransport.template EnQue<OperandSide::SELF>(reusedProduced);
+                        periodBatch,
+                        rowLength);
+                inputTransport.template EnQue<OperandSide::SELF>(
+                    reusedProduced);
                 reusedLocal =
                     inputTransport.template DeQue<OperandSide::SELF>();
             }
@@ -2652,34 +2720,45 @@ public:
                 inputTransport.template DeQue<OperandSide::OTHER>();
 
             InnerRunPeriodWork next{};
-            const bool hasNext = workIterator.Next(
-                broadcastMetadata, innerRunMetadata, next);
+            const bool hasNext = workIterator.NextContiguousBatch(
+                broadcastMetadata,
+                innerRunMetadata,
+                innerRunMetadata.compactPeriodBatch,
+                next);
             if (hasNext) {
                 AscendC::LocalTensor<T> nextChangingProduced =
                     inputTransport.template AllocCompactRows<
                         OperandSide::OTHER>(
-                            next.otherBase, currentRows, rowLength);
+                            next.otherBase,
+                            static_cast<uint32_t>(next.rowCount),
+                            rowLength);
                 inputTransport.template EnQue<OperandSide::OTHER>(
                     nextChangingProduced);
             }
 
-            AscendC::LocalTensor<T> materializedReused =
-                materializer.GatherRows(
-                    reusedLocal,
-                    offsets,
-                    computeElements,
-                    lookupPhaseCount);
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
-            ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
-                materializedReused,
-                changingLocal,
-                outputLocal,
-                computeElements);
+            for (uint32_t period = 0; period < periodBatch; ++period) {
+                const uint32_t reusedOffset =
+                    Policy::IS_RESIDENT_REUSE ? 0 : period * rowLength;
+                AscendC::LocalTensor<T> materializedReused =
+                    materializer.GatherRows(
+                        reusedLocal[reusedOffset],
+                        offsets,
+                        computeElements,
+                        lookupPhaseCount);
+                ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
+                    materializedReused,
+                    changingLocal[period * logicalElements],
+                    outputLocal[period * logicalElements],
+                    computeElements);
+            }
             inputTransport.template Free<OperandSide::OTHER>(
                 changingLocal);
             outputTransport.EnQue(outputLocal);
-            outputTransport.Copy(current.outputOffset, logicalElements);
+            outputTransport.Copy(
+                current.outputOffset,
+                periodBatch * logicalElements);
 
             if constexpr (!Policy::IS_RESIDENT_REUSE) {
                 inputTransport.template Free<OperandSide::SELF>(reusedLocal);
