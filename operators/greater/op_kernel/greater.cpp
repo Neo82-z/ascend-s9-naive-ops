@@ -1188,24 +1188,11 @@ public:
         uint32_t rowLength)
     {
         // Host proves rowStep == rowLength. One packed MTE2 replaces a 2D
-        // transfer into tileElements-pitched UB rows. Use the lean aligned
-        // API when both the GM offset and complete packed block satisfy its
-        // 32-byte contract; partial period fragments retain DataCopyPad.
+        // transfer into tileElements-pitched UB rows.
         AscendC::LocalTensor<T> local = Alloc<Side>();
-        const uint32_t packedElements = rowCount * rowLength;
-        const uint32_t packedBytes =
-            packedElements * static_cast<uint32_t>(sizeof(T));
-        const uint64_t sourceOffsetBytes =
-            runBase * static_cast<uint64_t>(sizeof(T));
-        if ((sourceOffsetBytes % UB_ALIGN_BYTES) == 0 &&
-            (packedBytes % UB_ALIGN_BYTES) == 0) {
-            AscendC::DataCopy(
-                local, Global<Side>()[runBase], packedElements);
-            return local;
-        }
         const AscendC::DataCopyExtParams copyParams{
             1,
-            packedBytes,
+            rowCount * rowLength * static_cast<uint32_t>(sizeof(T)),
             0,
             0,
             0,
