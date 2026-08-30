@@ -1304,7 +1304,7 @@ uint64_t EstimateInt32CompactGatherUbBytes(
         2 * outputQueueBytes +
         maskBytes + halfScratchBytes +
         materializedBytes + maximumBytes + lookupBytes +
-        128U + DATA_COPY_ALIGN_BYTES;
+        DATA_COPY_ALIGN_BYTES;
 }
 
 struct CompactGatherReciprocal {
