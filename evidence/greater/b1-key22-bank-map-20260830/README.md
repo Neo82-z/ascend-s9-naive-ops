@@ -40,3 +40,30 @@ rotate the complete arena.
 
 Raw candidate profiles remain on the B1 host under
 `/data/ma-user/key22-compute-phase256/`.
+
+## Output-slot scratch-alias rejection
+
+Commits `30f2e36` and `58e684b` tested whether key22 could remove its
+dedicated INT32 extrema scratch by temporarily using the double-buffered
+VECOUT slot.  The first form also reused the extrema bytes for the half
+select result; the second form allocated a separate half result to isolate
+that possible in-place-cast hazard.
+
+Both forms failed the public `32x64x30x100` proxy with exactly 1859 output
+mismatches.  Separating the half result did not change the failure, so the
+fault is earlier than the final Cast.  The failing geometry explains it:
+
+- one compact group advances the logical output by `8 * 100 = 800` bytes;
+- its aligned compute length is 896 INT32 elements;
+- the aliased extrema therefore writes 3584 bytes from that 800-byte group
+  offset;
+- a later group overwrites bool bytes already produced by an earlier group.
+
+A legal fixed scratch region after the logical output would have to be
+duplicated with each VECOUT queue slot.  That consumes more UB than the
+existing single-lifetime TBuf, so it does not achieve the intended resource
+reduction.  Reject both aliases and retain the dedicated extrema scratch.
+
+Raw failed profiles remain on the B1 host under
+`/data/ma-user/key22-output-alias/` and
+`/data/ma-user/key22-output-alias-separate/`.
