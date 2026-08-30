@@ -923,6 +923,20 @@ __aicore__ inline uint32_t ComputeAlignmentElements()
     return VECTOR_ALIGN_BYTES / sizeof(T);
 }
 
+template <typename T, typename Policy>
+__aicore__ inline uint32_t CompactComputeAlignmentElements()
+{
+    // CANN's validated direct INT32 Max/Cast path consumes a whole pair of
+    // 64-element repeats.  Only resident compact key22 pays the extra padding:
+    // it amortizes the prepared lookup and executes this chain many times.
+    if constexpr (
+        Policy::IS_RESIDENT_REUSE && Policy::IS_COMPACT_GATHER &&
+        AscendC::IsSameType<T, int32_t>::value) {
+        return INT32_DIRECT_COUNT_ELEMENTS;
+    }
+    return ComputeAlignmentElements<T>();
+}
+
 // MTE2 owner：唯一持有两侧 VECIN queue 和输入 GM。OperandSide 把左右
 // 对称路径折叠为同一个编译期实现，不在热循环增加运行时分支。
 template <typename T, uint32_t SelfQueueDepth, uint32_t OtherQueueDepth,
@@ -2187,15 +2201,16 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
         const uint32_t computeGroupRows = tiling.repeatElements == 0
             ? 1
             : static_cast<uint32_t>(tiling.repeatElements);
+        const uint32_t computeAlignment =
+            CompactComputeAlignmentElements<T, Policy>();
         plan.computeElements = AlignUp(
             computeGroupRows * static_cast<uint32_t>(tiling.runElements),
-            ComputeAlignmentElements<T>());
+            computeAlignment);
         plan.materializedElements = plan.computeElements;
         // The final packed group may be shorter than the Vector count
         // alignment. Keep its ignored read padding inside every changing-input
         // queue slot instead of relying on the following UB allocation.
-        plan.otherGuardElements =
-            ComputeAlignmentElements<T>() - 1U;
+        plan.otherGuardElements = computeAlignment - 1U;
     }
     if constexpr (ComparePolicy<T>::USE_EXACT_INT32_VECTOR && USE_INT32_UB_BROADCAST) {
         if (batchRows > 1 && !Policy::IS_COMPACT_GATHER) {
@@ -2643,7 +2658,7 @@ public:
             : innerRunMetadata.batchRows;
         const uint32_t patternElements = AlignUp(
             compactComputeGroupRows * rowLength,
-            ComputeAlignmentElements<T>());
+            CompactComputeAlignmentElements<T, Policy>());
 
         if (innerRunMetadata.batchRows >= innerRunMetadata.periodRows) {
             if constexpr (Policy::IS_RESIDENT_REUSE) {
@@ -2969,7 +2984,8 @@ public:
                 : compactComputeGroupRows;
             const uint32_t logicalElements = currentRows * rowLength;
             const uint32_t computeElements = AlignUp(
-                logicalElements, ComputeAlignmentElements<T>());
+                logicalElements,
+                CompactComputeAlignmentElements<T, Policy>());
             ComputeLoadedInputsOrderedTo<ReusedSide>(
                 materializedReused,
                 changingLocal[completedRows * rowLength],

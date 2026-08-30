@@ -1381,9 +1381,18 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
         tiling.batchRows,
         DATA_COPY_ALIGN_BYTES / GreatestCommonDivisor(
             runElements, DATA_COPY_ALIGN_BYTES));
+    // Resident key22 executes the exact chain repeatedly on the same compact
+    // group.  Round that group's physical extent to a complete pair of INT32
+    // repeats so Max/Cast can use their validated Level-0 lowering instead of
+    // re-entering count mode for every 832-element group at run=100.  Key21
+    // keeps its established 64-element lookup prefix and routing contract.
+    const uint32_t gatherAlignment =
+        HasAdjacentPeriodReuse(tiling, true)
+        ? INT32_DIRECT_COUNT_ELEMENTS
+        : COMPACT_GATHER_REPEAT_ELEMENTS;
     const uint32_t gatherIndexCount = static_cast<uint32_t>(AlignUp(
         static_cast<uint64_t>(computeGroupRows) * runElements,
-        COMPACT_GATHER_REPEAT_ELEMENTS));
+        gatherAlignment));
     const uint32_t gatherRepeatCount =
         gatherIndexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
     // Preserve the established key21 routing envelope: use the former full
