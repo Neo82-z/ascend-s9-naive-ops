@@ -388,6 +388,18 @@ CASES = {
             "inner-run(int32,reuse-self;cross-period-resident)",
         ),
         BenchmarkCase(
+            "int32-adjacent-resident-reuse-self-32x64x30x100",
+            (32, 1, 1, 100),
+            (32, 64, 30, 100),
+            "inner-run(int32,reuse-self;adjacent-period-resident)",
+        ),
+        BenchmarkCase(
+            "int32-adjacent-resident-reuse-other-32x64x30x100",
+            (32, 64, 30, 100),
+            (32, 1, 1, 100),
+            "inner-run(int32,reuse-other;adjacent-period-resident)",
+        ),
+        BenchmarkCase(
             "int32-single-period-cross-outer-self-2024x30x100",
             (2024, 1, 1, 100),
             (1, 1, 30, 100),

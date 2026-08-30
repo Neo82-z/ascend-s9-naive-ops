@@ -388,6 +388,18 @@ LARGE_CASES = (
         (1, 64, 30, 100),
         (torch.int32,),
     ),
+    MatrixCase(
+        "int32-adjacent-period-resident-reuse-self",
+        (32, 1, 1, 100),
+        (32, 64, 30, 100),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-adjacent-period-resident-reuse-other",
+        (32, 64, 30, 100),
+        (32, 1, 1, 100),
+        (torch.int32,),
+    ),
     # Cross-outer loop interchange keeps one changing period resident and
     # streams the 32 reused rows.  Cover both operand orders and both direct
     # strided-Max row pitches selected by the production planner.
