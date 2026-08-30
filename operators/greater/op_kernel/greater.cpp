@@ -1558,7 +1558,8 @@ __aicore__ inline void CompareHalfScalarGreater(
 // Vector owner：管理 Compare/Cast/Select 的全部 TBuf，并封装五 dtype 的
 // 数值语义。它不做 GM 寻址，也不拥有输入或输出 queue。
 template <typename T, bool ReloadInt32SelectOne = false,
-    bool InPlaceInt32Max = false, bool AliasInt32ScratchToOutput = false>
+    bool InPlaceInt32Max = false, bool AliasInt32ScratchToOutput = false,
+    bool ReleaseInt8LegacyBuffers = false>
 class CompareCompute {
     using Policy = ComparePolicy<T>;
     using ComputeType = typename Policy::ComputeType;
@@ -1572,13 +1573,18 @@ public:
         // common ones tensor.
         const uint32_t maskBytes = AlignUp((computeElements + 7U) / 8U, UB_ALIGN_BYTES);
         const uint32_t selectBytes = computeElements * sizeof(half);
-        pipe.InitBuffer(maskBuffer, maskBytes);
-        if constexpr (!(Policy::USE_EXACT_INT32_VECTOR && USE_INT32_MAX_EQ)) {
-            pipe.InitBuffer(onesBuffer, selectBytes);
-            AscendC::Duplicate(onesBuffer.Get<half>(), static_cast<half>(1), computeElements);
-        }
-        if constexpr (!(Policy::USE_EXACT_INT32_VECTOR && USE_INT32_MAX_EQ)) {
-            pipe.InitBuffer(selectBuffer, selectBytes);
+        if constexpr (
+            !AscendC::IsSameType<T, int8_t>::value ||
+            !ReleaseInt8LegacyBuffers) {
+            pipe.InitBuffer(maskBuffer, maskBytes);
+            if constexpr (!(Policy::USE_EXACT_INT32_VECTOR && USE_INT32_MAX_EQ)) {
+                pipe.InitBuffer(onesBuffer, selectBytes);
+                AscendC::Duplicate(
+                    onesBuffer.Get<half>(), static_cast<half>(1), computeElements);
+            }
+            if constexpr (!(Policy::USE_EXACT_INT32_VECTOR && USE_INT32_MAX_EQ)) {
+                pipe.InitBuffer(selectBuffer, selectBytes);
+            }
         }
 
         if constexpr (Policy::NEED_CAST) {
@@ -4027,7 +4033,8 @@ private:
         Policy::IS_RESIDENT_REUSE &&
         Policy::PIPELINE == PipelineKind::REUSED_OTHER> inputTransport;
     CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER,
-        false, USE_INT32_OUTPUT_SCRATCH_ALIAS> compute;
+        false, USE_INT32_OUTPUT_SCRATCH_ALIAS,
+        Policy::MAINLOOP == MainloopKind::DENSE_TILES> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     CompactGatherIndex<
         Policy::IS_COMPACT_GATHER || Policy::IS_CROSS_OUTER_REUSE> gatherIndex;
