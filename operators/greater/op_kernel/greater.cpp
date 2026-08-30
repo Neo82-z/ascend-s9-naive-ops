@@ -2373,15 +2373,6 @@ public:
         }
         outputTransport.Init(pipe, output, tiling, resourcePlan);
 
-        if constexpr (
-            Policy::IS_RESIDENT_REUSE && Policy::IS_COMPACT_GATHER &&
-            AscendC::IsSameType<T, int32_t>::value) {
-            // key22 run=100 places the changing queue and packed EQ mask in
-            // the same UB bank group.  Shift the complete exact-compute arena
-            // by eight banks without changing queue geometry or tensor sizes.
-            pipe.InitBuffer(residentCompactComputePhaseSpacer, 256U);
-        }
-
         // Vector 临时区由不依赖 pipeline queue depth 的组件统一管理；
         // InitBuffer 调用顺序仍在三条 queue 之后。
         compute.Init(pipe, resourcePlan.computeElements);
@@ -4244,8 +4235,6 @@ private:
     OutputEpilogue<OUTPUT_QUEUE_DEPTH, USE_INT32_OUTPUT_SCRATCH_ALIAS> outputTransport;
     AscendC::TBuf<AscendC::TPosition::VECCALC>
         outputPhaseSpacer;
-    AscendC::TBuf<AscendC::TPosition::VECCALC>
-        residentCompactComputePhaseSpacer;
     AscendC::TBuf<AscendC::TPosition::VECCALC>
         materializedPeriodBuffer;
     uint64_t blockOffset = 0;
