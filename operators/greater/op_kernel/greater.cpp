@@ -1787,34 +1787,6 @@ public:
         MaterializeMask(maskLocal, outputLocal, computeLength);
     }
 
-    __aicore__ inline void CompareInt32WithExternalMaximum(
-        AscendC::LocalTensor<int32_t> selfLocal,
-        AscendC::LocalTensor<int32_t> otherLocal,
-        AscendC::LocalTensor<uint8_t> outputLocal,
-        AscendC::LocalTensor<int32_t> maximum,
-        uint32_t computeLength)
-    {
-        // Compact direct-row lowering keeps the GM-facing period packed but
-        // deliberately avoids materializing a complete repeated SELF tensor.
-        // The existing materializer allocation is dead on that path and owns
-        // enough aligned storage for one row's extrema and half result.
-        AscendC::LocalTensor<uint8_t> notGreaterMask =
-            maskBuffer.Get<uint8_t>();
-        MaxInt32Aligned<int32_t>(
-            maximum, selfLocal, otherLocal, computeLength);
-        AscendC::Compare(
-            notGreaterMask,
-            maximum,
-            otherLocal,
-            AscendC::CMPMODE::EQ,
-            computeLength);
-        MaterializeInt32NotGreaterMaskTo(
-            notGreaterMask,
-            outputLocal,
-            maximum.template ReinterpretCast<half>(),
-            computeLength);
-    }
-
 private:
     __aicore__ inline void MaterializeMask(
         AscendC::LocalTensor<uint8_t> maskLocal,
@@ -2555,16 +2527,14 @@ public:
 
     __aicore__ inline void ProcessCompactGatherInnerRun()
     {
+        gatherIndex.Prepare(
+            materializer.ScratchInt32(),
+            materializer.ScratchElements());
+        AscendC::LocalTensor<uint32_t> offsets = gatherIndex.Offsets();
         const uint32_t rowLength =
             static_cast<uint32_t>(innerRunMetadata.runElements);
         const uint32_t lookupPhaseCount =
             compactGatherIndexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
-        if (rowLength <= 256U) {
-            gatherIndex.Prepare(
-                materializer.ScratchInt32(),
-                materializer.ScratchElements());
-        }
-        AscendC::LocalTensor<uint32_t> offsets = gatherIndex.Offsets();
 
         if (innerRunMetadata.batchRows == innerRunMetadata.periodRows) {
             ProcessPipelinedCompactGatherPeriods(
@@ -2592,6 +2562,8 @@ public:
                     ? remainingRows
                     : innerRunMetadata.batchRows);
                 const uint32_t logicalElements = currentRows * rowLength;
+                const uint32_t computeElements = AlignUp(
+                    logicalElements, ComputeAlignmentElements<T>());
                 AscendC::LocalTensor<T> changingProduced =
                     inputTransport.template AllocCompactRows<OperandSide::OTHER>(
                         work.otherBase + completedRows * rowLength,
@@ -2601,16 +2573,17 @@ public:
                     changingProduced);
                 AscendC::LocalTensor<T> changingLocal =
                     inputTransport.template DeQue<OperandSide::OTHER>();
+                AscendC::LocalTensor<T> materializedReused =
+                    materializer.GatherRows(
+                        reusedLocal, offsets, computeElements,
+                        lookupPhaseCount);
                 AscendC::LocalTensor<uint8_t> outputLocal =
                     outputTransport.Alloc();
-                ComputeCompactReusedRows(
-                    reusedLocal,
+                ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
+                    materializedReused,
                     changingLocal,
                     outputLocal,
-                    currentRows,
-                    rowLength,
-                    offsets,
-                    lookupPhaseCount);
+                    computeElements);
                 inputTransport.template Free<OperandSide::OTHER>(
                     changingLocal);
                 outputTransport.EnQue(outputLocal);
@@ -2631,6 +2604,8 @@ public:
         const uint32_t currentRows =
             static_cast<uint32_t>(innerRunMetadata.periodRows);
         const uint32_t logicalElements = currentRows * rowLength;
+        const uint32_t computeElements = AlignUp(
+            logicalElements, ComputeAlignmentElements<T>());
 
         CompactGatherPeriodWorkIterator workIterator;
         workIterator.Init(broadcastMetadata, innerRunMetadata);
@@ -2688,16 +2663,19 @@ public:
                     nextChangingProduced);
             }
 
+            AscendC::LocalTensor<T> materializedReused =
+                materializer.GatherRows(
+                    reusedLocal,
+                    offsets,
+                    computeElements,
+                    lookupPhaseCount);
             AscendC::LocalTensor<uint8_t> outputLocal =
                 outputTransport.Alloc();
-            ComputeCompactReusedRows(
-                reusedLocal,
+            ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
+                materializedReused,
                 changingLocal,
                 outputLocal,
-                currentRows,
-                rowLength,
-                offsets,
-                lookupPhaseCount);
+                computeElements);
             inputTransport.template Free<OperandSide::OTHER>(
                 changingLocal);
             outputTransport.EnQue(outputLocal);
@@ -2731,47 +2709,6 @@ public:
                 }
             }
             current = next;
-        }
-    }
-
-    __aicore__ inline void ComputeCompactReusedRows(
-        AscendC::LocalTensor<T> reusedLocal,
-        AscendC::LocalTensor<T> changingLocal,
-        AscendC::LocalTensor<uint8_t> outputLocal,
-        uint32_t rowCount,
-        uint32_t rowLength,
-        AscendC::LocalTensor<uint32_t> offsets,
-        uint32_t lookupPhaseCount)
-    {
-        if (rowLength <= 256U) {
-            const uint32_t logicalElements = rowCount * rowLength;
-            const uint32_t computeElements = AlignUp(
-                logicalElements, ComputeAlignmentElements<T>());
-            AscendC::LocalTensor<T> materializedReused =
-                materializer.GatherRows(
-                    reusedLocal,
-                    offsets,
-                    computeElements,
-                    lookupPhaseCount);
-            ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
-                materializedReused,
-                changingLocal,
-                outputLocal,
-                computeElements);
-            return;
-        }
-
-        const uint32_t rowComputeElements = AlignUp(
-            rowLength, ComputeAlignmentElements<T>());
-        AscendC::LocalTensor<int32_t> maximum =
-            materializer.ScratchInt32();
-        for (uint32_t row = 0; row < rowCount; ++row) {
-            compute.CompareInt32WithExternalMaximum(
-                reusedLocal,
-                changingLocal[row * rowLength],
-                outputLocal[row * rowLength],
-                maximum,
-                rowComputeElements);
         }
     }
 
