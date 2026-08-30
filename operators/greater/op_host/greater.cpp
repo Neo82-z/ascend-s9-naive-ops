@@ -2209,8 +2209,16 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
             plan.tilingKey = GetInnerRunTilingKey(
                 target, tiling, layout.dataType, plan.blockDim);
         }
+        // A reused-OTHER cross-outer shape can legitimately fall back to the
+        // generic key9 here: unlike reused SELF, compact gather has no
+        // reversed-operand Host key. Let the already strict cross-outer
+        // legality/profitability check admit that one asymmetric case instead
+        // of requiring an unrelated resident key first.
+        const bool hasGenericReusedOtherBase =
+            plan.tilingKey == KeyValue(BroadcastKey::INNER_RUN) &&
+            tiling.otherRowStep == 0 && tiling.selfRowStep != 0;
         const bool hasCrossOuterBaseKey =
-            plan.tilingKey == KeyValue(
+            hasGenericReusedOtherBase || plan.tilingKey == KeyValue(
                 BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_SINGLE_BUFFER) ||
             plan.tilingKey == KeyValue(
                 BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_SINGLE_BUFFER) ||
