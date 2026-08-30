@@ -1,0 +1,11 @@
+experiment=crossouter-reused-other-admission-b1-20260830T034305Z-p269901
+artifact_root=/data/ma-user/crossouter-reused-other-admission
+commit=e7855b88a427b82cef841b2037565f4d5435b833
+case_dir=/data/official-s9/case_910b/Greater
+local_opp_root=/data/ma-user/crossouter-reused-other-admission/build/greater-910b-crossouter-reused-other-admission-b1-20260830T034305Z-p269901/installed-opp
+custom_opapi=/data/ma-user/crossouter-reused-other-admission/build/greater-910b-crossouter-reused-other-admission-b1-20260830T034305Z-p269901/installed-opp/vendors/customize/op_api/lib/libcust_opapi.so
+ASCEND_CUSTOM_OPP_PATH=/data/ma-user/crossouter-reused-other-admission/build/greater-910b-crossouter-reused-other-admission-b1-20260830T034305Z-p269901/installed-opp/vendors/customize
+quick=0
+large=1
+case_filters=
+dtype_filters=
