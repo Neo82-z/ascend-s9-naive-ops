@@ -1354,9 +1354,8 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
 {
     // This specialization removes row padding, so it is useful only for a
     // packed, one-segment changing rectangle. The kernel now builds uint32
-    // byte offsets directly in UB, so admissibility is governed by the phase
-    // table and UB budgets rather than the old signed-byte index range. The
-    // phase table repeats after run/gcd(run, 64) vector repeats.
+    // byte offsets directly in UB, so admissibility is governed by the lookup
+    // table and UB budgets rather than the old signed-byte index range.
     if (dataType != ge::DT_INT32 || !USE_INT32_ROW_BATCH ||
         !USE_INT32_MAX_EQ || !USE_INT32_UB_BROADCAST || blockDim == 0 ||
         tiling.segmentCount != 1 || tiling.batchRows < 2 ||
@@ -1370,14 +1369,22 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
     }
 
     const uint32_t runElements = static_cast<uint32_t>(tiling.runElements);
-    const uint32_t phaseCount = runElements /
-        GreatestCommonDivisor(runElements, COMPACT_GATHER_REPEAT_ELEMENTS);
-    const uint32_t gatherIndexCount =
-        phaseCount * COMPACT_GATHER_REPEAT_ELEMENTS;
-    // Gather repeatTime is uint8. The former phaseCount<=27 policy was a
-    // proxy-specific headroom rule; the exact UB model can admit substantially
-    // more non-9A runs after the compact Max result aliases materialized SELF.
-    if (phaseCount == 0 || phaseCount > 255) {
+    // GatherRows materializes one aligned compute group and restarts from the
+    // beginning of the reused row for every group. It consumes only this
+    // prefix of the modulo sequence; generating a complete lcm(run, 64) phase
+    // cycle is unnecessary when that cycle is longer.
+    const uint32_t computeGroupRows = std::min<uint32_t>(
+        tiling.batchRows,
+        DATA_COPY_ALIGN_BYTES / GreatestCommonDivisor(
+            runElements, DATA_COPY_ALIGN_BYTES));
+    const uint32_t gatherIndexCount = static_cast<uint32_t>(AlignUp(
+        static_cast<uint64_t>(computeGroupRows) * runElements,
+        COMPACT_GATHER_REPEAT_ELEMENTS));
+    const uint32_t gatherRepeatCount =
+        gatherIndexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
+    // Gather repeatTime is uint8. The lookup prefix is consumed in one Gather
+    // call, so its repeat count must fit that field.
+    if (gatherRepeatCount == 0 || gatherRepeatCount > 255) {
         return false;
     }
     CompactGatherReciprocal reciprocal{};
@@ -1396,10 +1403,7 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
     tiling.gatherIndexCount = gatherIndexCount;
     // The smallest row group whose packed bool result starts on a 32-byte
     // boundary.  The same group also aligns INT32 input starts.
-    tiling.repeatElements = std::min<uint32_t>(
-        tiling.batchRows,
-        DATA_COPY_ALIGN_BYTES / GreatestCommonDivisor(
-            runElements, DATA_COPY_ALIGN_BYTES));
+    tiling.repeatElements = computeGroupRows;
     // INNER_RUN keys do not consume the materialized-period fields. Reuse
     // their existing payload slots so this experiment does not increase the
     // 320-byte TilingData copied to every AIV.
