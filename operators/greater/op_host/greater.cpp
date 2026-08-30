@@ -1369,6 +1369,10 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
     }
 
     const uint32_t runElements = static_cast<uint32_t>(tiling.runElements);
+    const uint32_t legacyPhaseCount = runElements /
+        GreatestCommonDivisor(runElements, COMPACT_GATHER_REPEAT_ELEMENTS);
+    const uint32_t legacyGatherIndexCount =
+        legacyPhaseCount * COMPACT_GATHER_REPEAT_ELEMENTS;
     // GatherRows materializes one aligned compute group and restarts from the
     // beginning of the reused row for every group. It consumes only this
     // prefix of the modulo sequence; generating a complete lcm(run, 64) phase
@@ -1382,9 +1386,12 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
         COMPACT_GATHER_REPEAT_ELEMENTS));
     const uint32_t gatherRepeatCount =
         gatherIndexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
-    // Gather repeatTime is uint8. The lookup prefix is consumed in one Gather
-    // call, so its repeat count must fit that field.
-    if (gatherRepeatCount == 0 || gatherRepeatCount > 255) {
+    // Preserve the established key21 routing envelope: use the former full
+    // phase-cycle limit and UB budget for admission, then allocate and prepare
+    // only the prefix the selected executor actually consumes. This prevents
+    // freed lookup bytes from silently routing new hidden shapes to key21.
+    if (legacyPhaseCount == 0 || legacyPhaseCount > 255 ||
+        gatherRepeatCount == 0 || gatherRepeatCount > 255) {
         return false;
     }
     CompactGatherReciprocal reciprocal{};
@@ -1396,7 +1403,7 @@ bool ConfigureInt32CompactGather(const TargetInfo &target,
     // by the row-pitched planner. A smaller batch adds period/queue work and,
     // for wide runs, can cost more than packed transport saves.
     if (EstimateInt32CompactGatherUbBytes(
-            tiling, tiling.batchRows, gatherIndexCount) >
+            tiling, tiling.batchRows, legacyGatherIndexCount) >
         UsableTpipeUbBytes(target.ubBytes)) {
         return false;
     }
