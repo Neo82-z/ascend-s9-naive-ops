@@ -43,7 +43,6 @@ set(
   int32_gather_compact_batch
   int32_gather_reciprocal_compact_batch
   int32_gather_lut_compact_batch
-  bf16_direct_gt_compile
   compact_run300_mte2_roofline
   dense_transport_full
   dense_fp32_count
