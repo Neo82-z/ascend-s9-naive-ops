@@ -1985,8 +1985,9 @@ private:
     {
         if ASCEND_IS_AIV {
             // CMPMASK is mutable Vector state. Reload scalar one immediately
-            // before VSEL, but compile this sequence only into key20 so its
-            // UB block and instruction layout cannot perturb key9.
+            // before VSEL. Compile this sequence only into reused-SELF
+            // single-buffer and compact-gather specializations so unrelated
+            // key9/dtype instruction layouts remain unchanged.
             set_cmpmask((__ubuf__ half*)
                 int32SelectOneBuffer.Get<half>().GetPhyAddr());
             AscendC::PipeBarrier<PIPE_V>();
@@ -4208,7 +4209,8 @@ private:
           Policy::PIPELINE == PipelineKind::REUSED_OTHER)),
         Policy::IS_RESIDENT_REUSE &&
         Policy::PIPELINE == PipelineKind::REUSED_OTHER> inputTransport;
-    CompareCompute<T, Policy::IS_REUSED_SELF_SINGLE_BUFFER,
+    CompareCompute<T,
+        Policy::IS_REUSED_SELF_SINGLE_BUFFER || Policy::IS_COMPACT_GATHER,
         false, USE_INT32_OUTPUT_SCRATCH_ALIAS> compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     CompactGatherIndex<
