@@ -1572,7 +1572,6 @@ public:
         // common ones tensor.
         const uint32_t maskBytes = AlignUp((computeElements + 7U) / 8U, UB_ALIGN_BYTES);
         const uint32_t selectBytes = computeElements * sizeof(half);
-        if constexpr (!AscendC::IsSameType<T, int8_t>::value) {
         pipe.InitBuffer(maskBuffer, maskBytes);
         if constexpr (!(Policy::USE_EXACT_INT32_VECTOR && USE_INT32_MAX_EQ)) {
             pipe.InitBuffer(onesBuffer, selectBytes);
@@ -1580,7 +1579,6 @@ public:
         }
         if constexpr (!(Policy::USE_EXACT_INT32_VECTOR && USE_INT32_MAX_EQ)) {
             pipe.InitBuffer(selectBuffer, selectBytes);
-        }
         }
 
         if constexpr (Policy::NEED_CAST) {
@@ -1681,27 +1679,6 @@ public:
         AscendC::LocalTensor<uint8_t> outputLocal,
         uint32_t computeLength)
     {
-        if constexpr (AscendC::IsSameType<T, int8_t>::value) {
-            AscendC::LocalTensor<half> contiguousCompute =
-                selfComputeBuffer.Get<half>();
-            AscendC::LocalTensor<half> scalarCompute =
-                otherComputeBuffer.Get<half>();
-            AscendC::Cast(
-                contiguousCompute, contiguousLocal,
-                AscendC::RoundMode::CAST_NONE, computeLength);
-            AscendC::Duplicate(
-                scalarCompute, static_cast<half>(scalar), computeLength);
-            if constexpr (ScalarSide == OperandSide::SELF) {
-                AscendC::SubReluCast(
-                    outputLocal.template ReinterpretCast<int8_t>(),
-                    scalarCompute, contiguousCompute, computeLength);
-            } else {
-                AscendC::SubReluCast(
-                    outputLocal.template ReinterpretCast<int8_t>(),
-                    contiguousCompute, scalarCompute, computeLength);
-            }
-            return;
-        }
         AscendC::LocalTensor<half> contiguousCompute =
             selfComputeBuffer.Get<half>();
         AscendC::LocalTensor<uint8_t> maskLocal =
