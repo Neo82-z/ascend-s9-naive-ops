@@ -1809,6 +1809,103 @@ bool ShouldUseCrossOuterReuse(
     return true;
 }
 
+bool ShouldUseNarrowCompactCrossOuterReuse(
+    const BroadcastTiling &tiling, ge::DataType dataType, uint32_t blockDim)
+{
+    // BF16/INT8 compact gather has already proved that one complete changing
+    // period is physically packed and that its modulo lookup fits in UB. The
+    // cross-outer executor can therefore interchange the outer and period
+    // loops without introducing a new transport or index representation.
+    // Keep this first narrow specialization to exactly one shared period so
+    // the generic row-pitched fallback remains completely unchanged.
+    if ((dataType != ge::DT_BF16 && dataType != ge::DT_INT8) ||
+        blockDim == 0 || tiling.gatherIndexCount == 0 ||
+        tiling.segmentCount != 1 || tiling.periodRows == 0 ||
+        tiling.batchRows < tiling.periodRows || tiling.periodAxis == 0 ||
+        tiling.periodAxis >= tiling.rank ||
+        tiling.selfMode != INNER_RUN_CONTIGUOUS ||
+        tiling.otherMode != INNER_RUN_CONTIGUOUS) {
+        return false;
+    }
+
+    const bool reuseSelf = tiling.selfRowStep == 0 &&
+        tiling.otherRowStep == tiling.runElements;
+    const bool reuseOther = tiling.otherRowStep == 0 &&
+        tiling.selfRowStep == tiling.runElements;
+    if (reuseSelf == reuseOther) {
+        return false;
+    }
+
+    uint32_t crossAxis = MAX_BROADCAST_DIMS;
+    for (uint32_t dimension = 0;
+         dimension < tiling.periodAxis;
+         ++dimension) {
+        if (tiling.outputShape[dimension] <= 1) {
+            continue;
+        }
+        const uint64_t reusedStride = reuseSelf
+            ? tiling.selfStride[dimension]
+            : tiling.otherStride[dimension];
+        const uint64_t changingStride = reuseSelf
+            ? tiling.otherStride[dimension]
+            : tiling.selfStride[dimension];
+        if (reusedStride != 0 && changingStride == 0) {
+            if (crossAxis != MAX_BROADCAST_DIMS) {
+                return false;
+            }
+            crossAxis = dimension;
+        }
+    }
+    if (crossAxis == MAX_BROADCAST_DIMS) {
+        return false;
+    }
+
+    for (uint32_t dimension = 0; dimension < crossAxis; ++dimension) {
+        if (tiling.outputShape[dimension] > 1) {
+            return false;
+        }
+    }
+    for (uint32_t dimension = crossAxis + 1;
+         dimension < tiling.periodAxis;
+         ++dimension) {
+        if (tiling.outputShape[dimension] <= 1) {
+            continue;
+        }
+        const uint64_t reusedStride = reuseSelf
+            ? tiling.selfStride[dimension]
+            : tiling.otherStride[dimension];
+        if (reusedStride != 0) {
+            return false;
+        }
+    }
+
+    const uint64_t outerCount = tiling.outputShape[crossAxis];
+    if (outerCount < blockDim || tiling.rowCount % outerCount != 0) {
+        return false;
+    }
+    const uint64_t rowsPerOuter = tiling.rowCount / outerCount;
+    if (rowsPerOuter != tiling.periodRows) {
+        return false;
+    }
+
+    // Match the proven 30 x 100 proxy in element space. Expressing this in
+    // bytes would accidentally require the INT32 12 KiB threshold from a
+    // BF16/INT8 period that is semantically identical but physically smaller.
+    constexpr uint64_t MINIMUM_PERIOD_ELEMENTS = 3000;
+    if (tiling.periodRows * tiling.runElements < MINIMUM_PERIOD_ELEMENTS) {
+        return false;
+    }
+
+    const uint64_t baselineChangingBlocks =
+        outerCount * tiling.periodRows;
+    const uint64_t removedChangingBlocks =
+        (outerCount - 1) * tiling.periodRows;
+    const uint64_t addedReusedBlocks = outerCount;
+    return removedChangingBlocks > addedReusedBlocks &&
+        removedChangingBlocks - addedReusedBlocks >=
+            baselineChangingBlocks / 4;
+}
+
 
 uint32_t ChooseInt32ReusedRowBatchRows(const BroadcastTiling &tiling,
     uint32_t blockDim, uint64_t ubBytes)
@@ -2507,8 +2604,11 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
                 BroadcastKey::INNER_RUN_REUSED_OTHER_COMPACT_GATHER) ||
             plan.tilingKey == KeyValue(
                 BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_GATHER);
-        if (hasCrossOuterBaseKey && ShouldUseCrossOuterReuse(
-                tiling, layout.dataType, plan.blockDim)) {
+        if (hasCrossOuterBaseKey &&
+            (ShouldUseCrossOuterReuse(
+                 tiling, layout.dataType, plan.blockDim) ||
+             ShouldUseNarrowCompactCrossOuterReuse(
+                 tiling, layout.dataType, plan.blockDim))) {
             plan.tilingKey = tiling.selfRowStep == 0
                 ? KeyValue(BroadcastKey::INNER_RUN_REUSED_SELF_CROSS_OUTER)
                 : KeyValue(BroadcastKey::INNER_RUN_REUSED_OTHER_CROSS_OUTER);

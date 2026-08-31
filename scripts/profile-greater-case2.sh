@@ -574,11 +574,15 @@ elif [[ "${profile_suite}" == "narrow-dtype-atlas" ]]; then
     "bf16-scalar|scalar-2024x3000|bfloat16"
     "bf16-reuse-other|middle-axis-2024x30x100|bfloat16"
     "bf16-reuse-self|reverse-middle-axis-2024x30x100|bfloat16"
+    "bf16-cross-outer-self|int32-single-period-cross-outer-self-2024x30x100|bfloat16"
+    "bf16-cross-outer-other|int32-single-period-cross-outer-other-2024x30x100|bfloat16"
     "int8-dense|same-2024x3000|int8"
     "int8-row-repeat|row-2024x3000|int8"
     "int8-scalar|scalar-2024x3000|int8"
     "int8-reuse-other|middle-axis-2024x30x100|int8"
     "int8-reuse-self|reverse-middle-axis-2024x30x100|int8"
+    "int8-cross-outer-self|int32-single-period-cross-outer-self-2024x30x100|int8"
+    "int8-cross-outer-other|int32-single-period-cross-outer-other-2024x30x100|int8"
   )
 elif [[ "${profile_suite}" == "int32-row-batch" ]]; then
   # The first pair remains key 9 in both builds; feature ON changes only the

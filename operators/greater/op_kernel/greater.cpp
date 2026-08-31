@@ -2276,6 +2276,25 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
             plan.selfGuardElements = computeAlignment - 1U;
         }
     }
+    if constexpr (
+        Policy::IS_CROSS_OUTER_REUSE &&
+        (AscendC::IsSameType<T, bfloat16_t>::value ||
+         AscendC::IsSameType<T, int8_t>::value)) {
+        // Narrow cross-outer is admitted only from a compact-gather base key.
+        // Reserve exactly one accepted eight-row compute group rather than a
+        // complete row-pitched period. The changing queue/output still own
+        // batchRows slots through the existing resident NEED_CAST contract.
+        if (tiling.gatherIndexCount != 0) {
+            const uint32_t computeGroupRows = tiling.repeatElements == 0
+                ? 1
+                : static_cast<uint32_t>(tiling.repeatElements);
+            plan.computeElements = AlignUp(
+                computeGroupRows *
+                    static_cast<uint32_t>(tiling.runElements),
+                CompactComputeAlignmentElements<T, Policy>());
+            plan.materializedElements = plan.computeElements;
+        }
+    }
     if constexpr (ComparePolicy<T>::USE_EXACT_INT32_VECTOR && USE_INT32_UB_BROADCAST) {
         if (batchRows > 1 && !Policy::IS_COMPACT_GATHER) {
             plan.computeElements *= batchRows;
@@ -2378,6 +2397,7 @@ class Kernel {
     using Queues = QueueConfiguration<Policy::PIPELINE>;
     static constexpr bool USE_INPUT_MATERIALIZER =
         Policy::IS_COMPACT_GATHER ||
+        Policy::IS_CROSS_OUTER_REUSE ||
         (ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
          USE_INT32_UB_BROADCAST);
     static constexpr uint32_t OUTPUT_QUEUE_DEPTH =
@@ -2475,8 +2495,10 @@ public:
             ProcessCompactGatherInnerRun();
         } else if constexpr (Policy::IS_CROSS_OUTER_REUSE) {
             if constexpr (
-                ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
-                USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST) {
+                (ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+                 USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST) ||
+                AscendC::IsSameType<T, bfloat16_t>::value ||
+                AscendC::IsSameType<T, int8_t>::value) {
                 CrossOuterReusePlan crossOuterPlan{};
                 if (BuildCrossOuterReusePlan<Policy::SIDE>(
                         crossOuterPlan)) {
@@ -3205,18 +3227,31 @@ public:
         // exception exists only when one changing period is shared by enough
         // outer rows to occupy every AIV; broadening the 12000-byte threshold
         // to multi-period shapes regresses the resident executor.
-        const bool establishedSchedule =
-            uniquePeriodCount >= blockNum &&
-            minimumBatchBytes >= CROSS_OUTER_MIN_DMA_BYTES;
-        const bool singlePeriodSchedule =
-            uniquePeriodCount == 1 && outerCount >= blockNum &&
-            minimumBatchBytes >= CROSS_OUTER_SINGLE_PERIOD_MIN_DMA_BYTES;
-        if ((!establishedSchedule && !singlePeriodSchedule) ||
-            (fullBatchRows * tileElements) %
-                INT32_DIRECT_COUNT_ELEMENTS != 0 ||
-            (tailBatchRows * tileElements) %
-                INT32_DIRECT_COUNT_ELEMENTS != 0) {
-            return false;
+        if constexpr (
+            AscendC::IsSameType<T, bfloat16_t>::value ||
+            AscendC::IsSameType<T, int8_t>::value) {
+            constexpr uint64_t MINIMUM_PERIOD_ELEMENTS = 3000;
+            if (compactGatherIndexCount == 0 ||
+                innerRunMetadata.batchRows < innerRunMetadata.periodRows ||
+                uniquePeriodCount != 1 || outerCount < blockNum ||
+                minimumBatchRows * innerRunMetadata.runElements <
+                    MINIMUM_PERIOD_ELEMENTS) {
+                return false;
+            }
+        } else {
+            const bool establishedSchedule =
+                uniquePeriodCount >= blockNum &&
+                minimumBatchBytes >= CROSS_OUTER_MIN_DMA_BYTES;
+            const bool singlePeriodSchedule =
+                uniquePeriodCount == 1 && outerCount >= blockNum &&
+                minimumBatchBytes >= CROSS_OUTER_SINGLE_PERIOD_MIN_DMA_BYTES;
+            if ((!establishedSchedule && !singlePeriodSchedule) ||
+                (fullBatchRows * tileElements) %
+                    INT32_DIRECT_COUNT_ELEMENTS != 0 ||
+                (tailBatchRows * tileElements) %
+                    INT32_DIRECT_COUNT_ELEMENTS != 0) {
+                return false;
+            }
         }
 
         const uint64_t baselineChangingBlocks =
