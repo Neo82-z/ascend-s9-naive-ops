@@ -20,7 +20,7 @@ profile_protocol="greater-msprof-single-launch-v2"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--suite smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|materialized-period|cross-scalar-period]" \
+  echo "usage: $0 --case-dir PATH [--suite smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|narrow-cross-outer-multiperiod|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|materialized-period|cross-scalar-period]" \
     >&2
 }
 
@@ -69,7 +69,7 @@ if [[ -z "${expected_physical_soc}" ]]; then
   exit 2
 fi
 case "${profile_suite}" in
-  smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|materialized-period|cross-scalar-period) ;;
+  smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|narrow-cross-outer-multiperiod|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|materialized-period|cross-scalar-period) ;;
   *)
     usage
     exit 2
@@ -583,6 +583,15 @@ elif [[ "${profile_suite}" == "narrow-dtype-atlas" ]]; then
     "int8-reuse-self|reverse-middle-axis-2024x30x100|int8"
     "int8-cross-outer-self|int32-single-period-cross-outer-self-2024x30x100|int8"
     "int8-cross-outer-other|int32-single-period-cross-outer-other-2024x30x100|int8"
+  )
+elif [[ "${profile_suite}" == "narrow-cross-outer-multiperiod" ]]; then
+  # Hold total output work near the accepted single-period proxy while
+  # proving that one compact lookup can serve four changing GM period bases.
+  specs=(
+    "bf16-multiperiod-cross-outer-self|narrow-multiperiod-cross-outer-self-512x4x30x100|bfloat16"
+    "bf16-multiperiod-cross-outer-other|narrow-multiperiod-cross-outer-other-512x4x30x100|bfloat16"
+    "int8-multiperiod-cross-outer-self|narrow-multiperiod-cross-outer-self-512x4x30x100|int8"
+    "int8-multiperiod-cross-outer-other|narrow-multiperiod-cross-outer-other-512x4x30x100|int8"
   )
 elif [[ "${profile_suite}" == "int32-row-batch" ]]; then
   # The first pair remains key 9 in both builds; feature ON changes only the

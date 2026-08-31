@@ -442,6 +442,20 @@ LARGE_CASES = (
         (2024, 1, 1, 100),
         (torch.bfloat16, torch.int8),
     ),
+    # The lookup describes one 30 x 100 period and must remain valid when the
+    # shared changing operand supplies several adjacent period bases.
+    MatrixCase(
+        "narrow-compact-cross-outer-multiperiod-reuse-self",
+        (512, 1, 1, 100),
+        (1, 4, 30, 100),
+        (torch.bfloat16, torch.int8),
+    ),
+    MatrixCase(
+        "narrow-compact-cross-outer-multiperiod-reuse-other",
+        (1, 4, 30, 100),
+        (512, 1, 1, 100),
+        (torch.bfloat16, torch.int8),
+    ),
     MatrixCase(
         "int32-cross-period-resident-reuse-self-multisegment",
         (4, 1, 1, 13000),
