@@ -956,6 +956,17 @@ __aicore__ inline uint32_t CompactComputeAlignmentElements()
     return ComputeAlignmentElements<T>();
 }
 
+template <typename T>
+__aicore__ inline uint32_t CompactGatherRepeatElements()
+{
+    // Atlas A2/C220 vgather has 2-byte and 4-byte payload forms only.  INT8
+    // compact rows therefore gather adjacent byte pairs as uint16_t units.
+    constexpr uint32_t gatherUnitBytes = sizeof(T) < sizeof(uint16_t)
+        ? sizeof(uint16_t)
+        : sizeof(T);
+    return VECTOR_ALIGN_BYTES / gatherUnitBytes;
+}
+
 // MTE2 owner：唯一持有两侧 VECIN queue 和输入 GM。OperandSide 把左右
 // 对称路径折叠为同一个编译期实现，不在热循环增加运行时分支。
 template <typename T, uint32_t SelfQueueDepth, uint32_t OtherQueueDepth,
@@ -1491,25 +1502,43 @@ public:
         uint32_t phaseCount)
     {
         AscendC::LocalTensor<T> output = buffer.Get<T>();
+        constexpr uint32_t GATHER_UNIT_BYTES = sizeof(T) < sizeof(uint16_t)
+            ? sizeof(uint16_t)
+            : sizeof(T);
         constexpr uint32_t GATHER_REPEAT_ELEMENTS =
-            VECTOR_ALIGN_BYTES / static_cast<uint32_t>(sizeof(T));
+            VECTOR_ALIGN_BYTES / GATHER_UNIT_BYTES;
         const uint32_t totalRepeats =
-            computeElements / GATHER_REPEAT_ELEMENTS;
+            computeElements * static_cast<uint32_t>(sizeof(T)) /
+            GATHER_UNIT_BYTES / GATHER_REPEAT_ELEMENTS;
         uint32_t completedRepeats = 0;
         while (completedRepeats < totalRepeats) {
             const uint32_t remaining = totalRepeats - completedRepeats;
             const uint8_t repeats = static_cast<uint8_t>(
                 remaining < phaseCount ? remaining : phaseCount);
-            AscendC::Gather(
-                output[completedRepeats * GATHER_REPEAT_ELEMENTS],
-                row,
-                offsets,
-                0,
-                static_cast<uint64_t>(GATHER_REPEAT_ELEMENTS),
-                repeats,
-                static_cast<uint16_t>(
-                    GATHER_REPEAT_ELEMENTS * sizeof(T) /
-                    UB_ALIGN_BYTES));
+            if constexpr (sizeof(T) == sizeof(int8_t)) {
+                AscendC::Gather(
+                    output.template ReinterpretCast<uint16_t>()[
+                        completedRepeats * GATHER_REPEAT_ELEMENTS],
+                    row.template ReinterpretCast<uint16_t>(),
+                    offsets,
+                    0,
+                    static_cast<uint64_t>(GATHER_REPEAT_ELEMENTS),
+                    repeats,
+                    static_cast<uint16_t>(
+                        GATHER_REPEAT_ELEMENTS * sizeof(uint16_t) /
+                        UB_ALIGN_BYTES));
+            } else {
+                AscendC::Gather(
+                    output[completedRepeats * GATHER_REPEAT_ELEMENTS],
+                    row,
+                    offsets,
+                    0,
+                    static_cast<uint64_t>(GATHER_REPEAT_ELEMENTS),
+                    repeats,
+                    static_cast<uint16_t>(
+                        GATHER_REPEAT_ELEMENTS * sizeof(T) /
+                        UB_ALIGN_BYTES));
+            }
             completedRepeats += repeats;
         }
         return output;
@@ -1540,7 +1569,12 @@ public:
         runElements = static_cast<uint32_t>(tiling.runElements);
         reciprocalMultiplier = tiling.paddedRepeatElements;
         reciprocalShift = static_cast<uint32_t>(tiling.periodCount);
-        this->elementBytes = elementBytes;
+        if (elementBytes == sizeof(int8_t)) {
+            runElements /= sizeof(uint16_t);
+            this->elementBytes = sizeof(uint16_t);
+        } else {
+            this->elementBytes = elementBytes;
+        }
         // Cross-outer key27 also instantiates this owner. Established
         // row-pitched plans carry no lookup table, but TPipe still requires a
         // non-zero aligned allocation for the compile-time resource owner.
@@ -2677,7 +2711,7 @@ public:
             static_cast<uint32_t>(innerRunMetadata.runElements);
         const uint32_t lookupPhaseCount =
             compactGatherIndexCount /
-            (VECTOR_ALIGN_BYTES / static_cast<uint32_t>(sizeof(T)));
+            CompactGatherRepeatElements<T>();
         // Derive compact-only alignment state here so unrelated policies do
         // not carry another persistent Kernel member. For a power-of-two
         // alignment, gcd(rowLength, alignment) is the smaller of these values.
@@ -3235,7 +3269,7 @@ public:
             compactOffsets = gatherIndex.Offsets();
             compactLookupPhaseCount =
                 compactGatherIndexCount /
-                (VECTOR_ALIGN_BYTES / static_cast<uint32_t>(sizeof(T)));
+                CompactGatherRepeatElements<T>();
             const uint32_t rowPowerOfTwo =
                 validLength & (~validLength + 1U);
             const uint32_t rowAlignment =

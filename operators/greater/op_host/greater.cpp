@@ -1612,7 +1612,8 @@ bool ConfigureInt8CompactGather(const TargetInfo &target,
         tiling.selfMode != INNER_RUN_CONTIGUOUS ||
         tiling.otherMode != INNER_RUN_CONTIGUOUS ||
         tiling.runElements <= COMPACT_GATHER_REPEAT_ELEMENTS ||
-        tiling.runElements >= tiling.tileElements) {
+        tiling.runElements >= tiling.tileElements ||
+        tiling.runElements % 2U != 0) {
         return false;
     }
     const bool reuseSelf = tiling.selfRowStep == 0 &&
@@ -1631,14 +1632,22 @@ bool ConfigureInt8CompactGather(const TargetInfo &target,
             runElements, DATA_COPY_ALIGN_BYTES));
     const uint32_t computeAlignment =
         VECTOR_BYTES / static_cast<uint32_t>(sizeof(int8_t));
-    const uint32_t gatherIndexCount = static_cast<uint32_t>(AlignUp(
+    // C220 Gather supports only 2-byte and 4-byte payload elements.  Pair
+    // adjacent INT8 values into uint16_t gather units; the row is even-sized,
+    // so no pair crosses a logical row boundary.
+    constexpr uint32_t gatherUnitBytes = sizeof(uint16_t);
+    const uint32_t gatherRunElements = runElements / gatherUnitBytes;
+    const uint32_t gatherRepeatElements = VECTOR_BYTES / gatherUnitBytes;
+    const uint32_t computeBytes = static_cast<uint32_t>(AlignUp(
         static_cast<uint64_t>(computeGroupRows) * runElements,
         computeAlignment));
-    const uint32_t gatherRepeatCount = gatherIndexCount / computeAlignment;
-    const uint32_t legacyPhaseCount = runElements /
-        GreatestCommonDivisor(runElements, computeAlignment);
+    const uint32_t gatherIndexCount = computeBytes / gatherUnitBytes;
+    const uint32_t gatherRepeatCount =
+        gatherIndexCount / gatherRepeatElements;
+    const uint32_t legacyPhaseCount = gatherRunElements /
+        GreatestCommonDivisor(gatherRunElements, gatherRepeatElements);
     const uint32_t legacyGatherIndexCount =
-        legacyPhaseCount * computeAlignment;
+        legacyPhaseCount * gatherRepeatElements;
     if (computeGroupRows == 0 || legacyPhaseCount == 0 ||
         legacyPhaseCount > 255 || gatherRepeatCount == 0 ||
         gatherRepeatCount > 255) {
@@ -1647,7 +1656,7 @@ bool ConfigureInt8CompactGather(const TargetInfo &target,
 
     CompactGatherReciprocal reciprocal{};
     if (!FindExactCompactGatherReciprocal(
-            runElements, gatherIndexCount, reciprocal) ||
+            gatherRunElements, gatherIndexCount, reciprocal) ||
         EstimateInt8CompactGatherUbBytes(
             tiling, periodRows, legacyGatherIndexCount) >
             UsableTpipeUbBytes(target.ubBytes)) {
