@@ -427,6 +427,21 @@ LARGE_CASES = (
         (32, 1, 1, 1024),
         (torch.int32,),
     ),
+    # Narrow compact cross-outer keeps the one 30 x 100 changing period in UB
+    # while streaming all 2024 reused rows.  Both exact narrow lowerings and
+    # both Greater operand orders must preserve their established semantics.
+    MatrixCase(
+        "narrow-compact-cross-outer-reuse-self",
+        (2024, 1, 1, 100),
+        (1, 1, 30, 100),
+        (torch.bfloat16, torch.int8),
+    ),
+    MatrixCase(
+        "narrow-compact-cross-outer-reuse-other",
+        (1, 1, 30, 100),
+        (2024, 1, 1, 100),
+        (torch.bfloat16, torch.int8),
+    ),
     MatrixCase(
         "int32-cross-period-resident-reuse-self-multisegment",
         (4, 1, 1, 13000),
