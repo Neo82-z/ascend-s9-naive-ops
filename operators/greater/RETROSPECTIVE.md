@@ -26,7 +26,7 @@ kernel 时间。
 - 建议现在 **冻结 Greater 的泛化探针，转去其他算子寻找可迁移的低层结构**。
   Greater 只保留一个重启入口：先确认现行生产包中隐藏 Case2 的 physical key；
   只有它仍落在未被优化的 key9/key20 多 segment 区域，或出现可删除至少 10%
-  GM 字节/Vector 链的新方案，才重新投入。现行六路精确染色协议见
+  GM 字节/Vector 链的新方案，才重新投入。现行三位二进制 census 协议见
   [`current-physical-key-oj-probes`](notes/current-physical-key-oj-probes.md)。
 
 ## 证据口径
@@ -186,8 +186,8 @@ GM。把循环次序改为“period/cell 常驻，流过 outer rows”带来本�
 
 Case2 的旧路由证据非常干净：9A short 交集探针不命中，9B delay 使 Case2
 增加约 `19.9--22.4 us`，其他 Case 只在约 `2 us` 内变化。但这些探针发生在
-key20--30 出现之前；它们不能告诉我们当前包究竟进入 key9、20、21、22、23、
-25 还是 27。这是目前唯一会直接改变后续技术路线的可观测性缺口。
+key20--30 出现之前；它们不能告诉我们当前包究竟进入 key9、10、20、21、22、
+23、25 还是 27。这是目前唯一会直接改变后续技术路线的可观测性缺口。
 
 Case5 的 dtype 与 key 已通过逐层放大闭环：FP32 全路径命中，key9--11 和
 key14--19 不命中，key0/1 命中，最终 key0 单独命中。详情见
@@ -312,9 +312,10 @@ Greater，比继续在同一 key 上扫描参数更有机会产生结构收益�
    用诊断提交覆盖有效排行榜成绩。
 2. **主要精力转向下一算子**：优先选能迫使我们研究 PTO/ISA、predicate 或
    transport geometry 的算子，而不是另一个普通逐元素模板。
-3. **Greater 只保留一个窄任务**：设计一次现行 key20--30 的 Case2 physical-key
-   census。它必须一次回答“fallback key9/20、compact 21/22、resident 23/25、
-   cross-outer 27 各占多少”，否则不值得消耗 OJ。
+3. **Greater 只保留一个窄任务**：执行现行 Case2 physical-key census。它先用
+   A/B/C 三次提交区分 key9/20/21/22/23/25/27；`000` 时才追加已打好的 key10
+   fallback 包。census 只确认最终 executor family，不自动确认 key 内 fast leaf
+   的工作覆盖率。
 4. **满足重启门槛才回来**：
    - Case2 明确仍在 key9/key20 多 segment 主路径；或
    - 新设计能静态删除至少 10% mandatory bytes / exact chains，并在 B1 严格

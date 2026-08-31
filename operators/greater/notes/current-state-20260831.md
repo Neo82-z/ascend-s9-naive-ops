@@ -48,12 +48,13 @@
 
 旧探针确认隐藏 Case2 在当时属于 logical key9、INT32、reused-SELF、other
 contiguous 且 non-9A。该结论早于 key20--30 路由树，不能说明当前隐藏 Case2
-实际落在 key20、21、22、23、25、27，还是 fallback。`f525694` 的单次
+实际落在 key9、10、20、21、22、23、25、27 中的哪一个。`f525694` 的单次
 `429.299 -> 417.3185 us` 是正向观察，不再被视作 compact-gather 身份证明。
 
 当前唯一重要的 Case2 可观测性缺口，是现行生产包中的物理 key 身份。key22
 Level-0 和 key27 的大幅 B1 收益均已随后代包上过 OJ，但没有出现相称的 Case2
-降幅，说明隐藏覆盖未知且可能很小。
+降幅，说明隐藏覆盖未知且可能很小。physical key census 只确认最终 executor
+family，不自动确认该 key 内 fast leaf 的工作覆盖率。
 
 ## 已关闭方向
 

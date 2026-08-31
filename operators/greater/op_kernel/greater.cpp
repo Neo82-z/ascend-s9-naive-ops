@@ -7,8 +7,8 @@
 #ifndef CONFIG_INT32_UB_BROADCAST
 #define CONFIG_INT32_UB_BROADCAST 0
 #endif
-#ifndef CONFIG_INT32_ROUTE_PROBE_KEY
-#define CONFIG_INT32_ROUTE_PROBE_KEY 0
+#ifndef CONFIG_INT32_ROUTE_PROBE_MASK
+#define CONFIG_INT32_ROUTE_PROBE_MASK 0
 #endif
 namespace device {
 
@@ -23,29 +23,19 @@ constexpr uint32_t INNER_RUN_SCALAR = 0;
 constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
-constexpr uint64_t INT32_ROUTE_PROBE_KEY = CONFIG_INT32_ROUTE_PROBE_KEY;
+constexpr uint64_t INT32_ROUTE_PROBE_MASK = CONFIG_INT32_ROUTE_PROBE_MASK;
 static_assert(
-    INT32_ROUTE_PROBE_KEY == 0 ||
-    INT32_ROUTE_PROBE_KEY == 20 ||
-    INT32_ROUTE_PROBE_KEY == 21 ||
-    INT32_ROUTE_PROBE_KEY == 22 ||
-    INT32_ROUTE_PROBE_KEY == 23 ||
-    INT32_ROUTE_PROBE_KEY == 25 ||
-    INT32_ROUTE_PROBE_KEY == 27,
-    "unsupported INT32 route-probe key");
-// This is the same cycle-counter delay calibrated by the historical 9B probe:
-// on B4 it increased one matching Greater launch by about 18.6--21.2 us.  It
-// changes neither memory traffic nor output values and is compiled out when
-// the selector is zero.
-constexpr int64_t INT32_ROUTE_PROBE_CYCLES = 1000;
+    INT32_ROUTE_PROBE_MASK == 0 ||
+    INT32_ROUTE_PROBE_MASK == 1024 ||
+    INT32_ROUTE_PROBE_MASK == 144704000 ||
+    INT32_ROUTE_PROBE_MASK == 170917888 ||
+    INT32_ROUTE_PROBE_MASK == 180355072,
+    "unsupported INT32 route-probe mask");
 
-__aicore__ inline void DelayInt32RouteProbe()
-{
-    const int64_t begin = AscendC::GetSystemCycle();
-    while (AscendC::GetSystemCycle() - begin <
-           INT32_ROUTE_PROBE_CYCLES) {
-    }
-}
+template <BroadcastKey Key>
+constexpr bool ROUTE_PROBED =
+    (INT32_ROUTE_PROBE_MASK &
+     (1ULL << static_cast<uint64_t>(Key))) != 0;
 // dav-c220 binary repeat strides are encoded in 32-byte blocks with an
 // 8-bit field. A reused SELF row can therefore feed strided multi-row Max
 // directly while one padded row occupies at most 255 blocks. The following
@@ -4489,13 +4479,16 @@ __aicore__ inline void RunKey(
          USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST)) {
         Kernel<T, Policy> op;
         op.Init(self, other, output, tilingGm, tilingData);
-        if constexpr (
-            INT32_ROUTE_PROBE_KEY != 0 &&
-            static_cast<uint64_t>(Key) == INT32_ROUTE_PROBE_KEY &&
-            ComparePolicy<T>::USE_EXACT_INT32_VECTOR) {
-            DelayInt32RouteProbe();
-        }
         op.Run();
+        if constexpr (
+            ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+            ROUTE_PROBED<Key>) {
+            // Diagnostic only. Run the already-selected deterministic
+            // executor three times in total without changing Host routing,
+            // blockDim, partition, UB allocation, or queue ownership.
+            op.Run();
+            op.Run();
+        }
     }
 }
 

@@ -1,102 +1,141 @@
-# Greater hidden Case2: current physical-key OJ probes
+# Greater hidden Case2: binary physical-key census
 
-## Question and scope
+## The final route question
 
 The historical 9B OJ probe established this logical identity:
 
 - INT32;
-- logical key 9;
+- old logical key 9;
 - reused SELF;
 - changing OTHER is contiguous and has a nonzero row step;
 - outside the 9A short-run intersection.
 
-The production Host now partitions that old logical region into several
-physical executors.  Local route census proves that constructed shapes can
-reach some of them, but it does **not** identify the hidden Case2.  This round
-therefore changes no planner threshold, UB layout, transport, computation, or
-partitioning.  It only delays one exact physical key in each binary.
+The production Host subsequently split that semantic region into physical
+executors.  Local route census proves that constructed shapes can reach some
+of them, but it does not identify hidden Case2 under the current lowering.
+This census changes no Host route, tile, blockDim, partition, UB allocation,
+DMA, or computation.  It only repeats the already-selected deterministic
+executor two extra times in an exact INT32 specialization.
 
-## Six exact-selector packages
+Physical-key census confirms the final executor family.  It does **not**
+confirm the fraction of work that reaches a fast leaf inside that key; tail,
+segment-boundary, or resident-fallback work may still dominate after the key
+is known.
 
-| selector | physical key | meaning |
-|---:|---|---|
-| 20 | `INNER_RUN_REUSED_SELF_SINGLE_BUFFER` | nonresident row-pitched single buffer |
-| 21 | `INNER_RUN_REUSED_SELF_COMPACT_GATHER` | nonresident compact gather |
-| 22 | `INNER_RUN_REUSED_SELF_RESIDENT_GATHER` | resident compact gather |
-| 23 | `INNER_RUN_REUSED_SELF_RESIDENT_SINGLE_BUFFER` | resident row-pitched single buffer |
-| 25 | `INNER_RUN_REUSED_SELF_RESIDENT_PIPELINE` | resident row-pitched pipeline |
-| 27 | `INNER_RUN_REUSED_SELF_CROSS_OUTER` | cross-outer loop interchange |
+## Three primary packages
 
-Selector `0` is the unmodified production baseline.  A selector is a kernel
-compile definition, not a Host route override: the Host still chooses its
-normal key.  In `RunKey<Key, T>`, an exact INT32 specialization whose `Key`
-equals the selector waits for 1000 cycle-counter units immediately before its
-normal executor.  No GM address, queue, UB byte, or output value changes.
+Seven candidates receive distinct, nonzero three-bit codes:
 
-The delay is inherited from the historical 9B calibration.  On Ascend 910B4,
-one matching launch increased Task by about 18.58--21.24 us; the corresponding
-OJ hit increased Case2 by about 19.9--22.4 us.  That calibration is the reason
-not to invent a new amplification factor for this classification round.
+| physical key | Probe A | Probe B | Probe C | decoded bits |
+|---:|:---:|:---:|:---:|:---:|
+| 9  | hit | - | - | 100 |
+| 20 | - | hit | - | 010 |
+| 21 | hit | hit | - | 110 |
+| 22 | - | - | hit | 001 |
+| 23 | hit | - | hit | 101 |
+| 25 | - | hit | hit | 011 |
+| 27 | hit | hit | hit | 111 |
 
-## Build the packages
+The compile-time sets and decimal masks are:
 
-Run on the official-compatible B4 environment from a committed revision:
+```text
+A = {9, 21, 23, 27}   = 144704000
+B = {20, 21, 25, 27}  = 170917888
+C = {22, 23, 25, 27}  = 180355072
+```
+
+Each matching executor runs three times in total.  Repetition is not used as a
+linear cost model: later runs can see different L2 state.  Its only purpose is
+to make a yes/no route signal much larger than the observed 30--35 us OJ
+fast/slow-state movement.
+
+If one official Case is one Greater invocation, exactly one three-bit code is
+expected.  If a Case aggregates several invocations, several physical keys can
+produce a union of responses and binary decoding is no longer unique; inspect
+the official runner before treating such a pattern as one key.
+
+## Current key10 caveat and adaptive Probe D
+
+The current Host source can still return
+`INNER_RUN_REUSED_SELF_PIPELINE` (key 10) for a single-segment INT32 layout when
+period and per-core row counts satisfy the double-buffer pipeline gates.  The
+old non-9A identity alone does not prove this route impossible.
+
+To preserve the three-submission primary census while keeping `000`
+scientifically interpretable, the package builder also prepares:
+
+```text
+D = {10} = 1024
+```
+
+Do not submit D unless A/B/C produce `000`.  Then:
+
+- D hits: current hidden Case2 is key10;
+- D misses: the candidate set is incomplete, routing changed, the Case
+  aggregates calls in a way that defeated decoding, or executor repetition
+  was not effective.  Audit dispatch/observability before any performance
+  inference.
+
+## Re-entrancy and correctness gate
+
+`Kernel::Run()` uses per-call work iterators/cursors.  Its queue allocations
+are created once in `Init`, while each executor path must return every queued
+LocalTensor before `Run` returns.  Earlier FP32 route fingerprints successfully
+reused one initialized Kernel several times, but that evidence predates the
+new resident/pipeline/cross-outer INT32 executors.
+
+Therefore every nonzero mask must pass the full `--large` correctness matrix
+on the target build.  The clean submission packager enforces this before it
+emits a ZIP.  In particular the matrix covers INT32 long/multisegment,
+compact-gather, resident, pipeline-width, and cross-outer shapes.  A mismatch,
+queue hang, or timeout rejects the complete repeat-probe method; it must not be
+worked around with a narrower OJ-only package.
+
+## Build and identity
+
+Run on the official-compatible B4 environment from one committed revision:
 
 ```bash
 ./scripts/package-greater-route-probes.sh \
   --case-dir /path/to/official/case_910b \
   --commit HEAD \
   --expected-soc Ascend910B4 \
-  --destination /data/greater-route-probes
+  --destination /data/greater-route-probes \
+  --include-baseline
 ```
 
-This produces six upload archives named
-`greater-route-key<KEY>-<COMMIT>.zip`.  `ROUTE_PROBE_MATRIX.tsv`, each
-`PACKAGE_INFO.txt`, `CMakeCache.txt`, and `build-identity.txt` bind the exact
-commit and selector.  Add `--include-baseline` when a fresh no-probe package is
-needed in the same build session.  `--keys 20,21` can resume a deliberately
-smaller subset in a new destination.
+The default output contains baseline, A, B, C, and the held D package.
+`ROUTE_PROBE_MATRIX.tsv`, every `PACKAGE_INFO.txt`, `CMakeCache.txt`, and
+`build-identity.txt` bind the exact commit and decimal mask.  The matrix builder
+explicitly passes `--int32-tile-elements 0`: this selects the current automatic
+Host policy and exposes the validated 12160 candidate.  It avoids silently
+falling back to the older single-package default cap of 10752.
 
-The matrix builder explicitly passes `--int32-tile-elements 0`.  This is not a
-zero-sized tile: it selects the current automatic Host policy and exposes the
-validated 12160 candidate.  The older single-package script default of 10752
-must not silently change the route while this census is being performed.
-
-## OJ submission and interpretation
-
-Use the same source commit for all six packages.  Do not insert an optimization
-commit between them.  Prefer this order:
+Expected upload filenames are:
 
 ```text
-baseline, K20, K21, K22, baseline, K23, K25, K27, baseline
+greater-route-baseline-<commit>.zip
+greater-route-probe-a-<commit>.zip
+greater-route-probe-b-<commit>.zip
+greater-route-probe-c-<commit>.zip
+greater-route-fallback-key10-<commit>.zip
 ```
 
-The extra baselines are controls for the large OJ machine-state drift already
-observed in Cases 1--5.  When submission budget cannot support them, compare
-each probe with the closest available baseline and repeat only the apparent
-winner.
+## Submission and stop rule
 
-- A repeatable Case2 increase near 20 us, while unrelated cases follow the
-  adjacent baseline, is a strong hit.
-- Less than 6 us is a miss at the historical amplification level.
-- A 6--12 us increase is ambiguous and must be repeated; do not optimize from
-  it.
-- A much larger increase can mean multiple matching Greater launches and is
-  still a hit, but it does not directly measure the executor's share of the
-  original 417 us.
+Submit a nearby baseline, then A/B/C without inserting an optimization commit.
+Because executor repetition should add a large fraction of Case2 rather than
+about 20 us, classify only conspicuous, repeatable slowdowns; do not attempt to
+estimate original executor cost from the magnitude.
 
-The selectors are mutually exclusive at build time, but the aggregate hidden
-Case2 may contain several Greater launches or shapes.  One strong hit identifies
-the tested physical key in Case2; several strong hits prove a mixture rather
-than invalidating the experiment.  A larger delay delta mainly indicates more
-matching launches, not that this executor owns the same fraction of the
-original 417 us.  If all six are repeatable misses, the evidence supports a
-current fallback outside these new specializations, most plausibly key 9 or
-the older reused-SELF pipeline key 10.  Only then should a second, two-package
-K9/K10 split be built.
+After decoding:
 
-## Stop condition
+- key9 or key20: one targeted Greater engineering cycle is justified;
+- key21/22/23/25/27: allow at most one fast-leaf coverage probe, then freeze
+  generic Greater route exploration;
+- key10 after `000` + D: treat as the older pipeline family and inspect its
+  admission/coverage once;
+- `000` + D miss or inconsistent bits: repair observability, not performance.
 
-These archives are attribution probes, not candidate scores.  Never merge a
-nonzero selector into a production submission.  After the route is identified,
-return the selector to zero and optimize only the winning executor family.
+All nonzero masks are diagnostic only.  Production submissions must use mask
+zero, where the repeat branch is removed at compile time.

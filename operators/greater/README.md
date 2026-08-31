@@ -12,7 +12,7 @@ y = x1 > x2
 > [`notes/current-state-20260831.md`](notes/current-state-20260831.md)。
 > 从最初 naive 实现到当前生产版本的完整跑分、优化归因、失败实验和继续/暂停
 > 决策见 [`RETROSPECTIVE.md`](RETROSPECTIVE.md)。隐藏 Case2 当前 physical key
-> 的六路 OJ 染色与批量打包流程见
+> 的三位二进制 OJ census 与批量打包流程见
 > [`notes/current-physical-key-oj-probes.md`](notes/current-physical-key-oj-probes.md)。
 
 首个 v0 的验收顺序：
