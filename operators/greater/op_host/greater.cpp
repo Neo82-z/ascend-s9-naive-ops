@@ -1513,8 +1513,7 @@ bool ConfigureBf16CompactGather(const TargetInfo &target,
         tiling.otherRowStep == tiling.runElements;
     const bool reuseOther = tiling.otherRowStep == 0 &&
         tiling.selfRowStep == tiling.runElements;
-    if (reuseSelf == reuseOther ||
-        !HasAdjacentPeriodReuse(tiling, reuseSelf)) {
+    if (reuseSelf == reuseOther) {
         return false;
     }
 
