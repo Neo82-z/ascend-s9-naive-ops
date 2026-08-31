@@ -4350,6 +4350,8 @@ __aicore__ inline void RunKey(
          USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST) ||
         (Policy::IS_COMPACT_GATHER &&
          AscendC::IsSameType<T, bfloat16_t>::value) ||
+        (Policy::IS_COMPACT_GATHER &&
+         AscendC::IsSameType<T, int8_t>::value) ||
         (Policy::IS_RESIDENT_REUSE &&
          !Policy::IS_COMPACT_GATHER &&
          ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
