@@ -26,7 +26,8 @@ kernel 时间。
 - 建议现在 **冻结 Greater 的泛化探针，转去其他算子寻找可迁移的低层结构**。
   Greater 只保留一个重启入口：先确认现行生产包中隐藏 Case2 的 physical key；
   只有它仍落在未被优化的 key9/key20 多 segment 区域，或出现可删除至少 10%
-  GM 字节/Vector 链的新方案，才重新投入。
+  GM 字节/Vector 链的新方案，才重新投入。现行六路精确染色协议见
+  [`current-physical-key-oj-probes`](notes/current-physical-key-oj-probes.md)。
 
 ## 证据口径
 

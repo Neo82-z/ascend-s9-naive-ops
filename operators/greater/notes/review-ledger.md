@@ -1120,6 +1120,17 @@ short leaf，而不是 key9/reused-self 总方向错误。到此终止 key9 的 
 验证 `a > b <=> max(a, b) != b` 的单 EQ mask lowering，以极值、跨符号、相等值
 和随机 INT32 正确性为前置门槛；没有公开 B4 Vector/Task 收益就不得提交 OJ。
 
+后续 Host 已把旧 logical key9 的 reused-self 区域细分为 physical key
+20/21/22/23/25/27，但旧 9B 阳性不能自动证明隐藏 Case2 当前进入其中哪一个。
+本轮因此恢复同一 1000 cycle-counter-unit route delay，但只允许一个编译期 physical
+key selector；六个包分别选择 20、21、22、23、25、27，Host route、UB、DMA、
+compute 和输出完全不变。selector 0 为编译期移除探针的基线。CMake、build
+identity、PACKAGE_INFO 和批量打包矩阵全部绑定 selector，且批量脚本显式传入
+`--int32-tile-elements 0`，避免旧打包默认 10752 改变当前 12160-capable auto
+planner 的路由。六路均稳定阴性后才允许追加 key9/key10 二分；任一路阳性后停止
+染色，回到 selector 0 并只优化命中的 executor。完整协议见
+`current-physical-key-oj-probes.md`，当前尚无 OJ 结果。
+
 ## 回退实验、异常与猜想
 
 - v6 曾因提交包内嵌旧 kernel/source 而产生无法归因的结果；数字保留在
