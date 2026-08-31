@@ -1816,8 +1816,8 @@ bool ShouldUseNarrowCompactCrossOuterReuse(
     // period is physically packed and that its modulo lookup fits in UB. The
     // cross-outer executor can therefore interchange the outer and period
     // loops without introducing a new transport or index representation.
-    // Keep this first narrow specialization to exactly one shared period so
-    // the generic row-pitched fallback remains completely unchanged.
+    // Every changing period has the same row geometry and reuses the same
+    // compact lookup, so multiple periods differ only in their GM base.
     if ((dataType != ge::DT_BF16 && dataType != ge::DT_INT8) ||
         blockDim == 0 || tiling.gatherIndexCount == 0 ||
         tiling.segmentCount != 1 || tiling.periodRows == 0 ||
@@ -1884,9 +1884,10 @@ bool ShouldUseNarrowCompactCrossOuterReuse(
         return false;
     }
     const uint64_t rowsPerOuter = tiling.rowCount / outerCount;
-    if (rowsPerOuter != tiling.periodRows) {
+    if (rowsPerOuter % tiling.periodRows != 0) {
         return false;
     }
+    const uint64_t uniquePeriodCount = rowsPerOuter / tiling.periodRows;
 
     // Match the proven 30 x 100 proxy in element space. Expressing this in
     // bytes would accidentally require the INT32 12 KiB threshold from a
@@ -1897,10 +1898,10 @@ bool ShouldUseNarrowCompactCrossOuterReuse(
     }
 
     const uint64_t baselineChangingBlocks =
-        outerCount * tiling.periodRows;
+        uniquePeriodCount * outerCount * tiling.periodRows;
     const uint64_t removedChangingBlocks =
-        (outerCount - 1) * tiling.periodRows;
-    const uint64_t addedReusedBlocks = outerCount;
+        uniquePeriodCount * (outerCount - 1) * tiling.periodRows;
+    const uint64_t addedReusedBlocks = uniquePeriodCount * outerCount;
     return removedChangingBlocks > addedReusedBlocks &&
         removedChangingBlocks - addedReusedBlocks >=
             baselineChangingBlocks / 4;

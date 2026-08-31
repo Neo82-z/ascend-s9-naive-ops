@@ -3223,17 +3223,17 @@ public:
             minimumBatchRows * innerRunMetadata.runElements * sizeof(T);
         const uint64_t blockNum =
             static_cast<uint64_t>(AscendC::GetBlockNum());
-        // Preserve the established multi-period admission contract. The
-        // exception exists only when one changing period is shared by enough
-        // outer rows to occupy every AIV; broadening the 12000-byte threshold
-        // to multi-period shapes regresses the resident executor.
+        // Preserve the established INT32 multi-period admission contract.
+        // Narrow compact periods may reuse one lookup across multiple GM
+        // bases, provided every period has enough outer rows to occupy all
+        // AIVs without falling back to the resident row schedule.
         if constexpr (
             AscendC::IsSameType<T, bfloat16_t>::value ||
             AscendC::IsSameType<T, int8_t>::value) {
             constexpr uint64_t MINIMUM_PERIOD_ELEMENTS = 3000;
             if (compactGatherIndexCount == 0 ||
                 innerRunMetadata.batchRows < innerRunMetadata.periodRows ||
-                uniquePeriodCount != 1 || outerCount < blockNum ||
+                outerCount < blockNum ||
                 innerRunMetadata.template RowStep<ChangingSide>() !=
                     innerRunMetadata.runElements ||
                 minimumBatchRows * innerRunMetadata.runElements <
@@ -3294,15 +3294,16 @@ public:
         constexpr bool IS_NARROW_COMPACT_CROSS_OUTER =
             AscendC::IsSameType<T, bfloat16_t>::value ||
             AscendC::IsSameType<T, int8_t>::value;
-        const bool useCompactSinglePeriod =
-            plan.uniquePeriodCount == 1 && compactGatherIndexCount != 0 &&
-            changingRowStep == static_cast<uint64_t>(validLength);
+        const bool useCompactPeriod = compactGatherIndexCount != 0 &&
+            changingRowStep == static_cast<uint64_t>(validLength) &&
+            (IS_NARROW_COMPACT_CROSS_OUTER ||
+                plan.uniquePeriodCount == 1);
 
         AscendC::LocalTensor<uint32_t> compactOffsets;
         uint32_t compactLookupPhaseCount = 0;
         uint32_t compactComputeGroupRows = 1;
         uint32_t compactPatternElements = 0;
-        if (useCompactSinglePeriod) {
+        if (useCompactPeriod) {
             gatherIndex.Prepare(
                 materializer.ScratchInt32(),
                 materializer.ScratchElements());
@@ -3389,7 +3390,7 @@ public:
                                 completedRows * changingRowStep,
                             currentRows,
                             validLength);
-                } else if (useCompactSinglePeriod) {
+                } else if (useCompactPeriod) {
                     changingProduced = inputTransport.template
                         AllocCompactRows<ChangingSide>(
                             periodChangingBase +
@@ -3443,7 +3444,7 @@ public:
                             currentRows,
                             validLength,
                             compactComputeGroupRows);
-                    } else if (useCompactSinglePeriod) {
+                    } else if (useCompactPeriod) {
                         AscendC::LocalTensor<T> materializedReused =
                             materializer.GatherRows(
                                 reusedLocal,
@@ -3495,7 +3496,7 @@ public:
                     if constexpr (IS_NARROW_COMPACT_CROSS_OUTER) {
                         outputTransport.Copy(
                             outputOffset, currentRows * validLength);
-                    } else if (useCompactSinglePeriod) {
+                    } else if (useCompactPeriod) {
                         outputTransport.Copy(
                             outputOffset, currentRows * validLength);
                     } else {
