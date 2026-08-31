@@ -9,9 +9,15 @@ The reusable data is in
 The invalid v6 package is intentionally excluded because its embedded Host and
 Device sources did not match the intended implementation.
 
+> 2026-08-31 update: the CSV now also contains the late production submissions
+> through the three identical-`ca3691b` samples.  Their fast/slow runtime-state
+> separation and the full end-to-end interpretation are summarized in
+> [`../RETROSPECTIVE.md`](../RETROSPECTIVE.md).  The sections below retain their
+> original purpose: controlled hidden dtype/key identity, especially Case5.
+
 ## Stable Case5 fingerprint
 
-From the first complete v2 submission to the current UB-Broadcast candidate:
+From the first complete v2 submission to the audited UB-Broadcast checkpoint:
 
 - Case2 changes from `151168.4105 us` to `429.299 us` (`-99.716%`);
 - Case5 changes from `196.154 us` to `195.664 us` (`-0.250%`).

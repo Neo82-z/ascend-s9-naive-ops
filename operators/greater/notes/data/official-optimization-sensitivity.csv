@@ -16,3 +16,11 @@ fp32-inner-run-family,49d7000,repeat only FP32 key9-11 executors four times,5.62
 fp32-period-family,f88be6e,repeat only FP32 key14-19 executors four times,3.7800,433.0185,55.6910,74.0315,192.7440,759.2650,diagnostic OJ result; Case5 does not respond so key14-19 are excluded
 fp32-dense-family,98ce8d1,repeat only FP32 key0-1 executors four times,4.1800,424.0785,55.0110,74.9315,288.3660,846.5670,diagnostic OJ result; Case5 responds by 47.38 percent so FP32 dense key0-1 is confirmed
 fp32-key0,4bc1a9d,repeat only FP32 key0 CONTIGUOUS executor four times,3.7705,428.4190,54.1810,75.0420,308.2260,869.6385,diagnostic OJ result; Case5 responds by 57.53 percent so FP32 key0 is confirmed and key1 is excluded
+compact-reciprocal,f525694,compact gather with chunked reciprocal index generation,4.0700,417.3185,56.9810,74.3110,198.6740,751.3545,production OJ observation; positive but smaller than later same-commit runtime state separation
+int8-fused,39281e1,fused exact non-scalar INT8 SubReluCast on top of INT32 physical changes,5.5240,430.8400,49.5040,80.7800,206.9200,773.5680,production OJ observation in probable slow runtime state; cannot attribute total delta to source
+bf16-compact,5458e89,enable BF16 compact period executor,5.8480,427.5320,49.0600,80.1720,206.7880,769.4000,production OJ observation in probable slow runtime state
+int8-compact,ba687d2,gather INT8 compact rows as uint16 pairs,4.1300,416.2700,46.1100,75.7100,197.5600,739.7800,production OJ observation in fast runtime state; not an isolated commit attribution
+narrow-cross-outer,0f68522,compile narrow BF16 and INT8 cross-outer route as compact only,5.7680,428.6720,49.4800,80.2000,208.3560,772.4760,production OJ observation in probable slow runtime state
+narrow-multiperiod-fast1,ca3691b,extend narrow cross-outer across shared periods,3.6700,413.2700,46.0300,74.6400,196.9600,734.5700,exact same package fast-state sample 1
+narrow-multiperiod-slow,ca3691b,extend narrow cross-outer across shared periods,5.5080,427.9320,49.8520,80.3480,206.6280,770.2680,exact same package slow-state sample
+narrow-multiperiod-fast2,ca3691b,extend narrow cross-outer across shared periods,4.1000,414.7500,45.7300,76.6100,196.4300,737.6200,exact same package fast-state sample 2 and latest recorded score

@@ -10,6 +10,8 @@ y = x1 > x2
 > v0/早期实验说明保留为设计背景。最新生产能力、OJ 波动结论、已关闭方向和
 > 唯一未闭环的隐藏 Case2 物理 key 归因见
 > [`notes/current-state-20260831.md`](notes/current-state-20260831.md)。
+> 从最初 naive 实现到当前生产版本的完整跑分、优化归因、失败实验和继续/暂停
+> 决策见 [`RETROSPECTIVE.md`](RETROSPECTIVE.md)。
 
 首个 v0 的验收顺序：
 
