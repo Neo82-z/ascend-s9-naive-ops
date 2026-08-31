@@ -1,0 +1,121 @@
+Preset CMake variables:
+
+  ASCEND_COMPUTE_UNIT:STRING="ascend910b"
+  ASCEND_S9_METADATA_ONLY:BOOL="FALSE"
+  vendor_name:STRING="customize"
+
+-- The C compiler identification is GNU 12.3.1
+-- The CXX compiler identification is GNU 12.3.1
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- set package config: ENABLE_SOURCE_PACKAGE;True;ENABLE_BINARY_PACKAGE;True;INSTALL_PATH;/data/codex/ascend-s9-four-ops-oj/build/transpose-910b-final2
+-- Opbuild generating sources
+-- Opbuild generating sources - done
+INFO target name: transpose_opapi
+INFO target name: transpose_opproto
+INFO target name: transpose_optiling
+INFO target name: transpose_kernels
+-- Configuring done (2.7s)
+-- Generating done (0.0s)
+-- Build files have been written to: /data/codex/ascend-s9-four-ops-oj/build/transpose-910b-final2
+[ 50%] Building CXX object operators/transpose/op_host/CMakeFiles/transpose_optiling.dir/transpose.cpp.o
+[ 50%] Generating ../../../autogen/copy_kernel_src.timestamp
+[ 50%] Built target transpose_kernels_copy_kernel_srcs
+[ 75%] Generating transpose_kernels/tbe/op_info_cfg/ai_core/ascend910b/aic-ascend910b-ops-info.json
+
+
+==============check valid for ops info start==============
+==============check valid for ops info end================
+
+
+Compile op info cfg successfully.
+[ 75%] Built target transpose_kernels_ops_info_gen_ascend910b
+[ 75%] Built target transpose_optiling
+[100%] Linking CXX shared library libcust_opmaster_rt2.0.so
+[100%] Built target customize_ascendc_transpose_optiling
+[ascend910b] Generating Transpose_82c5fb48660ec733f346aa487d2c9dd5 ...
+[ascend910b] Generating Transpose_2a6e8f463c2bb15f3a0f74ffaee1eace ...
+[ascend910b] Generating Transpose_a1152f0509c8ce8bec17bc0363b0e222 ...
+[ascend910b] Generating Transpose_2c10c73b2ae357279969ee701a993921 ...
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating Transpose_2a6e8f463c2bb15f3a0f74ffaee1eace Done
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating Transpose_82c5fb48660ec733f346aa487d2c9dd5 Done
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating Transpose_2c10c73b2ae357279969ee701a993921 Done
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating Transpose_a1152f0509c8ce8bec17bc0363b0e222 Done
+[100%] Built target Transpose_ascend910b
+[100%] Built target transpose_kernels_ascendc_bin_ascend910b_gen_ops_config
+[100%] Built target binary
+[ 54%] Built target transpose_kernels_copy_kernel_srcs
+[ 54%] Generating transpose_kernels/tbe/op_info_cfg/ai_core/npu_supported_ops.json
+[ 54%] Generating scripts/install.sh, scripts/upgrade.sh, scripts/uninstall.sh
+[ 54%] Building CXX object operators/transpose/op_host/CMakeFiles/transpose_opproto.dir/transpose.cpp.o
+[ 54%] Building CXX object operators/transpose/op_host/CMakeFiles/transpose_opapi.dir/__/__/__/autogen/aclnn_transpose.cpp.o
+[ 54%] Building CXX object operators/transpose/op_host/CMakeFiles/transpose_opproto.dir/__/__/__/autogen/op_proto.cc.o
+[ 54%] Built target optiling_compat
+[ 63%] Built target transpose_optiling
+[ 63%] Built target gen_version_info
+/data/codex/ascend-s9-four-ops-oj/build/transpose-910b-final2/autogen /data/codex/ascend-s9-four-ops-oj/build/transpose-910b-final2/operators/transpose/op_kernel/transpose_kernels/tbe/op_info_cfg/ai_core
+[INFO] Succeeded generated /data/codex/ascend-s9-four-ops-oj/build/transpose-910b-final2/operators/transpose/op_kernel/transpose_kernels/tbe/op_info_cfg/ai_core/npu_supported_ops.json
+[ 81%] Built target customize_ascendc_transpose_optiling
+[ 81%] Built target transpose_kernels_ops_info_gen_ascend910b
+[ 81%] Built target modify_vendor
+[ 81%] Built target customize_npu_supported_ops
+[ 81%] Built target transpose_opapi
+[ 90%] Linking CXX shared library libcust_opapi.so
+[ 90%] Built target customize_ascendc_cust_opapi
+[ 90%] Built target transpose_opproto
+[100%] Linking CXX shared library libcust_opsproto_rt2.0.so
+[100%] Built target customize_ascendc_cust_op_proto
+Run CPack packaging tool...
+CPack: Create package using External
+CPack: Install projects
+CPack: - Run preinstall target for: ascend_s9_naive_ops
+CPack: - Install project: ascend_s9_naive_ops []
+CPack: Create package
+
+About to compress 2344 KB of data...
+Adding files to archive named "custom_opp_openEuler_aarch64.run"...
+./help.info
+./install.sh
+./packages/vendors/customize/framework/tensorflow/npu_supported_ops.json
+./packages/vendors/customize/op_api/include/aclnn_transpose.h
+./packages/vendors/customize/op_api/lib/libcust_opapi.so
+./packages/vendors/customize/op_impl/ai_core/tbe/config/ascend910b/aic-ascend910b-ops-info.json
+./packages/vendors/customize/op_impl/ai_core/tbe/customize_impl/dynamic/transpose.cpp
+./packages/vendors/customize/op_impl/ai_core/tbe/customize_impl/dynamic/transpose.py
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/transpose/Transpose_2a6e8f463c2bb15f3a0f74ffaee1eace.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/transpose/Transpose_2a6e8f463c2bb15f3a0f74ffaee1eace.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/transpose/Transpose_2c10c73b2ae357279969ee701a993921.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/transpose/Transpose_2c10c73b2ae357279969ee701a993921.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/transpose/Transpose_82c5fb48660ec733f346aa487d2c9dd5.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/transpose/Transpose_82c5fb48660ec733f346aa487d2c9dd5.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/transpose/Transpose_a1152f0509c8ce8bec17bc0363b0e222.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/transpose/Transpose_a1152f0509c8ce8bec17bc0363b0e222.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/config/ascend910b/binary_info_config.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/config/ascend910b/transpose.json
+./packages/vendors/customize/op_impl/ai_core/tbe/op_tiling/lib/linux/aarch64/libcust_opmaster_rt2.0.so
+./packages/vendors/customize/op_impl/ai_core/tbe/op_tiling/liboptiling.so
+./packages/vendors/customize/op_proto/inc/op_proto.h
+./packages/vendors/customize/op_proto/lib/linux/aarch64/libcust_opsproto_rt2.0.so
+./packages/vendors/customize/version.info
+./uninstall.sh
+./upgrade.sh
+CRC: 360477850
+SHA256: e389fe51ae6b4fb0c967fb4e0250aac573ce2fcde3eaebd0a1fbb468bf50d79a
+Skipping md5sum at user request
+
+Self-extractable archive "custom_opp_openEuler_aarch64.run" successfully created.
+Copy /data/codex/ascend-s9-four-ops-oj/build/transpose-910b-final2/_CPack_Packages/Linux/External/custom_opp_openEuler_aarch64.run/custom_opp_openEuler_aarch64.run to /data/codex/ascend-s9-four-ops-oj/build/transpose-910b-final2/
+CPack: - package: /data/codex/ascend-s9-four-ops-oj/build/transpose-910b-final2/custom_opp_openEuler_aarch64.run.json generated.
+CPack: - package: /data/codex/ascend-s9-four-ops-oj/build/transpose-910b-final2/custom_opp_openEuler_aarch64.run generated.

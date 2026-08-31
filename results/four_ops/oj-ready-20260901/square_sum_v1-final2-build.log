@@ -1,0 +1,116 @@
+Preset CMake variables:
+
+  ASCEND_COMPUTE_UNIT:STRING="ascend910b"
+  ASCEND_S9_METADATA_ONLY:BOOL="FALSE"
+  vendor_name:STRING="customize"
+
+-- The C compiler identification is GNU 12.3.1
+-- The CXX compiler identification is GNU 12.3.1
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- set package config: ENABLE_SOURCE_PACKAGE;True;ENABLE_BINARY_PACKAGE;True;INSTALL_PATH;/data/codex/ascend-s9-four-ops-oj/build/square_sum_v1-910b-final2
+-- Opbuild generating sources
+-- Opbuild generating sources - done
+INFO target name: square_sum_v1_opapi
+INFO target name: square_sum_v1_opproto
+INFO target name: square_sum_v1_optiling
+INFO target name: square_sum_v1_kernels
+-- Configuring done (3.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: /data/codex/ascend-s9-four-ops-oj/build/square_sum_v1-910b-final2
+[ 50%] Building CXX object operators/square_sum_v1/op_host/CMakeFiles/square_sum_v1_optiling.dir/square_sum_v1.cpp.o
+[ 50%] Generating ../../../autogen/copy_kernel_src.timestamp
+[ 50%] Built target square_sum_v1_kernels_copy_kernel_srcs
+[ 75%] Generating square_sum_v1_kernels/tbe/op_info_cfg/ai_core/ascend910b/aic-ascend910b-ops-info.json
+
+
+==============check valid for ops info start==============
+==============check valid for ops info end================
+
+
+Compile op info cfg successfully.
+[ 75%] Built target square_sum_v1_kernels_ops_info_gen_ascend910b
+[ 75%] Built target square_sum_v1_optiling
+[100%] Linking CXX shared library libcust_opmaster_rt2.0.so
+[100%] Built target customize_ascendc_square_sum_v1_optiling
+[ascend910b] Generating SquareSumV1_ff416ff2ad861b204b5ab85104781d7b ...
+[ascend910b] Generating SquareSumV1_9ca75ce3074209f5f4b261e2af043acd ...
+[ascend910b] Generating SquareSumV1_0a26f9f99ba5a6a85352c383bcd95bbb ...
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating SquareSumV1_9ca75ce3074209f5f4b261e2af043acd Done
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating SquareSumV1_0a26f9f99ba5a6a85352c383bcd95bbb Done
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating SquareSumV1_ff416ff2ad861b204b5ab85104781d7b Done
+[100%] Built target SquareSumV1_ascend910b
+[100%] Built target square_sum_v1_kernels_ascendc_bin_ascend910b_gen_ops_config
+[100%] Built target binary
+[ 54%] Building CXX object operators/square_sum_v1/op_host/CMakeFiles/square_sum_v1_opapi.dir/__/__/__/autogen/aclnn_square_sum_v1.cpp.o
+[ 54%] Building CXX object operators/square_sum_v1/op_host/CMakeFiles/square_sum_v1_opproto.dir/square_sum_v1.cpp.o
+[ 54%] Generating square_sum_v1_kernels/tbe/op_info_cfg/ai_core/npu_supported_ops.json
+[ 54%] Generating scripts/install.sh, scripts/upgrade.sh, scripts/uninstall.sh
+[ 54%] Built target square_sum_v1_kernels_copy_kernel_srcs
+[ 54%] Building CXX object operators/square_sum_v1/op_host/CMakeFiles/square_sum_v1_opproto.dir/__/__/__/autogen/op_proto.cc.o
+[ 54%] Built target optiling_compat
+[ 63%] Built target square_sum_v1_optiling
+/data/codex/ascend-s9-four-ops-oj/build/square_sum_v1-910b-final2/autogen /data/codex/ascend-s9-four-ops-oj/build/square_sum_v1-910b-final2/operators/square_sum_v1/op_kernel/square_sum_v1_kernels/tbe/op_info_cfg/ai_core
+[ 63%] Built target gen_version_info
+[INFO] Succeeded generated /data/codex/ascend-s9-four-ops-oj/build/square_sum_v1-910b-final2/operators/square_sum_v1/op_kernel/square_sum_v1_kernels/tbe/op_info_cfg/ai_core/npu_supported_ops.json
+[ 81%] Built target square_sum_v1_kernels_ops_info_gen_ascend910b
+[ 81%] Built target customize_ascendc_square_sum_v1_optiling
+[ 81%] Built target modify_vendor
+[ 81%] Built target customize_npu_supported_ops
+[ 81%] Built target square_sum_v1_opapi
+[ 90%] Linking CXX shared library libcust_opapi.so
+[ 90%] Built target customize_ascendc_cust_opapi
+[ 90%] Built target square_sum_v1_opproto
+[100%] Linking CXX shared library libcust_opsproto_rt2.0.so
+[100%] Built target customize_ascendc_cust_op_proto
+Run CPack packaging tool...
+CPack: Create package using External
+CPack: Install projects
+CPack: - Run preinstall target for: ascend_s9_naive_ops
+CPack: - Install project: ascend_s9_naive_ops []
+CPack: Create package
+
+About to compress 2388 KB of data...
+Adding files to archive named "custom_opp_openEuler_aarch64.run"...
+./help.info
+./install.sh
+./packages/vendors/customize/framework/tensorflow/npu_supported_ops.json
+./packages/vendors/customize/op_api/include/aclnn_square_sum_v1.h
+./packages/vendors/customize/op_api/lib/libcust_opapi.so
+./packages/vendors/customize/op_impl/ai_core/tbe/config/ascend910b/aic-ascend910b-ops-info.json
+./packages/vendors/customize/op_impl/ai_core/tbe/customize_impl/dynamic/square_sum_v1.cpp
+./packages/vendors/customize/op_impl/ai_core/tbe/customize_impl/dynamic/square_sum_v1.py
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/square_sum_v1/SquareSumV1_0a26f9f99ba5a6a85352c383bcd95bbb.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/square_sum_v1/SquareSumV1_0a26f9f99ba5a6a85352c383bcd95bbb.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/square_sum_v1/SquareSumV1_9ca75ce3074209f5f4b261e2af043acd.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/square_sum_v1/SquareSumV1_9ca75ce3074209f5f4b261e2af043acd.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/square_sum_v1/SquareSumV1_ff416ff2ad861b204b5ab85104781d7b.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/square_sum_v1/SquareSumV1_ff416ff2ad861b204b5ab85104781d7b.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/config/ascend910b/binary_info_config.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/config/ascend910b/square_sum_v1.json
+./packages/vendors/customize/op_impl/ai_core/tbe/op_tiling/lib/linux/aarch64/libcust_opmaster_rt2.0.so
+./packages/vendors/customize/op_impl/ai_core/tbe/op_tiling/liboptiling.so
+./packages/vendors/customize/op_proto/inc/op_proto.h
+./packages/vendors/customize/op_proto/lib/linux/aarch64/libcust_opsproto_rt2.0.so
+./packages/vendors/customize/version.info
+./uninstall.sh
+./upgrade.sh
+CRC: 659865024
+SHA256: fe912dfcd78366f6f9bac02cbf7f3432e839256bbd3d129472956a1d14fa812f
+Skipping md5sum at user request
+
+Self-extractable archive "custom_opp_openEuler_aarch64.run" successfully created.
+Copy /data/codex/ascend-s9-four-ops-oj/build/square_sum_v1-910b-final2/_CPack_Packages/Linux/External/custom_opp_openEuler_aarch64.run/custom_opp_openEuler_aarch64.run to /data/codex/ascend-s9-four-ops-oj/build/square_sum_v1-910b-final2/
+CPack: - package: /data/codex/ascend-s9-four-ops-oj/build/square_sum_v1-910b-final2/custom_opp_openEuler_aarch64.run.json generated.
+CPack: - package: /data/codex/ascend-s9-four-ops-oj/build/square_sum_v1-910b-final2/custom_opp_openEuler_aarch64.run generated.

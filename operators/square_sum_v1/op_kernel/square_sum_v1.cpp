@@ -158,21 +158,41 @@ public:
         // This is deliberately a correctness fallback: non-reduced output
         // coordinates are decoded once, then reduced coordinates are decoded
         // for every input value. No fast path should inherit this Scalar cost.
-        for (uint64_t outputOffset = blockStart;
-             outputOffset < blockEnd;
-             ++outputOffset) {
-            const uint64_t baseInputOffset = DecodeOutputOffset(outputOffset);
-            float sum = 0.0f;
-            for (uint64_t reduceOffset = 0;
-                 reduceOffset < tiling_.reduceElements;
-                 ++reduceOffset) {
-                const uint64_t inputOffset =
-                    DecodeReductionOffset(baseInputOffset, reduceOffset);
-                const float value =
-                    ScalarToFp32(inputGm_.GetValue(inputOffset));
-                sum += value * value;
+        for (uint64_t tileStart = blockStart;
+             tileStart < blockEnd;
+             tileStart += tiling_.tileInnerElements) {
+            const uint32_t tileLength = MinU32(
+                blockEnd - tileStart, tiling_.tileInnerElements);
+            AscendC::LocalTensor<T> outputLocal =
+                outputQueue_.AllocTensor<T>();
+            for (uint32_t localOffset = 0;
+                 localOffset < tileLength;
+                 ++localOffset) {
+                const uint64_t outputOffset = tileStart + localOffset;
+                const uint64_t baseInputOffset = DecodeOutputOffset(outputOffset);
+                float sum = 0.0f;
+                for (uint64_t reduceOffset = 0;
+                     reduceOffset < tiling_.reduceElements;
+                     ++reduceOffset) {
+                    const uint64_t inputOffset =
+                        DecodeReductionOffset(baseInputOffset, reduceOffset);
+                    const float value =
+                        ScalarToFp32(inputGm_.GetValue(inputOffset));
+                    sum += value * value;
+                }
+                outputLocal.SetValue(localOffset, Fp32ToScalar<T>(sum));
             }
-            outputGm_.SetValue(outputOffset, Fp32ToScalar<T>(sum));
+            AscendC::PipeBarrier<PIPE_ALL>();
+            const AscendC::DataCopyExtParams copyParams{
+                1,
+                tileLength * static_cast<uint32_t>(sizeof(T)),
+                0,
+                0,
+                0,
+            };
+            AscendC::DataCopyPad(outputGm_[tileStart], outputLocal, copyParams);
+            AscendC::PipeBarrier<PIPE_ALL>();
+            outputQueue_.FreeTensor(outputLocal);
         }
     }
 

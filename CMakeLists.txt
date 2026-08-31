@@ -5,7 +5,7 @@ project(ascend_s9_naive_ops LANGUAGES C CXX)
 set(ASCEND_S9_OPERATOR "greater" CACHE STRING "Operator to configure")
 set_property(
   CACHE ASCEND_S9_OPERATOR
-  PROPERTY STRINGS greater square_sum_v1
+  PROPERTY STRINGS greater concat index_add transpose square_sum_v1
 )
 
 option(

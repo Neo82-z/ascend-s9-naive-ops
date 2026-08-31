@@ -1,0 +1,121 @@
+Preset CMake variables:
+
+  ASCEND_COMPUTE_UNIT:STRING="ascend910b"
+  ASCEND_S9_METADATA_ONLY:BOOL="FALSE"
+  vendor_name:STRING="customize"
+
+-- The C compiler identification is GNU 12.3.1
+-- The CXX compiler identification is GNU 12.3.1
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- set package config: ENABLE_SOURCE_PACKAGE;True;ENABLE_BINARY_PACKAGE;True;INSTALL_PATH;/data/codex/ascend-s9-four-ops-oj/build/concat-910b-final
+-- Opbuild generating sources
+-- Opbuild generating sources - done
+INFO target name: concat_opapi
+INFO target name: concat_opproto
+INFO target name: concat_optiling
+INFO target name: concat_kernels
+-- Configuring done (2.7s)
+-- Generating done (0.0s)
+-- Build files have been written to: /data/codex/ascend-s9-four-ops-oj/build/concat-910b-final
+[ 50%] Building CXX object operators/concat/op_host/CMakeFiles/concat_optiling.dir/concat.cpp.o
+[ 50%] Generating ../../../autogen/copy_kernel_src.timestamp
+[ 50%] Built target concat_kernels_copy_kernel_srcs
+[ 75%] Generating concat_kernels/tbe/op_info_cfg/ai_core/ascend910b/aic-ascend910b-ops-info.json
+
+
+==============check valid for ops info start==============
+==============check valid for ops info end================
+
+
+Compile op info cfg successfully.
+[ 75%] Built target concat_kernels_ops_info_gen_ascend910b
+[ 75%] Built target concat_optiling
+[100%] Linking CXX shared library libcust_opmaster_rt2.0.so
+[100%] Built target customize_ascendc_concat_optiling
+[ascend910b] Generating Concat_28583ff8552fce4533c801befbcc47fc ...
+[ascend910b] Generating Concat_af5ab1badb3ed86906ceadc80802f12c ...
+[ascend910b] Generating Concat_4edf663abafbb3b823d35614f1b9ce3d ...
+[ascend910b] Generating Concat_b32c17404d1dc881877b9fc3dd35a11f ...
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating Concat_28583ff8552fce4533c801befbcc47fc Done
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating Concat_b32c17404d1dc881877b9fc3dd35a11f Done
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating Concat_af5ab1badb3ed86906ceadc80802f12c Done
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating Concat_4edf663abafbb3b823d35614f1b9ce3d Done
+[100%] Built target Concat_ascend910b
+[100%] Built target concat_kernels_ascendc_bin_ascend910b_gen_ops_config
+[100%] Built target binary
+[ 18%] Generating scripts/install.sh, scripts/upgrade.sh, scripts/uninstall.sh
+[ 18%] Generating concat_kernels/tbe/op_info_cfg/ai_core/npu_supported_ops.json
+[ 27%] Building CXX object operators/concat/op_host/CMakeFiles/concat_opproto.dir/concat.cpp.o
+[ 36%] Built target concat_kernels_copy_kernel_srcs
+[ 54%] Building CXX object operators/concat/op_host/CMakeFiles/concat_opapi.dir/__/__/__/autogen/aclnn_concat.cpp.o
+[ 54%] Building CXX object operators/concat/op_host/CMakeFiles/concat_opproto.dir/__/__/__/autogen/op_proto.cc.o
+[ 63%] Built target concat_optiling
+[ 63%] Built target gen_version_info
+[ 63%] Built target optiling_compat
+/data/codex/ascend-s9-four-ops-oj/build/concat-910b-final/autogen /data/codex/ascend-s9-four-ops-oj/build/concat-910b-final/operators/concat/op_kernel/concat_kernels/tbe/op_info_cfg/ai_core
+[ 72%] Built target concat_kernels_ops_info_gen_ascend910b
+[ 72%] Built target modify_vendor
+[ 81%] Built target customize_ascendc_concat_optiling
+[INFO] Succeeded generated /data/codex/ascend-s9-four-ops-oj/build/concat-910b-final/operators/concat/op_kernel/concat_kernels/tbe/op_info_cfg/ai_core/npu_supported_ops.json
+[ 81%] Built target customize_npu_supported_ops
+[ 81%] Built target concat_opapi
+[ 90%] Linking CXX shared library libcust_opapi.so
+[ 90%] Built target customize_ascendc_cust_opapi
+[ 90%] Built target concat_opproto
+[100%] Linking CXX shared library libcust_opsproto_rt2.0.so
+[100%] Built target customize_ascendc_cust_op_proto
+Run CPack packaging tool...
+CPack: Create package using External
+CPack: Install projects
+CPack: - Run preinstall target for: ascend_s9_naive_ops
+CPack: - Install project: ascend_s9_naive_ops []
+CPack: Create package
+
+About to compress 2348 KB of data...
+Adding files to archive named "custom_opp_openEuler_aarch64.run"...
+./help.info
+./install.sh
+./packages/vendors/customize/framework/tensorflow/npu_supported_ops.json
+./packages/vendors/customize/op_api/include/aclnn_concat.h
+./packages/vendors/customize/op_api/lib/libcust_opapi.so
+./packages/vendors/customize/op_impl/ai_core/tbe/config/ascend910b/aic-ascend910b-ops-info.json
+./packages/vendors/customize/op_impl/ai_core/tbe/customize_impl/dynamic/concat.cpp
+./packages/vendors/customize/op_impl/ai_core/tbe/customize_impl/dynamic/concat.py
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/concat/Concat_28583ff8552fce4533c801befbcc47fc.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/concat/Concat_28583ff8552fce4533c801befbcc47fc.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/concat/Concat_4edf663abafbb3b823d35614f1b9ce3d.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/concat/Concat_4edf663abafbb3b823d35614f1b9ce3d.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/concat/Concat_af5ab1badb3ed86906ceadc80802f12c.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/concat/Concat_af5ab1badb3ed86906ceadc80802f12c.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/concat/Concat_b32c17404d1dc881877b9fc3dd35a11f.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/concat/Concat_b32c17404d1dc881877b9fc3dd35a11f.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/config/ascend910b/binary_info_config.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/config/ascend910b/concat.json
+./packages/vendors/customize/op_impl/ai_core/tbe/op_tiling/lib/linux/aarch64/libcust_opmaster_rt2.0.so
+./packages/vendors/customize/op_impl/ai_core/tbe/op_tiling/liboptiling.so
+./packages/vendors/customize/op_proto/inc/op_proto.h
+./packages/vendors/customize/op_proto/lib/linux/aarch64/libcust_opsproto_rt2.0.so
+./packages/vendors/customize/version.info
+./uninstall.sh
+./upgrade.sh
+CRC: 3554785698
+SHA256: ca91b08421dadc271860f9c851a4f5ea2c772a356dfa3da391907bb05cfabb6f
+Skipping md5sum at user request
+
+Self-extractable archive "custom_opp_openEuler_aarch64.run" successfully created.
+Copy /data/codex/ascend-s9-four-ops-oj/build/concat-910b-final/_CPack_Packages/Linux/External/custom_opp_openEuler_aarch64.run/custom_opp_openEuler_aarch64.run to /data/codex/ascend-s9-four-ops-oj/build/concat-910b-final/
+CPack: - package: /data/codex/ascend-s9-four-ops-oj/build/concat-910b-final/custom_opp_openEuler_aarch64.run.json generated.
+CPack: - package: /data/codex/ascend-s9-four-ops-oj/build/concat-910b-final/custom_opp_openEuler_aarch64.run generated.

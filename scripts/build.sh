@@ -5,7 +5,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 operator_name="${1:-greater}"
 
 case "${operator_name}" in
-  greater|square_sum_v1)
+  greater|concat|index_add|transpose|square_sum_v1)
     source_stem="${operator_name}"
     ;;
   *)

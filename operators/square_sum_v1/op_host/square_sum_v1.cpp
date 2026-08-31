@@ -62,6 +62,21 @@ uint64_t AlignUp(uint64_t value, uint64_t alignment)
     return (value + alignment - 1U) / alignment * alignment;
 }
 
+uint64_t Gcd(uint64_t lhs, uint64_t rhs)
+{
+    while (rhs != 0) {
+        const uint64_t remainder = lhs % rhs;
+        lhs = rhs;
+        rhs = remainder;
+    }
+    return lhs;
+}
+
+uint64_t Lcm(uint64_t lhs, uint64_t rhs)
+{
+    return lhs / Gcd(lhs, rhs) * rhs;
+}
+
 bool NormalizeAxes(
     const gert::RuntimeAttrs *attrs,
     uint32_t rank,
@@ -274,7 +289,12 @@ bool ConfigureTile(
     // GENERAL does not allocate these queues, but a non-zero ABI value keeps
     // Init deterministic for empty tensors and future shared helpers.
     if (key == SquareSumV1Key::GENERAL_AXES || tiling.outputElements == 0) {
-        tiling.tileInnerElements = 1;
+        // GENERAL is Scalar-heavy, but it still batches consecutive results
+        // in UB and lets MTE3 commit a whole output tile.  This avoids lossy
+        // cross-core scalar stores to GM while keeping its fallback simple.
+        tiling.tileInnerElements = key == SquareSumV1Key::GENERAL_AXES
+            ? TARGET_TILE_INNER_ELEMENTS
+            : 1;
         tiling.tileReduceElements = 1;
         tiling.tileRows = 1;
         return true;
@@ -373,12 +393,18 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     if (tiling.outputElements != 0) {
         const uint32_t hardwareAiv = std::max<uint32_t>(
             platform.GetCoreNumAiv(), FALLBACK_BLOCK_DIM);
-        const uint64_t workUnits = layout.key == SquareSumV1Key::LAST_AXIS_ROWS
-            ? CeilDiv(tiling.outputElements, tiling.tileRows)
-            : tiling.outputElements;
+        const uint32_t typeBytes = TypeSize(context->GetInputDesc(0)->GetDataType());
+        const uint64_t outputAlignmentElements = UB_ALIGN_BYTES / typeBytes;
+        const uint64_t ownershipGranularity =
+            layout.key == SquareSumV1Key::LAST_AXIS_ROWS
+            ? Lcm(outputAlignmentElements, tiling.tileRows)
+            : outputAlignmentElements;
+        const uint64_t workUnits = CeilDiv(
+            tiling.outputElements, ownershipGranularity);
         blockDim = static_cast<uint32_t>(
             std::min<uint64_t>(hardwareAiv, workUnits));
-        tiling.blockElements = CeilDiv(tiling.outputElements, blockDim);
+        tiling.blockElements = AlignUp(
+            CeilDiv(tiling.outputElements, blockDim), ownershipGranularity);
     }
 
     *context->GetTilingData<SquareSumV1Tiling>() = tiling;
