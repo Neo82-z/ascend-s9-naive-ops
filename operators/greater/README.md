@@ -6,6 +6,11 @@
 y = x1 > x2
 ```
 
+> 2026-08-31 状态：当前生产路由已经扩展到 key 0--30；本文件后面的
+> v0/早期实验说明保留为设计背景。最新生产能力、OJ 波动结论、已关闭方向和
+> 唯一未闭环的隐藏 Case2 物理 key 归因见
+> [`notes/current-state-20260831.md`](notes/current-state-20260831.md)。
+
 首个 v0 的验收顺序：
 
 1. 根据官方 S9 case 确认输入 dtype、shape/broadcast 与特殊值语义。
@@ -46,11 +51,11 @@ y = x1 > x2
 - 逻辑尾块只访问有效 GM 字节，Vector 计算长度在 UB 内对齐到 256B。
 - 空 Tensor 在 kernel 分配 UB 或访问 GM 之前直接返回。
 
-当前稳定广播实现按 12 个 tiling key（0–11）分类，另有默认关闭的 packed
-实验 key 14/15、padded 实验 key 16/17 和 cross-scalar-period 实验 key
-18/19；12/13 保留给已删除的历史实验，
-避免旧 trace 身份混淆。复杂广播始终保留通用 correctness fallback。INNER_RUN
-的逐函数契约和真机门禁见
+当前 `BroadcastKey` 枚举覆盖 key 0--30：0--11 是基础布局，12/13 为退役
+历史值，14--19 是 materialized/cross-period 家族，20--30 是 INT32 与 narrow
+dtype 的 single-buffer、compact-gather、resident、pipeline 和 cross-outer
+特化。所有特化仍保留 key9/general correctness fallback；最终是否编译启用还
+取决于 CMake/提交脚本的 feature 配置。INNER_RUN 的逐函数契约和真机门禁见
 [`notes/review-ledger.md`](notes/review-ledger.md)。
 
 主要广播层次为：

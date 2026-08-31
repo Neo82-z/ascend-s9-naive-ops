@@ -1,0 +1,36 @@
+status	branch	tip	subject
+delete-after-main	codex/cross-outer-balanced-b1	89b5bb1844db347e26012aaed7da605f502c0a59	greater: record final B1 OJ candidate audit
+delete-after-main	codex/greater-bandwidth-atlas-20260830	f6272a75983857d3332f1460f5235112075c9f47	greater: summarize bandwidth atlas submission points
+delete-after-main	codex/greater-bf16-direct-gt-probe	e6f5b3e5eefd8d23b5545b712db7ef024be77d39	Revert greater: probe direct packed bf16 compare
+delete-after-main	codex/greater-bf16-inqueue-widen	3055b3300a975deead84bf331a4c17abe3d9702f	Revert greater: widen bf16 inputs inside dense queues
+delete-after-main	codex/greater-c220-register-predicate	a427e7007e7a83778f158e83dce5f8da4cf029dc	Revert greater: probe c220 explicit predicate registers
+delete-after-main	codex/greater-compact-select-one	52170f942b3840c49426f0226a4863951d97714a	greater: record resident level-zero select gain
+delete-after-main	codex/greater-int32-delta-normalize-probe	f92344b8116a3ef8e1a7b024d2ef6b28ba504cb5	Revert greater: probe int32 delta normalization
+delete-after-main	codex/greater-narrow-cross-outer	fe2e5fd51dc1cb07264b2e388923843e09de0b34	greater: record narrow cross-outer B1 evidence
+delete-after-main	codex/greater-narrow-cross-outer-multiperiod	0b00224f6322ad4995f62edbbc593d410a185d44	greater: record narrow multiperiod B1 evidence
+delete-after-main	codex/greater-resident-level0-alignment	f41c1a0978bdba7dbecf691900ce4ee1e4193c66	greater: record resident level-zero alignment gain
+delete-after-main	codex/greater-resident-period-group4	fcaf44c64851884f7dfe673ecaf376391b77b372	Revert greater: group four resident compact periods
+delete-after-main	codex/greater-reused-other-compact	e5c68f562a56a7b9f9849c14ee6ac82ce2f4f1b3	greater: record reused-other compact evidence
+delete-after-main	codex/greater-window-phase40	43adf8c3e6290a5fb27a40e266ea7844af5b1ba4	Revert greater: probe phased quotient transport order
+delete-after-main	codex/greater-window-start-stagger	cc4d4e5fb6ad7edcba07382b787f38bab235e38a	Revert greater: probe transport startup staggering
+retain-unmerged	codex/b1-physical-audit-record	092d07c6ed958dd9633fc893b23eb8c2becf2278	greater: record B1 physical transaction audit
+retain-unmerged	codex/greater-bf16-compact-flat	7557bdccaffb8a3f697d72769980624119950971	greater: record bf16 compact period evidence
+retain-unmerged	codex/greater-blocked-cartesian	3133b70c69e6c1dc388b60cec0d7be419a8645d5	Revert greater: probe blocked Cartesian compact reuse
+retain-unmerged	codex/greater-compact-period-pair-all	1df025a607fca34b3112ffdea0f1063300a7c46e	Revert greater: pair compact periods across reuse domains
+retain-unmerged	codex/greater-cross-outer-device	e28a23e5aa7800664cbb70c6415ee1c334c69532	greater: gate cross-outer reuse by physical savings
+retain-unmerged	codex/greater-int32-cmpmask-chain	dcad1b5bae37dede8fe9cbd277971bc0ef5c91a2	greater: probe register-resident int32 predicate chain
+retain-unmerged	codex/greater-int32-direct-gt-probe	64037c1ac8648d0329b8a1ee7e1d1329df27be17	Revert greater: probe direct packed int32 greater intrinsic
+retain-unmerged	codex/greater-int8-compact-period	cc57544375e000dc8a7129446be9353526c8f2d3	greater: record int8 compact period evidence
+retain-unmerged	codex/greater-key21-candidate	9827e1f5ff6ce5eb9b7b2074c6da211271d98cc0	docs: record cross-outer transport candidate
+retain-unmerged	codex/greater-late-epilogue-20260830	54573085866a56368c561bdc9bdeccf8ec671cd6	greater: record late epilogue rejection
+retain-unmerged	codex/greater-minimal-gather-index-20260830	75dd666e3cb5c8bc998dfad984723c895f703588	greater: record minimal gather index evidence
+retain-unmerged	codex/greater-narrow-cross-outer-boundary-audit	8b7afbfaedb808c4c835f45f85961e94acd1723c	greater: audit narrow cross-outer admission boundary
+retain-unmerged	codex/greater-narrow-cross-outer-underfilled-outer	4be56d6cbb249f6ec6afedf36d468fea60929ba0	greater: record underfilled cross-outer stop
+retain-unmerged	codex/greater-narrow-whole-period-compute	0cc7330e6bcae3028aaf361a246fd1d3387a3469	Revert greater: evaluate narrow compact periods as one vector group
+retain-unmerged	codex/greater-resident-fixed-schedule	28e2c950eaf89eec663be38d15dac696a31d94a6	Revert greater: specialize resident run100 exact schedule
+retain-unmerged	codex/greater-resident-materialized-cache-20260830	f8f75707b9613983704c2530d29a1c630de23d3f	greater: record resident compact transfer evidence
+retain-unmerged	codex/greater-resident-normal-vsel	052ca394f820f9d323742bce6c73808b0b578f8c	Revert greater: issue resident select in normal repeat mode
+retain-unmerged	codex/greater-resident-physical-group8	b9edee5b2a320d73388efefaa9a1a2240f9ff9f2	Revert greater: form resident physical group8 tiles
+retain-unmerged	codex/greater-resident-precast	d5a05e620b6ac9151221df8aa7f414c0c417f0dc	Revert greater: retain widened resident operand
+retain-unmerged	codex/greater-resident-wide-compute	985b48893d33d279cd038637879c902cee1937a6	Revert greater: widen resident paired compute group
+retain-unmerged	codex/greater-uint32-order-probe	560ae4a3c5394937ad47d1440e6f588bb341c24b	Revert greater: probe unsigned int32 compare lowering

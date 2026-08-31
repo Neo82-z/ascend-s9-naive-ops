@@ -1,5 +1,21 @@
 # Greater B1 final audit and OJ candidate map (2026-08-29)
 
+## 2026-08-31 attribution update
+
+The timing values below remain valid historical observations, but the claim
+that the single `7c782bc -> f525694` OJ comparison proves hidden Case2 selects
+compact gather is no longer supported at high confidence.  Three submissions
+of the exact same later commit, `ca3691b`, produced totals of `734.570`,
+`770.268`, and `737.620 us`; its Case2 varied from `413.270/414.750 us` in the
+fast state to `427.932 us` in the slow state.  This same-commit variation is
+larger than the original `11.9805 us` Case2 delta attributed to `f525694`.
+
+Consequently, the `f525694` result is retained as a positive OJ observation
+and production checkpoint, but not as a physical-key identity proof.  The old
+logical-key9/9B route evidence predates the later key20--30 routing tree.  A
+current physical-key route census or same-state B4 A/B is required before
+crediting hidden Case2 to key20, key21, key22, key23, key25, or key27.
+
 This file closes the B1 optimization session and separates production-ready
 commits from profiler-only or reverted experiments.
 
