@@ -3234,6 +3234,8 @@ public:
             if (compactGatherIndexCount == 0 ||
                 innerRunMetadata.batchRows < innerRunMetadata.periodRows ||
                 uniquePeriodCount != 1 || outerCount < blockNum ||
+                innerRunMetadata.template RowStep<ChangingSide>() !=
+                    innerRunMetadata.runElements ||
                 minimumBatchRows * innerRunMetadata.runElements <
                     MINIMUM_PERIOD_ELEMENTS) {
                 return false;
@@ -3289,6 +3291,9 @@ public:
             static_cast<uint64_t>(AscendC::GetBlockIdx());
         const uint64_t blockCount =
             static_cast<uint64_t>(AscendC::GetBlockNum());
+        constexpr bool IS_NARROW_COMPACT_CROSS_OUTER =
+            AscendC::IsSameType<T, bfloat16_t>::value ||
+            AscendC::IsSameType<T, int8_t>::value;
         const bool useCompactSinglePeriod =
             plan.uniquePeriodCount == 1 && compactGatherIndexCount != 0 &&
             changingRowStep == static_cast<uint64_t>(validLength);
@@ -3377,7 +3382,14 @@ public:
                     ? remainingRows
                     : innerRunMetadata.batchRows);
                 AscendC::LocalTensor<T> changingProduced;
-                if (useCompactSinglePeriod) {
+                if constexpr (IS_NARROW_COMPACT_CROSS_OUTER) {
+                    changingProduced = inputTransport.template
+                        AllocCompactRows<ChangingSide>(
+                            periodChangingBase +
+                                completedRows * changingRowStep,
+                            currentRows,
+                            validLength);
+                } else if (useCompactSinglePeriod) {
                     changingProduced = inputTransport.template
                         AllocCompactRows<ChangingSide>(
                             periodChangingBase +
@@ -3417,7 +3429,21 @@ public:
                         inputTransport.template DeQue<ReusedSide>();
                     AscendC::LocalTensor<uint8_t> outputLocal =
                         outputTransport.Alloc();
-                    if (useCompactSinglePeriod) {
+                    if constexpr (IS_NARROW_COMPACT_CROSS_OUTER) {
+                        AscendC::LocalTensor<T> materializedReused =
+                            materializer.GatherRows(
+                                reusedLocal,
+                                compactOffsets,
+                                compactPatternElements,
+                                compactLookupPhaseCount);
+                        ComputeCompactGroups<ReusedSide>(
+                            materializedReused,
+                            changingLocal,
+                            outputLocal,
+                            currentRows,
+                            validLength,
+                            compactComputeGroupRows);
+                    } else if (useCompactSinglePeriod) {
                         AscendC::LocalTensor<T> materializedReused =
                             materializer.GatherRows(
                                 reusedLocal,
@@ -3466,7 +3492,10 @@ public:
                     }
                     inputTransport.template Free<ReusedSide>(reusedLocal);
                     outputTransport.EnQue(outputLocal);
-                    if (useCompactSinglePeriod) {
+                    if constexpr (IS_NARROW_COMPACT_CROSS_OUTER) {
+                        outputTransport.Copy(
+                            outputOffset, currentRows * validLength);
+                    } else if (useCompactSinglePeriod) {
                         outputTransport.Copy(
                             outputOffset, currentRows * validLength);
                     } else {
