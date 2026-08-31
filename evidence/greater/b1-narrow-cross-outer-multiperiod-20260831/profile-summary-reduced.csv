@@ -1,0 +1,9 @@
+variant,dtype,orientation,key,task_us,scalar_mean_us,mte2_mean_us,vec_mean_us,mte3_mean_us,block_dim,profiled_core_count
+baseline,bfloat16,reused-self,22,89.340,24.365,75.113,18.616,31.056,48,48
+candidate,bfloat16,reused-self,27,46.220,23.034,11.219,21.809,11.272,48,48
+baseline,bfloat16,reused-other,30,92.540,23.481,76.611,18.615,32.997,48,48
+candidate,bfloat16,reused-other,28,46.360,22.749,11.531,21.814,11.483,48,48
+baseline,int8,reused-self,22,88.660,16.792,71.124,9.101,35.345,48,48
+candidate,int8,reused-self,27,33.820,12.017,10.244,10.925,11.407,48,48
+baseline,int8,reused-other,30,87.520,16.613,76.866,8.954,32.789,48,48
+candidate,int8,reused-other,28,35.720,12.283,10.949,10.921,11.902,48,48
