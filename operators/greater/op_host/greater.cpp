@@ -1526,15 +1526,16 @@ bool ConfigureBf16CompactGather(const TargetInfo &target,
             runElements, DATA_COPY_ALIGN_BYTES));
     const uint32_t computeAlignment =
         VECTOR_BYTES / static_cast<uint32_t>(sizeof(uint16_t));
+    const uint32_t gatherRepeatElements = computeAlignment;
     const uint32_t gatherIndexCount = static_cast<uint32_t>(AlignUp(
         static_cast<uint64_t>(computeGroupRows) * runElements,
         computeAlignment));
     const uint32_t gatherRepeatCount =
-        gatherIndexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
+        gatherIndexCount / gatherRepeatElements;
     const uint32_t legacyPhaseCount = runElements /
-        GreatestCommonDivisor(runElements, COMPACT_GATHER_REPEAT_ELEMENTS);
+        GreatestCommonDivisor(runElements, gatherRepeatElements);
     const uint32_t legacyGatherIndexCount =
-        legacyPhaseCount * COMPACT_GATHER_REPEAT_ELEMENTS;
+        legacyPhaseCount * gatherRepeatElements;
     if (computeGroupRows == 0 || legacyPhaseCount == 0 ||
         legacyPhaseCount > 255 || gatherRepeatCount == 0 ||
         gatherRepeatCount > 255) {

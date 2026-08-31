@@ -1491,22 +1491,24 @@ public:
         uint32_t phaseCount)
     {
         AscendC::LocalTensor<T> output = buffer.Get<T>();
+        constexpr uint32_t GATHER_REPEAT_ELEMENTS =
+            VECTOR_ALIGN_BYTES / static_cast<uint32_t>(sizeof(T));
         const uint32_t totalRepeats =
-            computeElements / COMPACT_GATHER_REPEAT_ELEMENTS;
+            computeElements / GATHER_REPEAT_ELEMENTS;
         uint32_t completedRepeats = 0;
         while (completedRepeats < totalRepeats) {
             const uint32_t remaining = totalRepeats - completedRepeats;
             const uint8_t repeats = static_cast<uint8_t>(
                 remaining < phaseCount ? remaining : phaseCount);
             AscendC::Gather(
-                output[completedRepeats * COMPACT_GATHER_REPEAT_ELEMENTS],
+                output[completedRepeats * GATHER_REPEAT_ELEMENTS],
                 row,
                 offsets,
                 0,
-                static_cast<uint64_t>(COMPACT_GATHER_REPEAT_ELEMENTS),
+                static_cast<uint64_t>(GATHER_REPEAT_ELEMENTS),
                 repeats,
                 static_cast<uint16_t>(
-                    COMPACT_GATHER_REPEAT_ELEMENTS * sizeof(T) /
+                    GATHER_REPEAT_ELEMENTS * sizeof(T) /
                     UB_ALIGN_BYTES));
             completedRepeats += repeats;
         }
@@ -2674,7 +2676,8 @@ public:
         const uint32_t rowLength =
             static_cast<uint32_t>(innerRunMetadata.runElements);
         const uint32_t lookupPhaseCount =
-            compactGatherIndexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
+            compactGatherIndexCount /
+            (VECTOR_ALIGN_BYTES / static_cast<uint32_t>(sizeof(T)));
         // Derive compact-only alignment state here so unrelated policies do
         // not carry another persistent Kernel member. For a power-of-two
         // alignment, gcd(rowLength, alignment) is the smaller of these values.
@@ -3231,7 +3234,8 @@ public:
                 materializer.ScratchElements());
             compactOffsets = gatherIndex.Offsets();
             compactLookupPhaseCount =
-                compactGatherIndexCount / COMPACT_GATHER_REPEAT_ELEMENTS;
+                compactGatherIndexCount /
+                (VECTOR_ALIGN_BYTES / static_cast<uint32_t>(sizeof(T)));
             const uint32_t rowPowerOfTwo =
                 validLength & (~validLength + 1U);
             const uint32_t rowAlignment =
