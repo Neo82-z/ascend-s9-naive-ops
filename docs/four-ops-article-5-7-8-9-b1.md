@@ -101,6 +101,15 @@ claim the unused UB as an optimization: current matrix tiles are constrained
 by output ownership and transpose geometry, not by capacity. Depth 2 remains
 unjustified until a timeline shows MTE2 or MTE3 can overlap the Vector stage.
 
+A final line-by-line Host/Device audit found no under-counted allocation.
+SquareSum's two estimators match all five `InitBuffer` calls, including 32B
+rounding. Concat's sole 64 KiB queue is identical on both sides. IndexAdd's
+INT8 formula is exactly `index + 7 * source-row + 6 * axis-row` (typed queues,
+INT32 destination/source work, and FP16 conversion scratch); other dtypes are
+`index + 1 * source-row + 2 * axis-row`. Transpose's allocations are static as
+listed above. The remaining Section 7 gap is provenance/report generation,
+not a discovered UB safety hole.
+
 ## Section 8: `DataCopy` and `DataCopyPad`
 
 The rule is geometric, not stylistic:
