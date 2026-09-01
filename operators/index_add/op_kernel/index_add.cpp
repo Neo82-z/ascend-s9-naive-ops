@@ -297,8 +297,8 @@ private:
                     rowPitch);
             }
         } else if constexpr (AscendC::IsSameType<T, bfloat16_t>::value) {
-            // 910B Vector Adds/Add has no native int8 or BF16 path. Keeping
-            // the arithmetic in UB still removes the old
+            // 910B Vector Adds/Add has no native BF16 path. Keeping the
+            // arithmetic in UB still removes the old
             // axis*inner*index GM loop and scans the index array only once
             // per destination tile. BF16 uses AddValues so each update keeps
             // the reference path's BF16 rounding point.
