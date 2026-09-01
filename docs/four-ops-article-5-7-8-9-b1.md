@@ -64,6 +64,9 @@ proxy and compared 900 steady Greater kernel rows. In a Greater-only sequence,
 R0/R1 read hit ratios were 64.068%/64.061% and write hit was 43.390%. Inserting
 the proxy's broadcast Mul before each Greater reduced them to
 52.400%/52.409% and 0.987%; median Greater Task moved from 15.58 to 15.76 us.
+Across the 30 measured invocation groups, R0 stayed within
+52.379--52.421% with Mul, versus 63.648--64.813% for Greater-only, so the
+aggregate separation is not a cold-start outlier.
 The precondition is smaller than the official runner's 4096x4096 FP32 Mul, yet
 it already changes the cache state materially. B1's nominal 192 MB capacity is
 therefore not evidence for a stable cross-launch phase. These aggregates are
