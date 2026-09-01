@@ -376,10 +376,29 @@ private:
                     accumulatorRow,
                     int8Source,
                     static_cast<int32_t>(rowPitch));
+                // Sign-extend the low byte without a compare/select mask.
+                // Arithmetic shifts map [128, 255] back to [-128, -1].
+                AscendC::ShiftLeft(
+                    accumulatorRow,
+                    accumulatorRow,
+                    static_cast<int32_t>(24),
+                    rowPitch);
+                AscendC::ShiftRight(
+                    accumulatorRow,
+                    accumulatorRow,
+                    static_cast<int32_t>(24),
+                    rowPitch);
+                AscendC::LocalTensor<int16_t> int8NarrowScratch =
+                    int8Source.template ReinterpretCast<int16_t>();
                 AscendC::Cast(
-                    int8HalfScratch,
+                    int8NarrowScratch,
                     accumulatorRow,
                     AscendC::RoundMode::CAST_NONE,
+                    rowPitch);
+                AscendC::Cast(
+                    int8HalfScratch,
+                    int8NarrowScratch,
+                    AscendC::RoundMode::CAST_RINT,
                     rowPitch);
                 AscendC::Cast(
                     outputBytes[row * rowPitch],
