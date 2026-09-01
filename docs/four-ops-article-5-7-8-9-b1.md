@@ -9,6 +9,13 @@ performance used the official `Mul -> custom operator` runner under full
 The comparison base is correctness checkpoint `e586104`. Task values are the
 median of the runner's 30 custom-operator launches.
 
+The final branch was then rebuilt through the compiler-error gate, installed
+into fresh per-operator roots, and rerun once end-to-end. Its Task medians were
+3.95, 14.85, 11.12, and 9.25 us respectively. The complete final pipeline
+medians and controlled A/B pairs are stored in
+`docs/data/four-ops-b1-final-profile.csv` and
+`docs/data/four-ops-b1-ab.csv`.
+
 | Operator | `e586104` Task | Article branch Task | Delta | NPU matrix |
 |---|---:|---:|---:|---:|
 | SquareSumV1 | 3.76 us | 3.64 us | -3.2% | 21 / 21 |
@@ -137,7 +144,9 @@ Two fully-vector INT8 narrowing chains either failed to compile or zeroed
 negative results and were rejected. A separate build audit found that the CANN
 aggregate target can print a per-dtype compile failure while returning success
 and packaging its stale object. `scripts/build.sh` now scans the binary log and
-refuses packaging on compiler/CANN errors. These negative results are not
+refuses packaging on compiler/CANN errors. A stale-object regression reproduced
+the false-success condition: the gate returned 1, emitted the refusal, and the
+package timestamp remained unchanged. These negative results are not
 templates for the other operators.
 
 ## Next profiling targets
