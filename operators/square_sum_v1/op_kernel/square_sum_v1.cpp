@@ -29,43 +29,6 @@ __aicore__ inline uint32_t MaxU32(uint32_t lhs, uint32_t rhs)
 }
 
 template <typename T>
-__aicore__ inline float ScalarToFp32(T value)
-{
-    if constexpr (AscendC::IsSameType<T, bfloat16_t>::value) {
-        // 910B does not lower a Scalar bfloat16_t -> float cast. BF16 stores
-        // exactly the high 16 bits of FP32, so rebuild the FP32 bit pattern
-        // with integer Scalar instructions instead.
-        const uint32_t bits =
-            static_cast<uint32_t>(reinterpret_cast<uint16_t &>(value)) << 16U;
-        return reinterpret_cast<const float &>(bits);
-    } else {
-        return static_cast<float>(value);
-    }
-}
-
-template <typename T>
-__aicore__ inline T Fp32ToScalar(float value)
-{
-    if constexpr (AscendC::IsSameType<T, bfloat16_t>::value) {
-        // Match round-to-nearest-even instead of truncating FP32. Preserve a
-        // NaN payload explicitly so a NaN cannot be rounded into infinity.
-        const uint32_t bits = reinterpret_cast<const uint32_t &>(value);
-        uint16_t bf16Bits = 0;
-        if ((bits & 0x7fffffffU) > 0x7f800000U) {
-            bf16Bits = static_cast<uint16_t>((bits >> 16U) | 0x0040U);
-        } else {
-            const uint32_t roundingBias = 0x00007fffU + ((bits >> 16U) & 1U);
-            bf16Bits = static_cast<uint16_t>((bits + roundingBias) >> 16U);
-        }
-        bfloat16_t result;
-        reinterpret_cast<uint16_t &>(result) = bf16Bits;
-        return result;
-    } else {
-        return static_cast<T>(value);
-    }
-}
-
-template <typename T>
 class KernelSquareSumV1 {
 public:
     __aicore__ inline void Init(
@@ -78,6 +41,14 @@ public:
             reinterpret_cast<__gm__ T *>(input), tiling_.inputElements);
         outputGm_.SetGlobalBuffer(
             reinterpret_cast<__gm__ T *>(output), tiling_.outputElements);
+
+        uint64_t inputStride = 1;
+        for (int32_t axis = static_cast<int32_t>(tiling_.rank) - 1;
+             axis >= 0;
+             --axis) {
+            inputStrides_[axis] = inputStride;
+            inputStride *= tiling_.inputShape[axis];
+        }
 
         const uint32_t inputAlignElements =
             UB_ALIGN_BYTES / static_cast<uint32_t>(sizeof(T));
@@ -155,44 +126,17 @@ public:
             blockStart + tiling_.blockElements,
             tiling_.outputElements);
 
-        // This is deliberately a correctness fallback: non-reduced output
-        // coordinates are decoded once, then reduced coordinates are decoded
-        // for every input value. No fast path should inherit this Scalar cost.
-        for (uint64_t tileStart = blockStart;
-             tileStart < blockEnd;
-             tileStart += tiling_.tileInnerElements) {
-            const uint32_t tileLength = MinU32(
-                blockEnd - tileStart, tiling_.tileInnerElements);
-            AscendC::LocalTensor<T> outputLocal =
-                outputQueue_.AllocTensor<T>();
-            for (uint32_t localOffset = 0;
-                 localOffset < tileLength;
-                 ++localOffset) {
-                const uint64_t outputOffset = tileStart + localOffset;
-                const uint64_t baseInputOffset = DecodeOutputOffset(outputOffset);
-                float sum = 0.0f;
-                for (uint64_t reduceOffset = 0;
-                     reduceOffset < tiling_.reduceElements;
-                     ++reduceOffset) {
-                    const uint64_t inputOffset =
-                        DecodeReductionOffset(baseInputOffset, reduceOffset);
-                    const float value =
-                        ScalarToFp32(inputGm_.GetValue(inputOffset));
-                    sum += value * value;
-                }
-                outputLocal.SetValue(localOffset, Fp32ToScalar<T>(sum));
-            }
-            AscendC::PipeBarrier<PIPE_ALL>();
-            const AscendC::DataCopyExtParams copyParams{
-                1,
-                tileLength * static_cast<uint32_t>(sizeof(T)),
-                0,
-                0,
-                0,
-            };
-            AscendC::DataCopyPad(outputGm_[tileStart], outputLocal, copyParams);
-            AscendC::PipeBarrier<PIPE_ALL>();
-            outputQueue_.FreeTensor(outputLocal);
+        uint64_t outputOffset = blockStart;
+        while (outputOffset < blockEnd) {
+            const uint64_t innerOffset =
+                outputOffset % tiling_.innerElements;
+            const uint32_t segmentLength = MinU32(
+                blockEnd - outputOffset,
+                MinU64(
+                    tiling_.innerElements - innerOffset,
+                    tiling_.tileInnerElements));
+            ReduceGroupedSegment(outputOffset, segmentLength);
+            outputOffset += segmentLength;
         }
     }
 
@@ -231,6 +175,56 @@ private:
             accumulatorBuffer_.Get<float>();
         bool hasPartial = false;
 
+        AccumulateRun(inputOffset, segmentLength, accumulator, hasPartial);
+
+        if (!hasPartial) {
+            // Sum over an empty reduced dimension is zero.
+            AscendC::Duplicate(accumulator, 0.0f, segmentLength);
+        }
+        CopyOut(outputOffset, accumulator, segmentLength);
+    }
+
+    __aicore__ inline void ReduceGroupedSegment(
+        uint64_t outputOffset,
+        uint32_t segmentLength)
+    {
+        AscendC::LocalTensor<float> accumulator =
+            accumulatorBuffer_.Get<float>();
+        bool hasPartial = false;
+        uint64_t prefixCoordinates[SQUARE_SUM_V1_MAX_RANK] = {0};
+        const uint64_t prefixOutputIndex =
+            outputOffset / tiling_.innerElements;
+        const uint64_t innerOffset =
+            outputOffset % tiling_.innerElements;
+        uint64_t prefixInputOffset = DecodeGroupedOutputBase(
+            prefixOutputIndex);
+
+        for (uint64_t prefixReduceIndex = 0;
+             prefixReduceIndex < tiling_.prefixReduceElements;
+             ++prefixReduceIndex) {
+            AccumulateRun(
+                prefixInputOffset + innerOffset,
+                segmentLength,
+                accumulator,
+                hasPartial);
+            AdvanceGroupedReduction(
+                prefixCoordinates,
+                prefixInputOffset);
+        }
+
+        if (!hasPartial) {
+            AscendC::Duplicate(accumulator, 0.0f, segmentLength);
+        }
+        CopyOut(outputOffset, accumulator, segmentLength);
+    }
+
+    __aicore__ inline void AccumulateRun(
+        uint64_t inputOffset,
+        uint32_t segmentLength,
+        AscendC::LocalTensor<float> accumulator,
+        bool &hasPartial)
+    {
+
         for (uint64_t reduceOffset = 0;
              reduceOffset < tiling_.reduceElements;
              reduceOffset += tiling_.tileReduceElements) {
@@ -268,12 +262,6 @@ private:
             }
             inputQueue_.FreeTensor(inputLocal);
         }
-
-        if (!hasPartial) {
-            // Sum over an empty reduced dimension is zero.
-            AscendC::Duplicate(accumulator, 0.0f, segmentLength);
-        }
-        CopyOut(outputOffset, accumulator, segmentLength);
     }
 
     __aicore__ inline void ReduceRows(
@@ -492,44 +480,44 @@ private:
         outputQueue_.FreeTensor(outputLocal);
     }
 
-    __aicore__ inline uint64_t DecodeOutputOffset(uint64_t outputOffset) const
+    __aicore__ inline uint64_t DecodeGroupedOutputBase(
+        uint64_t prefixOutputIndex) const
     {
-        uint64_t remaining = outputOffset;
-        uint64_t inputStride = 1;
+        uint64_t remaining = prefixOutputIndex;
         uint64_t inputOffset = 0;
-        for (int32_t axis = static_cast<int32_t>(tiling_.rank) - 1;
+        for (int32_t axis =
+                 static_cast<int32_t>(tiling_.groupedRunFirst) - 1;
              axis >= 0;
              --axis) {
             const uint64_t dim = tiling_.inputShape[axis];
             if ((tiling_.axisMask & (1U << axis)) == 0) {
                 const uint64_t coordinate = dim == 0 ? 0 : remaining % dim;
                 remaining = dim == 0 ? 0 : remaining / dim;
-                inputOffset += coordinate * inputStride;
+                inputOffset += coordinate * inputStrides_[axis];
             }
-            inputStride *= dim;
         }
         return inputOffset;
     }
 
-    __aicore__ inline uint64_t DecodeReductionOffset(
-        uint64_t baseInputOffset,
-        uint64_t reduceOffset) const
+    __aicore__ inline void AdvanceGroupedReduction(
+        uint64_t *coordinates,
+        uint64_t &inputOffset) const
     {
-        uint64_t remaining = reduceOffset;
-        uint64_t inputStride = 1;
-        uint64_t inputOffset = baseInputOffset;
-        for (int32_t axis = static_cast<int32_t>(tiling_.rank) - 1;
+        for (int32_t axis =
+                 static_cast<int32_t>(tiling_.groupedRunFirst) - 1;
              axis >= 0;
              --axis) {
-            const uint64_t dim = tiling_.inputShape[axis];
             if ((tiling_.axisMask & (1U << axis)) != 0) {
-                const uint64_t coordinate = dim == 0 ? 0 : remaining % dim;
-                remaining = dim == 0 ? 0 : remaining / dim;
-                inputOffset += coordinate * inputStride;
+                ++coordinates[axis];
+                inputOffset += inputStrides_[axis];
+                if (coordinates[axis] < tiling_.inputShape[axis]) {
+                    return;
+                }
+                coordinates[axis] = 0;
+                inputOffset -=
+                    tiling_.inputShape[axis] * inputStrides_[axis];
             }
-            inputStride *= dim;
         }
-        return inputOffset;
     }
 
     AscendC::GlobalTensor<T> inputGm_;
@@ -540,6 +528,7 @@ private:
     AscendC::TBuf<AscendC::TPosition::VECCALC> fp32TileBuffer_;
     AscendC::TBuf<AscendC::TPosition::VECCALC> partialBuffer_;
     AscendC::TBuf<AscendC::TPosition::VECCALC> accumulatorBuffer_;
+    uint64_t inputStrides_[SQUARE_SUM_V1_MAX_RANK] = {0};
     SquareSumV1Tiling tiling_{};
 };
 

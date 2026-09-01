@@ -191,29 +191,62 @@ bool BuildReductionLayout(
         tiling.outerElements = 1;
         tiling.reduceElements = 1;
         tiling.innerElements = 1;
+        tiling.prefixReduceElements = 1;
         layout.key = SquareSumV1Key::LAST_AXIS_ROWS;
         return true;
     }
 
-    // GENERAL also consumes this product.  Keep it independent of the
-    // contiguous [outer, reduce, inner] collapse below.
-    tiling.reduceElements = 1;
-    for (uint32_t axis : axes) {
-        if (!CheckedMultiply(
-                tiling.reduceElements,
-                tiling.inputShape[axis],
-                tiling.reduceElements)) {
-            return false;
-        }
-    }
-
     const bool contiguousAxes = axes.back() - axes.front() + 1 == axes.size();
     if (!contiguousAxes) {
+        // Lower arbitrary axes around their final contiguous reduction run:
+        //
+        //   [mixed prefix axes, contiguous reduced run, surviving inner]
+        //
+        // Device decodes one prefix output coordinate, advances the reduced
+        // prefix with additions, and sends every [run, inner] rectangle to
+        // Vector ReduceSum. It never performs div/mod per input element.
+        uint32_t runFirst = axes.back();
+        while (runFirst > 0 &&
+               (tiling.axisMask & (1U << (runFirst - 1U))) != 0) {
+            --runFirst;
+        }
+        tiling.groupedRunFirst = runFirst;
+        tiling.outerElements = 1;
+        tiling.prefixReduceElements = 1;
+        tiling.reduceElements = 1;
+        tiling.innerElements = 1;
+        for (uint32_t axis = 0; axis < runFirst; ++axis) {
+            uint64_t &product =
+                (tiling.axisMask & (1U << axis)) != 0
+                ? tiling.prefixReduceElements
+                : tiling.outerElements;
+            if (!CheckedMultiply(product, tiling.inputShape[axis], product)) {
+                return false;
+            }
+        }
+        for (uint32_t axis = runFirst; axis <= axes.back(); ++axis) {
+            if (!CheckedMultiply(
+                    tiling.reduceElements,
+                    tiling.inputShape[axis],
+                    tiling.reduceElements)) {
+                return false;
+            }
+        }
+        for (uint32_t axis = axes.back() + 1U; axis < rank; ++axis) {
+            if (!CheckedMultiply(
+                    tiling.innerElements,
+                    tiling.inputShape[axis],
+                    tiling.innerElements)) {
+                return false;
+            }
+        }
         layout.key = SquareSumV1Key::GENERAL_AXES;
         return true;
     }
 
     tiling.outerElements = 1;
+    tiling.prefixReduceElements = 1;
+    tiling.reduceElements = 1;
     tiling.innerElements = 1;
     for (uint32_t axis = 0; axis < axes.front(); ++axis) {
         if (!CheckedMultiply(
@@ -227,6 +260,15 @@ bool BuildReductionLayout(
             return false;
         }
     }
+    for (uint32_t axis = axes.front(); axis <= axes.back(); ++axis) {
+        if (!CheckedMultiply(
+                tiling.reduceElements,
+                tiling.inputShape[axis],
+                tiling.reduceElements)) {
+            return false;
+        }
+    }
+    tiling.groupedRunFirst = axes.front();
     layout.key = tiling.innerElements == 1
         ? SquareSumV1Key::LAST_AXIS_ROWS
         : SquareSumV1Key::CONTIGUOUS_AXES;
@@ -286,15 +328,9 @@ bool ConfigureTile(
         return false;
     }
 
-    // GENERAL does not allocate these queues, but a non-zero ABI value keeps
-    // Init deterministic for empty tensors and future shared helpers.
-    if (key == SquareSumV1Key::GENERAL_AXES || tiling.outputElements == 0) {
-        // GENERAL is Scalar-heavy, but it still batches consecutive results
-        // in UB and lets MTE3 commit a whole output tile.  This avoids lossy
-        // cross-core scalar stores to GM while keeping its fallback simple.
-        tiling.tileInnerElements = key == SquareSumV1Key::GENERAL_AXES
-            ? TARGET_TILE_INNER_ELEMENTS
-            : 1;
+    if (tiling.outputElements == 0) {
+        // Non-zero ABI values keep Device Init deterministic for empty output.
+        tiling.tileInnerElements = 1;
         tiling.tileReduceElements = 1;
         tiling.tileRows = 1;
         return true;
