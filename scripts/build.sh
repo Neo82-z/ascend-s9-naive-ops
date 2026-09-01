@@ -52,8 +52,28 @@ cmake \
   -DASCEND_S9_OPERATOR="${operator_name}" \
   -DASCEND_S9_SQUARE_SUM_V1_KEY2_ROUTE_PROBE="${ASCEND_S9_SQUARE_SUM_V1_KEY2_ROUTE_PROBE:-OFF}" \
   -DASCEND_CANN_PACKAGE_PATH="${cann_root}"
-cmake --build "${build_dir}" --target binary --parallel "${jobs}"
-cmake --build "${build_dir}" --target package --parallel "${jobs}"
+
+# Some CANN custom-op generators print a per-dtype compile failure but still
+# return success from the aggregate CMake target. Without a log gate, the
+# following package target can silently reuse that dtype's stale object.
+build_log="$(mktemp "${TMPDIR:-/tmp}/ascend-s9-build.XXXXXX")"
+trap 'rm -f "${build_log}"' EXIT
+
+cmake --build "${build_dir}" --target binary --parallel "${jobs}" \
+  2>&1 | tee "${build_log}"
+if grep -Eq '\[ERROR\]|compile failed|(^|[[:space:]])[^[:space:]]+: error:' \
+    "${build_log}"; then
+  echo "binary build log contains a CANN/compiler failure; refusing to package stale objects" >&2
+  exit 1
+fi
+
+cmake --build "${build_dir}" --target package --parallel "${jobs}" \
+  2>&1 | tee -a "${build_log}"
+if grep -Eq '\[ERROR\]|compile failed|(^|[[:space:]])[^[:space:]]+: error:' \
+    "${build_log}"; then
+  echo "package build log contains a CANN/compiler failure" >&2
+  exit 1
+fi
 
 echo "build complete: ${build_dir}"
 find "${build_dir}" -maxdepth 2 -type f -name 'custom_*.run' -print
