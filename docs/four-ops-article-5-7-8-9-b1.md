@@ -13,13 +13,14 @@ median of the runner's 30 custom-operator launches.
 |---|---:|---:|---:|---:|
 | SquareSumV1 | 3.76 us | 3.64 us | -3.2% | 21 / 21 |
 | Concat | 19.87 us | 14.98 us | -24.6% | 20 / 20 |
-| IndexAdd | 2807.82 us | about 30.35 us | -98.9% | 30 / 30 |
+| IndexAdd | 2807.82 us | 10.94 us | -99.6% | 30 / 30 |
 | Transpose | 93.94 us | 9.22 us | -90.2% | 28 / 28 |
 
-IndexAdd's final number is the median of two run medians for the aligned
-`DataCopy` candidate. The matching padded baseline is 31.51 us, so that final
-section-8 change is a preliminary -3.7%, not a large standalone win. The main
-IndexAdd speedup comes from changing its execution graph and write ownership.
+IndexAdd's final number is the median of two run medians for the INT8 hybrid
+path. Its paired scalar-narrowing baseline is 31.51 us, so vectorizing the
+repeated INT8 additions while narrowing each final element once is -65.3%.
+The earlier aligned-`DataCopy` change was only a preliminary -3.7%; the main
+speedups come from execution-graph, ownership, and lowering changes.
 
 ## Section 5: cross-launch L2
 
@@ -58,10 +59,13 @@ segment.
 
 IndexAdd's Host plan accounts for an aligned resident INT32 index, one self
 rectangle, one source row, one output rectangle, and an 8 KiB reserve under a
-160 KiB path cap. All queues are depth 1. Destination ownership is separated
-from UB tile size: a task owns complete output rows and may process them in
-smaller axis/inner tiles. That distinction is what exposes 32 useful AIV tasks
-for the visible `[32,128]` case without duplicate-index atomics.
+160 KiB path cap. INT8 additionally accounts for one INT32 destination tile,
+one INT32 source row, and one FP16 conversion row; Host and Device use the
+same 6-row-byte per-axis plus 7-row-byte source formula. All queues are depth
+1. Destination ownership is separated from UB tile size: a task owns complete
+output rows and may process them in smaller axis/inner tiles. That distinction
+is what exposes 32 useful AIV tasks for the visible `[32,128]` case without
+duplicate-index atomics.
 
 Transpose's generic path owns one typed 4096-element queue. The matrix path
 owns 47 KiB input + 47 KiB output + 1 KiB address lists = 95 KiB. It does not
@@ -106,7 +110,11 @@ Host lowering now removes the expensive semantic work from steady loops:
 - Concat lowers list inputs to row bytes, output prefixes, task ownership, and
   two-dimensional DMA geometry.
 - IndexAdd lowers to destination-owned rows, loads `index` once per core, and
-  scans duplicate indices in program order before one output write.
+  scans duplicate indices in program order before one output write. On 910B,
+  INT8 input/source rows widen through FP16 to INT32, repeated additions run
+  in Vector, and only the final modulo-256 narrowing remains Scalar. This
+  reduces Scalar from about 16.10 us to 5.78 us while adding only 0.19 us of
+  Vector work.
 - Transpose recognizes suffix rotations as batched 2-D transposes and generic
   contiguous suffixes as runs; only the irreducible fallback retains a
   coordinate odometer.
@@ -123,7 +131,12 @@ Two dependency lessons transferred across operators during B1 validation:
 Rejected ideas are kept in history rather than hidden: compacting TensorList
 pointers around empty Concat inputs caused an MTE out-of-range fault; UB byte
 packing was slower; Greater's external-TPipe A/B stayed below its 5% gate.
-These negative results are not templates for the other operators.
+Two fully-vector INT8 narrowing chains either failed to compile or zeroed
+negative results and were rejected. A separate build audit found that the CANN
+aggregate target can print a per-dtype compile failure while returning success
+and packaging its stale object. `scripts/build.sh` now scans the binary log and
+refuses packaging on compiler/CANN errors. These negative results are not
+templates for the other operators.
 
 ## Next profiling targets
 
@@ -133,10 +146,10 @@ The visible B1 stage medians identify different bottlenecks:
 |---|---:|---:|---:|---:|---|
 | SquareSumV1 | 1.248 us | 0.792 us | 0.234 us | 0.116 us | launch/Scalar floor |
 | Concat | 4.629 us | 5.310 us | 0.015 us | 1.235 us | descriptor and address issue count |
-| IndexAdd | 16.0 us | about 2.1 us | 0.018 us | about 0.12 us | remove Scalar index scan, not more DMA tuning |
+| IndexAdd | 5.78 us | about 2.1 us | 0.191 us | about 0.12 us | final INT8 narrowing / launch floor |
 | Transpose | 2.154 us | 4.064 us | 0.183 us | 0.461 us | joint MTE2/Vector/MTE3 cut model |
 
-The next high-value experiments are therefore an index-to-destination bucket
-plan for IndexAdd and a joint matrix-cut pipeline model for Transpose. Cross-
+The next high-value experiments are therefore PTO/ISA-assisted signed INT8
+narrowing for IndexAdd and a joint matrix-cut pipeline model for Transpose. Cross-
 launch L2, unconditional double buffering, and global TPipe ownership changes
 remain outside the evidence boundary.
