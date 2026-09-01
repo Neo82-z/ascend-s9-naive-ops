@@ -46,7 +46,7 @@ __aicore__ inline T AddValues(T lhs, T rhs)
 }
 
 template <typename T>
-class KernelIndexAdd {
+class KernelIndexAddScalar {
 public:
     __aicore__ inline void Init(
         GM_ADDR self,
@@ -106,6 +106,335 @@ private:
     AscendC::GlobalTensor<T> output_;
 };
 
+constexpr uint32_t UB_ALIGN_BYTES = 32;
+
+__aicore__ inline uint32_t AlignUpU32(uint32_t value, uint32_t alignment)
+{
+    return (value + alignment - 1U) / alignment * alignment;
+}
+
+template <typename T>
+class KernelIndexAddFast {
+public:
+    __aicore__ inline void Init(
+        GM_ADDR self,
+        GM_ADDR index,
+        GM_ADDR source,
+        GM_ADDR output,
+        const IndexAddTiling &tiling)
+    {
+        tiling_ = tiling;
+        const uint64_t selfElements = tiling_.sliceCount * tiling_.innerElements;
+        const uint64_t sourceElements =
+            tiling_.outerElements * tiling_.indexElements * tiling_.innerElements;
+        self_.SetGlobalBuffer(reinterpret_cast<__gm__ T *>(self), selfElements);
+        index_.SetGlobalBuffer(
+            reinterpret_cast<__gm__ int32_t *>(index), tiling_.indexElements);
+        source_.SetGlobalBuffer(
+            reinterpret_cast<__gm__ T *>(source), sourceElements);
+        output_.SetGlobalBuffer(reinterpret_cast<__gm__ T *>(output), selfElements);
+
+        const uint32_t rowTileBytes =
+            tiling_.tileAxisElements * tiling_.tileRowPitchElements * sizeof(T);
+        const uint32_t sourceTileBytes =
+            tiling_.tileRowPitchElements * sizeof(T);
+        pipe_.InitBuffer(indexQueue_, 1, tiling_.indexBufferBytes);
+        pipe_.InitBuffer(selfQueue_, 1, rowTileBytes);
+        pipe_.InitBuffer(sourceQueue_, 1, sourceTileBytes);
+        pipe_.InitBuffer(outputQueue_, 1, rowTileBytes);
+    }
+
+    __aicore__ inline void Process()
+    {
+        AscendC::LocalTensor<int32_t> indexLocal;
+        const bool hasIndex = tiling_.indexElements != 0;
+        if (hasIndex) {
+            indexLocal = LoadIndex();
+        }
+
+        const uint64_t block = AscendC::GetBlockIdx();
+        const uint64_t taskStart =
+            tiling_.taskCount * block / tiling_.fastBlockDim;
+        const uint64_t taskEnd =
+            tiling_.taskCount * (block + 1U) / tiling_.fastBlockDim;
+        for (uint64_t task = taskStart; task < taskEnd; ++task) {
+            uint64_t row = task * tiling_.taskRows;
+            const uint64_t rowEnd = MinU64(
+                row + tiling_.taskRows, tiling_.sliceCount);
+            while (row < rowEnd) {
+                const uint64_t outer = row / tiling_.axisElements;
+                const uint64_t axisStart = row % tiling_.axisElements;
+                const uint32_t axisCount = MinU32(
+                    tiling_.tileAxisElements,
+                    MinU64(rowEnd - row, tiling_.axisElements - axisStart));
+                ProcessAxisRows(
+                    outer, axisStart, axisCount, indexLocal, hasIndex);
+                row += axisCount;
+            }
+        }
+
+        if (hasIndex) {
+            indexQueue_.FreeTensor(indexLocal);
+        }
+    }
+
+private:
+    __aicore__ inline uint64_t MinU64(uint64_t lhs, uint64_t rhs) const
+    {
+        return lhs < rhs ? lhs : rhs;
+    }
+
+    __aicore__ inline uint32_t MinU32(uint64_t lhs, uint64_t rhs) const
+    {
+        return static_cast<uint32_t>(lhs < rhs ? lhs : rhs);
+    }
+
+    __aicore__ inline AscendC::LocalTensor<int32_t> LoadIndex()
+    {
+        AscendC::LocalTensor<int32_t> local =
+            indexQueue_.AllocTensor<int32_t>();
+        const AscendC::DataCopyExtParams copyParams{
+            1,
+            static_cast<uint32_t>(tiling_.indexElements * sizeof(int32_t)),
+            0,
+            0,
+            0,
+        };
+        const uint32_t paddedElements = tiling_.indexBufferBytes / sizeof(int32_t);
+        const AscendC::DataCopyPadExtParams<int32_t> padParams{
+            true,
+            0,
+            static_cast<uint8_t>(paddedElements - tiling_.indexElements),
+            0,
+        };
+        AscendC::DataCopyPad(local, index_, copyParams, padParams);
+        indexQueue_.EnQue(local);
+        return indexQueue_.DeQue<int32_t>();
+    }
+
+    __aicore__ inline void ProcessAxisRows(
+        uint64_t outer,
+        uint64_t axisStart,
+        uint32_t axisCount,
+        AscendC::LocalTensor<int32_t> indexLocal,
+        bool hasIndex)
+    {
+        for (uint64_t innerStart = 0;
+             innerStart < tiling_.innerElements;
+             innerStart += tiling_.tileInnerElements) {
+            const uint32_t validInner = MinU32(
+                tiling_.tileInnerElements,
+                tiling_.innerElements - innerStart);
+            ProcessInnerTile(
+                outer,
+                axisStart,
+                axisCount,
+                innerStart,
+                validInner,
+                indexLocal,
+                hasIndex);
+        }
+    }
+
+    __aicore__ inline void ProcessInnerTile(
+        uint64_t outer,
+        uint64_t axisStart,
+        uint32_t axisCount,
+        uint64_t innerStart,
+        uint32_t validInner,
+        AscendC::LocalTensor<int32_t> indexLocal,
+        bool hasIndex)
+    {
+        const uint32_t alignmentElements = UB_ALIGN_BYTES / sizeof(T);
+        const uint32_t rowPitch = AlignUpU32(validInner, alignmentElements);
+        AscendC::LocalTensor<T> selfLocal = CopySelfIn(
+            outer, axisStart, axisCount, innerStart, validInner, rowPitch);
+        AscendC::LocalTensor<T> outputLocal = outputQueue_.AllocTensor<T>();
+        const uint32_t tileElements = axisCount * rowPitch;
+
+        if constexpr (AscendC::IsSameType<T, int8_t>::value) {
+            // 910B Vector Add has no native int8 path. Keeping the arithmetic
+            // in UB still removes the old axis*inner*index GM loop and scans
+            // the index array only once per destination tile.
+            for (uint32_t element = 0; element < tileElements; ++element) {
+                outputLocal.SetValue(element, selfLocal.GetValue(element));
+            }
+        } else {
+            AscendC::Adds(
+                outputLocal,
+                selfLocal,
+                static_cast<T>(0),
+                tileElements);
+        }
+
+        if (hasIndex) {
+            for (uint64_t item = 0; item < tiling_.indexElements; ++item) {
+                const int32_t destination = indexLocal.GetValue(item);
+                if (destination < static_cast<int32_t>(axisStart) ||
+                    destination >= static_cast<int32_t>(axisStart + axisCount)) {
+                    continue;
+                }
+                AscendC::LocalTensor<T> sourceLocal = CopySourceIn(
+                    outer, item, innerStart, validInner, rowPitch);
+                const uint32_t localRow =
+                    static_cast<uint32_t>(destination - axisStart);
+                AscendC::LocalTensor<T> destinationLocal =
+                    outputLocal[localRow * rowPitch];
+                if constexpr (AscendC::IsSameType<T, int8_t>::value) {
+                    for (uint32_t inner = 0; inner < validInner; ++inner) {
+                        destinationLocal.SetValue(
+                            inner,
+                            AddValues(
+                                destinationLocal.GetValue(inner),
+                                sourceLocal.GetValue(inner)));
+                    }
+                } else {
+                    AscendC::Add(
+                        destinationLocal,
+                        destinationLocal,
+                        sourceLocal,
+                        rowPitch);
+                }
+                sourceQueue_.FreeTensor(sourceLocal);
+            }
+        }
+
+        selfQueue_.FreeTensor(selfLocal);
+        outputQueue_.EnQue(outputLocal);
+        outputLocal = outputQueue_.DeQue<T>();
+        CopyOutput(
+            outer, axisStart, axisCount, innerStart,
+            validInner, rowPitch, outputLocal);
+        outputQueue_.FreeTensor(outputLocal);
+    }
+
+    __aicore__ inline AscendC::LocalTensor<T> CopySelfIn(
+        uint64_t outer,
+        uint64_t axisStart,
+        uint32_t axisCount,
+        uint64_t innerStart,
+        uint32_t validInner,
+        uint32_t rowPitch)
+    {
+        AscendC::LocalTensor<T> local = selfQueue_.AllocTensor<T>();
+        const uint32_t typeBytes = sizeof(T);
+        const uint32_t blockBytes = validInner * typeBytes;
+        const uint64_t sourceGapBytes =
+            (tiling_.innerElements - validInner) * typeBytes;
+        const AscendC::DataCopyPadExtParams<T> padParams{
+            true,
+            0,
+            static_cast<uint8_t>(rowPitch - validInner),
+            static_cast<T>(0),
+        };
+        const uint64_t gmOffset =
+            (outer * tiling_.axisElements + axisStart) * tiling_.innerElements +
+            innerStart;
+        if (sourceGapBytes <= 0xffffffffULL) {
+            const AscendC::DataCopyExtParams copyParams{
+                static_cast<uint16_t>(axisCount),
+                blockBytes,
+                static_cast<uint32_t>(sourceGapBytes),
+                0,
+                0,
+            };
+            AscendC::DataCopyPad(local, self_[gmOffset], copyParams, padParams);
+        } else {
+            const AscendC::DataCopyExtParams oneRow{1, blockBytes, 0, 0, 0};
+            for (uint32_t row = 0; row < axisCount; ++row) {
+                AscendC::DataCopyPad(
+                    local[row * rowPitch],
+                    self_[gmOffset + static_cast<uint64_t>(row) * tiling_.innerElements],
+                    oneRow,
+                    padParams);
+            }
+        }
+        selfQueue_.EnQue(local);
+        return selfQueue_.DeQue<T>();
+    }
+
+    __aicore__ inline AscendC::LocalTensor<T> CopySourceIn(
+        uint64_t outer,
+        uint64_t item,
+        uint64_t innerStart,
+        uint32_t validInner,
+        uint32_t rowPitch)
+    {
+        AscendC::LocalTensor<T> local = sourceQueue_.AllocTensor<T>();
+        const AscendC::DataCopyExtParams copyParams{
+            1,
+            validInner * static_cast<uint32_t>(sizeof(T)),
+            0,
+            0,
+            0,
+        };
+        const AscendC::DataCopyPadExtParams<T> padParams{
+            true,
+            0,
+            static_cast<uint8_t>(rowPitch - validInner),
+            static_cast<T>(0),
+        };
+        const uint64_t gmOffset =
+            (outer * tiling_.indexElements + item) * tiling_.innerElements +
+            innerStart;
+        AscendC::DataCopyPad(local, source_[gmOffset], copyParams, padParams);
+        sourceQueue_.EnQue(local);
+        return sourceQueue_.DeQue<T>();
+    }
+
+    __aicore__ inline void CopyOutput(
+        uint64_t outer,
+        uint64_t axisStart,
+        uint32_t axisCount,
+        uint64_t innerStart,
+        uint32_t validInner,
+        uint32_t rowPitch,
+        AscendC::LocalTensor<T> local)
+    {
+        const uint32_t typeBytes = sizeof(T);
+        const uint32_t blockBytes = validInner * typeBytes;
+        const uint32_t sourceStrideBlocks =
+            (rowPitch - validInner) * typeBytes / UB_ALIGN_BYTES;
+        const bool sourceGapIsBlockAligned =
+            (rowPitch - validInner) * typeBytes % UB_ALIGN_BYTES == 0;
+        const uint64_t destinationGapBytes =
+            (tiling_.innerElements - validInner) * typeBytes;
+        const uint64_t gmOffset =
+            (outer * tiling_.axisElements + axisStart) * tiling_.innerElements +
+            innerStart;
+        if (sourceGapIsBlockAligned &&
+            destinationGapBytes <= 0xffffffffULL) {
+            const AscendC::DataCopyExtParams copyParams{
+                static_cast<uint16_t>(axisCount),
+                blockBytes,
+                sourceStrideBlocks,
+                static_cast<uint32_t>(destinationGapBytes),
+                0,
+            };
+            AscendC::DataCopyPad(output_[gmOffset], local, copyParams);
+        } else {
+            const AscendC::DataCopyExtParams oneRow{1, blockBytes, 0, 0, 0};
+            for (uint32_t row = 0; row < axisCount; ++row) {
+                AscendC::DataCopyPad(
+                    output_[gmOffset + static_cast<uint64_t>(row) * tiling_.innerElements],
+                    local[row * rowPitch],
+                    oneRow);
+            }
+        }
+    }
+
+    IndexAddTiling tiling_{};
+    AscendC::GlobalTensor<T> self_;
+    AscendC::GlobalTensor<int32_t> index_;
+    AscendC::GlobalTensor<T> source_;
+    AscendC::GlobalTensor<T> output_;
+    AscendC::TPipe pipe_;
+    AscendC::TQue<AscendC::TPosition::VECIN, 1> indexQueue_;
+    AscendC::TQue<AscendC::TPosition::VECIN, 1> selfQueue_;
+    AscendC::TQue<AscendC::TPosition::VECIN, 1> sourceQueue_;
+    AscendC::TQue<AscendC::TPosition::VECOUT, 1> outputQueue_;
+};
+
 }  // namespace device
 
 extern "C" __global__ __aicore__ void index_add(
@@ -119,7 +448,13 @@ extern "C" __global__ __aicore__ void index_add(
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
     REGISTER_TILING_DEFAULT(IndexAddTiling);
     GET_TILING_DATA(tilingData, tiling);
-    device::KernelIndexAdd<DTYPE_SELF> op;
-    op.Init(self, index, source, output, tilingData);
-    op.Process();
+    if (TILING_KEY_IS(1)) {
+        device::KernelIndexAddFast<DTYPE_SELF> op;
+        op.Init(self, index, source, output, tilingData);
+        op.Process();
+    } else {
+        device::KernelIndexAddScalar<DTYPE_SELF> op;
+        op.Init(self, index, source, output, tilingData);
+        op.Process();
+    }
 }

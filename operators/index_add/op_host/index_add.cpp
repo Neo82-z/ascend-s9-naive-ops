@@ -35,6 +35,86 @@ uint64_t AlignUp(uint64_t value, uint64_t alignment)
     return CeilDiv(value, alignment) * alignment;
 }
 
+constexpr uint64_t UB_ALIGN_BYTES = 32;
+constexpr uint64_t FAST_UB_BUDGET_BYTES = 160U * 1024U;
+constexpr uint64_t FAST_UB_RESERVE_BYTES = 8U * 1024U;
+constexpr uint64_t SOURCE_TILE_BUDGET_BYTES = 16U * 1024U;
+
+bool ConfigureFastTiles(
+    uint64_t ubBytes,
+    uint32_t hardwareAiv,
+    uint32_t typeBytes,
+    IndexAddTiling &tiling)
+{
+    const uint64_t alignmentElements = UB_ALIGN_BYTES / typeBytes;
+    uint64_t indexPayloadBytes = 0;
+    if (!CheckedMultiply(
+            tiling.indexElements, sizeof(int32_t), indexPayloadBytes)) {
+        return false;
+    }
+    const uint64_t indexBytes = AlignUp(
+        std::max<uint64_t>(indexPayloadBytes, 1U), UB_ALIGN_BYTES);
+    if (indexBytes > std::numeric_limits<uint32_t>::max()) return false;
+    const uint64_t usableBytes = std::min<uint64_t>(
+        ubBytes == 0 ? FAST_UB_BUDGET_BYTES : ubBytes,
+        FAST_UB_BUDGET_BYTES);
+    if (usableBytes <= FAST_UB_RESERVE_BYTES + indexBytes) return false;
+
+    const uint64_t maxInnerElements = std::max<uint64_t>(
+        SOURCE_TILE_BUDGET_BYTES / typeBytes, alignmentElements);
+    uint64_t tileInner = std::min<uint64_t>(
+        std::max<uint64_t>(tiling.innerElements, 1U), maxInnerElements);
+    if (tiling.innerElements > tileInner) {
+        tileInner = tileInner / alignmentElements * alignmentElements;
+    }
+    if (tileInner == 0 || tileInner > std::numeric_limits<uint32_t>::max()) {
+        return false;
+    }
+
+    const uint64_t rowPitchElements = AlignUp(tileInner, alignmentElements);
+    const uint64_t rowPitchBytes = rowPitchElements * typeBytes;
+    const uint64_t bufferBytes = usableBytes - FAST_UB_RESERVE_BYTES - indexBytes;
+    if (bufferBytes < 3U * rowPitchBytes) return false;
+
+    // UB owns one self tile, one output tile, and one source row. Index data
+    // is materialized once per core and retained for all destination tiles.
+    const uint64_t maxAxisRows =
+        (bufferBytes - rowPitchBytes) / (2U * rowPitchBytes);
+    const uint64_t tileAxis = std::min<uint64_t>(
+        std::max<uint64_t>(tiling.axisElements, 1U),
+        std::min<uint64_t>(maxAxisRows, 65535U));
+    if (tileAxis == 0) return false;
+
+    uint64_t fullRowBytes = 0;
+    if (!CheckedMultiply(tiling.innerElements, typeBytes, fullRowBytes)) {
+        return false;
+    }
+    const uint64_t ownershipRows = fullRowBytes == 0
+        ? 1U
+        : UB_ALIGN_BYTES / Gcd(UB_ALIGN_BYTES, fullRowBytes);
+    // Generate a few ownership ranges per hardware core. UB capacity only
+    // limits one issued rectangle; it must not accidentally collapse a small
+    // but wide-axis operator (for example [32, 128]) to one AIV core.
+    const uint64_t targetTasks =
+        std::max<uint64_t>(static_cast<uint64_t>(hardwareAiv) * 4U, 1U);
+    const uint64_t balancedRows = tiling.sliceCount == 0
+        ? ownershipRows
+        : CeilDiv(tiling.sliceCount, targetTasks);
+    const uint64_t taskRows = AlignUp(
+        std::max<uint64_t>(balancedRows, 1U), ownershipRows);
+    if (taskRows == 0) return false;
+
+    tiling.tileInnerElements = static_cast<uint32_t>(tileInner);
+    tiling.tileAxisElements = static_cast<uint32_t>(tileAxis);
+    tiling.tileRowPitchElements = static_cast<uint32_t>(rowPitchElements);
+    tiling.indexBufferBytes = static_cast<uint32_t>(indexBytes);
+    tiling.taskRows = taskRows;
+    tiling.taskCount = tiling.sliceCount == 0
+        ? 0
+        : CeilDiv(tiling.sliceCount, taskRows);
+    return true;
+}
+
 uint32_t TypeSize(ge::DataType type)
 {
     switch (type) {
@@ -111,8 +191,20 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     if (typeBytes == 0) return ge::GRAPH_FAILED;
     auto platform = platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
     const uint32_t cores = std::max<uint32_t>(platform.GetCoreNumAiv(), 1U);
+    uint64_t ubBytes = 0;
+    platform.GetCoreMemSize(platform_ascendc::CoreMemType::UB, ubBytes);
     uint32_t blockDim = 1;
-    if (tiling.outerElements != 0 && tiling.sliceCount != 0) {
+    const bool useFastPath = ConfigureFastTiles(
+        ubBytes, cores, typeBytes, tiling);
+    if (useFastPath && tiling.taskCount != 0) {
+        blockDim = static_cast<uint32_t>(
+            std::min<uint64_t>(cores, tiling.taskCount));
+        tiling.fastBlockDim = blockDim;
+    } else if (useFastPath) {
+        // Empty output still dispatches the compiled fast kernel. Keep its
+        // proportional task-range denominator valid even though no task runs.
+        tiling.fastBlockDim = 1;
+    } else if (!useFastPath && tiling.outerElements != 0 && tiling.sliceCount != 0) {
         uint64_t slabElements = 0;
         if (!CheckedMultiply(
                 tiling.axisElements, tiling.innerElements, slabElements)) {
@@ -130,7 +222,7 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     }
     *context->GetTilingData<IndexAddTiling>() = tiling;
     context->SetBlockDim(blockDim);
-    context->SetTilingKey(0);
+    context->SetTilingKey(useFastPath ? 1 : 0);
     context->GetWorkspaceSizes(1)[0] = 0;
     return ge::GRAPH_SUCCESS;
 }

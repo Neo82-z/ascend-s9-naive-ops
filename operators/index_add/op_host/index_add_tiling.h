@@ -13,6 +13,18 @@ struct IndexAddTiling {
     // entire destination axis, which keeps duplicate-index accumulation and
     // scalar GM writes inside one owner.
     uint64_t blockOuterElements;
+
+    // Fast path contract. The output is viewed as sliceCount contiguous rows
+    // of innerElements values. A task owns taskRows complete rows, while the
+    // kernel may process that ownership range in smaller tileAxisElements
+    // batches. This separates GM write ownership from the UB tile capacity.
+    uint64_t taskRows;
+    uint64_t taskCount;
+    uint32_t fastBlockDim;
+    uint32_t tileInnerElements;
+    uint32_t tileAxisElements;
+    uint32_t tileRowPitchElements;
+    uint32_t indexBufferBytes;
 };
 
 #endif  // INDEX_ADD_TILING_H
