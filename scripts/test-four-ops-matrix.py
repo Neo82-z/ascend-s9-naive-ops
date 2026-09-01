@@ -71,6 +71,9 @@ def run_concat(module) -> int:
         (((2, 3, 5), (2, 3, 7)), 2),
         (((3, 4), (3, 2)), -1),
         (tuple((2, 1) for _ in range(8)), 1),
+        # Every segment is at least one 32B GM block even for INT8. Host can
+        # safely expose independent (outer,input) tasks.
+        (((8, 128), (16, 128)), 0),
     )
     count = 0
     for dtype in dtypes:
@@ -92,18 +95,23 @@ def run_index_add(module) -> int:
         ((3, 5, 7), 1, (9,), 5),
         ((2, 4, 3), -1, (7,), 3),
         ((1, 17), 0, (6,), 1),
+        ((3, 4), 0, (0,), 3),
+        ((0, 4), 0, (0,), 0),
     )
     count = 0
     for dtype in dtypes:
         for case_index, (self_shape, dim, index_shape, axis_extent) in enumerate(cases):
             normalized_dim = dim % len(self_shape)
-            index = torch.randint(
-                0,
-                axis_extent,
-                index_shape,
-                dtype=torch.int32,
-                generator=torch.Generator().manual_seed(400 + case_index),
-            )
+            if 0 in index_shape:
+                index = torch.empty(index_shape, dtype=torch.int32)
+            else:
+                index = torch.randint(
+                    0,
+                    axis_extent,
+                    index_shape,
+                    dtype=torch.int32,
+                    generator=torch.Generator().manual_seed(400 + case_index),
+                )
             source_shape = list(self_shape)
             source_shape[normalized_dim] = index.numel()
             # The published IndexAdd value ranges are finite. Greater is the
@@ -125,6 +133,10 @@ def run_transpose(module) -> int:
         ((128, 256), (1, 0)),
         ((2, 3, 5), (2, 0, 1)),
         ((3, 1, 4, 2), (0, 3, 1, 2)),
+        # Key 3: non-cyclic permutation with a contiguous input suffix.
+        ((2, 3, 5), (1, 0, 2)),
+        # Key 1: no contiguous suffix; exercises the division-free odometer.
+        ((2, 3, 4, 5), (2, 0, 3, 1)),
         ((33,), (0,)),
         ((0, 3, 2), (2, 0, 1)),
     )
@@ -147,6 +159,10 @@ def run_square_sum(module) -> int:
         ((123, 31), (-1,), True),
         ((2, 3, 4), (1,), False),
         ((2, 3, 4), (0, 2), True),
+        # GENERAL_AXES with a surviving inner run.
+        ((2, 3, 4, 5), (0, 2), False),
+        # Two reduced prefix axes around a surviving prefix dimension.
+        ((2, 3, 4, 5), (0, 1, 3), True),
         # The aclnn IntArray bridge rejects a zero-length attribute even
         # though PyTorch's Python API accepts dim=(). Spell out all axes.
         ((7, 5, 3), (0, 1, 2), False),

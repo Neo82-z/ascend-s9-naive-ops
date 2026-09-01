@@ -124,6 +124,60 @@ def general_groups(shape, axes):
     return groups
 
 
+def grouped_general_groups(shape, axes):
+    """Model Device's [prefix odometer, reduce run, inner] lowering."""
+    axes = set(axes)
+    last = max(axes)
+    run_first = last
+    while run_first > 0 and run_first - 1 in axes:
+        run_first -= 1
+
+    strides = [1] * len(shape)
+    for axis in reversed(range(len(shape) - 1)):
+        strides[axis] = strides[axis + 1] * shape[axis + 1]
+    inner = elements(shape[last + 1:])
+    run_reduce = elements(shape[run_first:last + 1])
+    prefix_output_shape = tuple(
+        shape[axis] for axis in range(run_first) if axis not in axes
+    )
+    prefix_reduce_axes = tuple(
+        axis for axis in range(run_first) if axis in axes
+    )
+    prefix_reduce_elements = elements(tuple(
+        shape[axis] for axis in prefix_reduce_axes
+    ))
+
+    groups = []
+    for prefix_output_index in range(elements(prefix_output_shape)):
+        remaining = prefix_output_index
+        prefix_base = 0
+        for axis in reversed(range(run_first)):
+            if axis not in axes:
+                coordinate = 0 if shape[axis] == 0 else remaining % shape[axis]
+                remaining = 0 if shape[axis] == 0 else remaining // shape[axis]
+                prefix_base += coordinate * strides[axis]
+
+        for inner_index in range(inner):
+            offsets = []
+            reduced_coordinates = [0] * len(shape)
+            reduce_base = prefix_base
+            for _ in range(prefix_reduce_elements):
+                offsets.extend(
+                    reduce_base + run_index * inner + inner_index
+                    for run_index in range(run_reduce)
+                )
+                for axis in reversed(range(run_first)):
+                    if axis in axes:
+                        reduced_coordinates[axis] += 1
+                        reduce_base += strides[axis]
+                        if reduced_coordinates[axis] < shape[axis]:
+                            break
+                        reduced_coordinates[axis] = 0
+                        reduce_base -= shape[axis] * strides[axis]
+            groups.append(offsets)
+    return groups
+
+
 def contiguous_groups(shape, axes):
     if not axes:
         outer, reduce, inner = 1, 1, elements(shape)
@@ -159,6 +213,9 @@ def main():
     cases = [
         ((2, 3, 4), (1,)),
         ((2, 3, 4), (0, 2)),
+        ((2, 3, 4, 5), (0, 2)),
+        ((2, 3, 4, 5), (0, 1, 3)),
+        ((0, 3, 4), (0, 2)),
         ((2, 3, 4), ()),
         ((0, 3), (0,)),
         ((2, 0, 3), (0, 1)),
@@ -169,6 +226,12 @@ def main():
         expected = reference_groups(shape, normalized_axes)
         actual = general_groups(shape, normalized_axes)
         assert actual == expected, (shape, axes, actual, expected)
+        if normalized_axes and (
+            max(normalized_axes) - min(normalized_axes) + 1 !=
+            len(normalized_axes)
+        ):
+            actual = grouped_general_groups(shape, normalized_axes)
+            assert actual == expected, (shape, axes, actual, expected)
         if (not normalized_axes or
                 max(normalized_axes) - min(normalized_axes) + 1 ==
                 len(normalized_axes)):
