@@ -118,6 +118,7 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     }
 
     uint64_t prefixElements = 0;
+    uint32_t dataIndex = 0;
     for (uint32_t input = 0; input < inputCount; ++input) {
         const auto *storage = context->GetDynamicInputShape(0, input);
         if (storage == nullptr) return ge::GRAPH_FAILED;
@@ -140,6 +141,8 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         }
         tiling.inputRowBytes[input] = rowBytes;
         tiling.outputPrefixBytes[input] = prefixBytes;
+        tiling.inputDataIndex[input] = dataIndex;
+        dataIndex += static_cast<uint32_t>(rowBytes != 0);
         prefixElements += rowElements;
     }
     if (!CheckedMultiply(prefixElements, typeBytes, tiling.outputRowBytes)) {

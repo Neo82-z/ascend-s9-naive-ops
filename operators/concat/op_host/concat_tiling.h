@@ -19,6 +19,10 @@ struct ConcatTiling {
     uint32_t ubBytes;
     uint32_t copyChunkBytes;
     uint32_t taskKind;
+    // The TensorList runtime ABI omits data-pointer entries for zero-element
+    // tensors even though Host shape metadata retains the logical input.
+    // Map each logical input to its compacted non-empty pointer index.
+    uint32_t inputDataIndex[CONCAT_MAX_INPUTS];
     uint64_t inputRowBytes[CONCAT_MAX_INPUTS];
     uint64_t outputPrefixBytes[CONCAT_MAX_INPUTS];
 };
