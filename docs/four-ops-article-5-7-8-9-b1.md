@@ -59,6 +59,16 @@ result near 0.3%: small working sets do not need F/R, while the large working
 set is displaced by the runner. Raw aggregates are in
 `docs/data/transpose-b1-l2-cache.csv`.
 
+A second non-replay B1 profile used Greater's confirmed INT32 key10 run1024
+proxy and compared 900 steady Greater kernel rows. In a Greater-only sequence,
+R0/R1 read hit ratios were 64.068%/64.061% and write hit was 43.390%. Inserting
+the proxy's broadcast Mul before each Greater reduced them to
+52.400%/52.409% and 0.987%; median Greater Task moved from 15.58 to 15.76 us.
+The precondition is smaller than the official runner's 4096x4096 FP32 Mul, yet
+it already changes the cache state materially. B1's nominal 192 MB capacity is
+therefore not evidence for a stable cross-launch phase. These aggregates are
+in `docs/data/greater-key10-b1-l2-cache.csv`.
+
 ## Section 7: exact UB and queue lifetimes
 
 SquareSum derives tiles from physical UB minus an 8 KiB reserve. Host uses the

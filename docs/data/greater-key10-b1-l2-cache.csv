@@ -1,0 +1,3 @@
+mode,steady_greater_rows,task_duration_median_us,r0_hit,r0_miss,r0_hit_percent,r1_hit,r1_miss,r1_hit_percent,write_hit,write_miss,write_hit_percent
+greater-only,900,15.58,23272113,13051887,64.068145,23269472,13054528,64.060874,1893211,2469989,43.390424
+mul-precondition,900,15.76,19036169,17292466,52.399902,19039349,17289270,52.408678,43082,4320118,0.987395
