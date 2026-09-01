@@ -148,8 +148,11 @@ public:
                 sizeof(int32_t);
             const uint32_t widenedSourceBytes =
                 tiling_.tileRowPitchElements * sizeof(int32_t);
+            const uint32_t halfScratchBytes =
+                tiling_.tileRowPitchElements * sizeof(half);
             pipe_.InitBuffer(
-                int8WorkBuffer_, accumulatorBytes + widenedSourceBytes);
+                int8WorkBuffer_,
+                accumulatorBytes + widenedSourceBytes + halfScratchBytes);
         }
     }
 
@@ -268,17 +271,31 @@ private:
 
         AscendC::LocalTensor<int32_t> int8Accumulator;
         AscendC::LocalTensor<int32_t> int8Source;
+        AscendC::LocalTensor<half> int8HalfScratch;
         if constexpr (AscendC::IsSameType<T, int8_t>::value) {
             AscendC::LocalTensor<uint8_t> work =
                 int8WorkBuffer_.Get<uint8_t>();
             const uint32_t accumulatorBytes = tileElements * sizeof(int32_t);
+            const uint32_t widenedSourceBytes = rowPitch * sizeof(int32_t);
             int8Accumulator = work.ReinterpretCast<int32_t>();
             int8Source = work[accumulatorBytes].ReinterpretCast<int32_t>();
-            AscendC::Cast(
-                int8Accumulator,
-                selfLocal,
-                AscendC::RoundMode::CAST_NONE,
-                tileElements);
+            int8HalfScratch =
+                work[accumulatorBytes + widenedSourceBytes]
+                    .ReinterpretCast<half>();
+            // 910B has no direct INT8 -> INT32 vector conversion. Widen each
+            // row through FP16; every INT8 value is exactly representable.
+            for (uint32_t row = 0; row < axisCount; ++row) {
+                AscendC::Cast(
+                    int8HalfScratch,
+                    selfLocal[row * rowPitch],
+                    AscendC::RoundMode::CAST_NONE,
+                    rowPitch);
+                AscendC::Cast(
+                    int8Accumulator[row * rowPitch],
+                    int8HalfScratch,
+                    AscendC::RoundMode::CAST_RINT,
+                    rowPitch);
+            }
         } else if constexpr (AscendC::IsSameType<T, bfloat16_t>::value) {
             // 910B Vector Adds/Add has no native int8 or BF16 path. Keeping
             // the arithmetic in UB still removes the old
@@ -311,9 +328,14 @@ private:
                     outputLocal[localRow * rowPitch];
                 if constexpr (AscendC::IsSameType<T, int8_t>::value) {
                     AscendC::Cast(
-                        int8Source,
+                        int8HalfScratch,
                         sourceLocal,
                         AscendC::RoundMode::CAST_NONE,
+                        rowPitch);
+                    AscendC::Cast(
+                        int8Source,
+                        int8HalfScratch,
+                        AscendC::RoundMode::CAST_RINT,
                         rowPitch);
                     AscendC::LocalTensor<int32_t> destinationAccumulator =
                         int8Accumulator[localRow * rowPitch];
@@ -355,9 +377,14 @@ private:
                     int8Source,
                     static_cast<int32_t>(rowPitch));
                 AscendC::Cast(
-                    outputBytes[row * rowPitch],
+                    int8HalfScratch,
                     accumulatorRow,
                     AscendC::RoundMode::CAST_NONE,
+                    rowPitch);
+                AscendC::Cast(
+                    outputBytes[row * rowPitch],
+                    int8HalfScratch,
+                    AscendC::RoundMode::CAST_RINT,
                     rowPitch);
             }
         }

@@ -79,7 +79,7 @@ bool ConfigureFastTiles(
     // Keep that extra VECCALC storage in the same Host-side UB truth as the
     // Device InitBuffer calls.
     const uint64_t sourceWorkingBytes = typeBytes == 1
-        ? 5U * rowPitchBytes
+        ? 7U * rowPitchBytes
         : rowPitchBytes;
     const uint64_t axisWorkingBytes = typeBytes == 1
         ? 6U * rowPitchBytes
