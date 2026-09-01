@@ -150,6 +150,10 @@ public:
         const bool hasIndex = tiling_.indexElements != 0;
         if (hasIndex) {
             indexLocal = LoadIndex();
+            // The resident index queue is VECIN, but its consumer is Scalar
+            // GetValue rather than a Vector instruction. DeQue does not
+            // fully express that MTE2->Scalar dependency on 910B.
+            AscendC::PipeBarrier<PIPE_ALL>();
         }
 
         const uint64_t block = AscendC::GetBlockIdx();
@@ -174,6 +178,7 @@ public:
         }
 
         if (hasIndex) {
+            AscendC::PipeBarrier<PIPE_ALL>();
             indexQueue_.FreeTensor(indexLocal);
         }
     }
