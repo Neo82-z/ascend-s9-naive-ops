@@ -11,15 +11,16 @@ median of the runner's 30 custom-operator launches.
 
 The final branch was then rebuilt through the compiler-error gate, installed
 into fresh per-operator roots, and rerun once end-to-end. Its Task medians were
-3.95, 14.85, 11.12, and 9.25 us respectively. A later controlled Concat A/B
-removed empty launch groups and established its final 13.72 us median. The complete final pipeline
+3.95, 14.85, 11.12, and 9.25 us respectively. Later controlled Host-lowering
+A/Bs established final SquareSumV1 and Concat medians of 3.02 and 13.72 us.
+The complete final pipeline
 medians and controlled A/B pairs are stored in
 `docs/data/four-ops-b1-final-profile.csv` and
 `docs/data/four-ops-b1-ab.csv`.
 
 | Operator | `e586104` Task | Article branch Task | Delta | NPU matrix |
 |---|---:|---:|---:|---:|
-| SquareSumV1 | 3.76 us | 3.64 us | -3.2% | 21 / 21 |
+| SquareSumV1 | 3.76 us | 3.02 us | -19.7% | 21 / 21 |
 | Concat | 19.87 us | 13.72 us | -31.0% | 20 / 20 |
 | IndexAdd | 2807.82 us | 10.94 us | -99.6% | 30 / 30 |
 | Transpose | 93.94 us | 9.22 us | -90.2% | 28 / 28 |
@@ -116,7 +117,10 @@ alignment.
 Host lowering now removes the expensive semantic work from steady loops:
 
 - SquareSum lowers arbitrary axes to a mixed-prefix odometer plus a contiguous
-  reduction run; last-axis rows use a batched AR reduction.
+  reduction run; last-axis rows use a batched AR reduction. GM output-block
+  ownership is now independent from the maximum UB row batch: the visible 123
+  FP16 rows use eight legal 16-row owners while `tileRows=32` remains only an
+  inner batch limit. Paired Task medians improved by 23.2%.
 - Concat lowers list inputs to row bytes, output prefixes, task ownership, and
   two-dimensional DMA geometry. After ownership-aligned `blockTasks` rounding,
   Host also reduces `blockDim` to the actual number of non-empty task groups;
@@ -159,7 +163,7 @@ The visible B1 stage medians identify different bottlenecks:
 
 | Operator | Scalar | MTE2 | Vector | MTE3 | Next question |
 |---|---:|---:|---:|---:|---|
-| SquareSumV1 | 1.248 us | 0.792 us | 0.234 us | 0.116 us | launch/Scalar floor |
+| SquareSumV1 | 1.150 us | 0.742 us | 0.165 us | 0.126 us | launch/Scalar floor |
 | Concat | 4.533 us | 4.403 us | 0.015 us | 1.355 us | descriptor and address issue count |
 | IndexAdd | 5.78 us | about 2.1 us | 0.191 us | about 0.12 us | final INT8 narrowing / launch floor |
 | Transpose | 2.154 us | 4.064 us | 0.183 us | 0.461 us | reduce per-tile address/instruction cost |
