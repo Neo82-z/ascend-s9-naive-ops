@@ -209,7 +209,12 @@ void ConfigureMatrixCuts(
         const uint32_t columnCuts = static_cast<uint32_t>(
             std::min<uint64_t>(columnBlocks, coresPerBatch / rowCuts));
         const uint32_t product = rowCuts * std::max<uint32_t>(columnCuts, 1U);
-        if (product > bestProduct) {
+        // For equal core utilisation, prefer more row cuts and fewer column
+        // cuts. CopyInput then issues fewer, wider row transfers; this is a
+        // better MTE2 geometry for the grouped-matrix path, whose input stage
+        // dominates the current B1 profile.
+        if (product > bestProduct ||
+            (product == bestProduct && rowCuts > bestRows)) {
             bestRows = rowCuts;
             bestColumns = std::max<uint32_t>(columnCuts, 1U);
             bestProduct = product;
