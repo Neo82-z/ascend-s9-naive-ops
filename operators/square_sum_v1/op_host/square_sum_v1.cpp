@@ -62,21 +62,6 @@ uint64_t AlignUp(uint64_t value, uint64_t alignment)
     return (value + alignment - 1U) / alignment * alignment;
 }
 
-uint64_t Gcd(uint64_t lhs, uint64_t rhs)
-{
-    while (rhs != 0) {
-        const uint64_t remainder = lhs % rhs;
-        lhs = rhs;
-        rhs = remainder;
-    }
-    return lhs;
-}
-
-uint64_t Lcm(uint64_t lhs, uint64_t rhs)
-{
-    return lhs / Gcd(lhs, rhs) * rhs;
-}
-
 bool NormalizeAxes(
     const gert::RuntimeAttrs *attrs,
     uint32_t rank,
@@ -431,10 +416,11 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
             platform.GetCoreNumAiv(), FALLBACK_BLOCK_DIM);
         const uint32_t typeBytes = TypeSize(context->GetInputDesc(0)->GetDataType());
         const uint64_t outputAlignmentElements = UB_ALIGN_BYTES / typeBytes;
-        const uint64_t ownershipGranularity =
-            layout.key == SquareSumV1Key::LAST_AXIS_ROWS
-            ? Lcm(outputAlignmentElements, tiling.tileRows)
-            : outputAlignmentElements;
+        // GM block ownership is independent from the maximum number of rows
+        // batched in one UB tile. Requiring a block range to be a tileRows
+        // multiple needlessly collapses short last-axis reductions to fewer
+        // AIVs; ReduceRows already accepts a partial row batch.
+        const uint64_t ownershipGranularity = outputAlignmentElements;
         const uint64_t workUnits = CeilDiv(
             tiling.outputElements, ownershipGranularity);
         blockDim = static_cast<uint32_t>(
