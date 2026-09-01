@@ -339,7 +339,15 @@ private:
         const uint64_t gmOffset =
             (outer * tiling_.axisElements + axisStart) * tiling_.innerElements +
             innerStart;
-        if (sourceGapBytes <= 0xffffffffULL) {
+        const bool contiguousAligned =
+            sourceGapBytes == 0 && rowPitch == validInner &&
+            (gmOffset * typeBytes) % UB_ALIGN_BYTES == 0;
+        if (contiguousAligned) {
+            AscendC::DataCopy(
+                local,
+                self_[gmOffset],
+                axisCount * validInner);
+        } else if (sourceGapBytes <= 0xffffffffULL) {
             const AscendC::DataCopyExtParams copyParams{
                 static_cast<uint16_t>(axisCount),
                 blockBytes,
@@ -386,7 +394,13 @@ private:
         const uint64_t gmOffset =
             (outer * tiling_.indexElements + item) * tiling_.innerElements +
             innerStart;
-        AscendC::DataCopyPad(local, source_[gmOffset], copyParams, padParams);
+        if (rowPitch == validInner &&
+            (gmOffset * sizeof(T)) % UB_ALIGN_BYTES == 0) {
+            AscendC::DataCopy(local, source_[gmOffset], validInner);
+        } else {
+            AscendC::DataCopyPad(
+                local, source_[gmOffset], copyParams, padParams);
+        }
         sourceQueue_.EnQue(local);
         return sourceQueue_.DeQue<T>();
     }
@@ -411,7 +425,15 @@ private:
         const uint64_t gmOffset =
             (outer * tiling_.axisElements + axisStart) * tiling_.innerElements +
             innerStart;
-        if (sourceGapIsBlockAligned &&
+        const bool contiguousAligned =
+            destinationGapBytes == 0 && rowPitch == validInner &&
+            (gmOffset * typeBytes) % UB_ALIGN_BYTES == 0;
+        if (contiguousAligned) {
+            AscendC::DataCopy(
+                output_[gmOffset],
+                local,
+                axisCount * validInner);
+        } else if (sourceGapIsBlockAligned &&
             destinationGapBytes <= 0xffffffffULL) {
             const AscendC::DataCopyExtParams copyParams{
                 static_cast<uint16_t>(axisCount),
