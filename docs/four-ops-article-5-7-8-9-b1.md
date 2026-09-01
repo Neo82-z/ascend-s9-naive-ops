@@ -88,6 +88,11 @@ The rule is geometric, not stylistic:
 - Transpose keeps two-dimensional `DataCopyPad` for matrix tiles. Replacing a
   single 2-D descriptor with many aligned row copies would increase descriptor
   count; no zero-gap rectangle has yet been identified in the profiled path.
+  An equal-utilisation tie-break from `4 x 10` to `8 x 5` cuts did reduce MTE2
+  from 4.11 us to 3.26 us (-20.7%), but increased Scalar, Vector, and MTE3;
+  paired Task medians regressed from 9.24 us to 9.71 us (+5.1%). It was
+  reverted. Input DMA geometry cannot be optimized independently of the
+  transpose and output geometry.
 
 No path reads or writes beyond the logical allocation to manufacture
 alignment.
@@ -129,9 +134,9 @@ The visible B1 stage medians identify different bottlenecks:
 | SquareSumV1 | 1.248 us | 0.792 us | 0.234 us | 0.116 us | launch/Scalar floor |
 | Concat | 4.629 us | 5.310 us | 0.015 us | 1.235 us | descriptor and address issue count |
 | IndexAdd | 16.0 us | about 2.1 us | 0.018 us | about 0.12 us | remove Scalar index scan, not more DMA tuning |
-| Transpose | 2.154 us | 4.064 us | 0.183 us | 0.461 us | matrix MTE2 geometry and cut selection |
+| Transpose | 2.154 us | 4.064 us | 0.183 us | 0.461 us | joint MTE2/Vector/MTE3 cut model |
 
 The next high-value experiments are therefore an index-to-destination bucket
-plan for IndexAdd and a matrix-cut/MTE2 descriptor study for Transpose. Cross-
+plan for IndexAdd and a joint matrix-cut pipeline model for Transpose. Cross-
 launch L2, unconditional double buffering, and global TPipe ownership changes
 remain outside the evidence boundary.
