@@ -76,28 +76,69 @@ private:
     {
         // At least one segment in this path is shorter than a complete 32B
         // GM block. Separate UB->GM DataCopyPad calls can then touch the same
-        // physical block and are not an exact byte-concatenation primitive,
-        // even when one core owns the row. Keep the generic path exact with
-        // scalar byte accesses; the aligned path above retains batched DMA.
-        for (uint64_t row = rowStart; row < rowEnd; ++row) {
-            const uint64_t outputRowBase = row * tiling_.outputRowBytes;
-            for (uint32_t inputIndex = 0;
-                 inputIndex < tiling_.inputCount;
-                 ++inputIndex) {
-                const uint64_t bytes = tiling_.inputRowBytes[inputIndex];
-                if (bytes == 0) continue;
+        // physical block, even when one core owns the row. Pack the complete
+        // logical byte stream in UB and issue aligned contiguous MTE3 chunks.
+        // Host aligns every inter-core row boundary to 32B, and
+        // copyChunkBytes is also a 32B multiple, so only the global final
+        // chunk may be a true tail.
+        uint64_t row = rowStart;
+        uint32_t inputIndex = 0;
+        uint64_t inputOffset = 0;
+        uint64_t outputOffset = rowStart * tiling_.outputRowBytes;
+        uint64_t remaining =
+            (rowEnd - rowStart) * tiling_.outputRowBytes;
+
+        while (remaining != 0) {
+            const uint32_t chunkBytes = MinU32(
+                remaining, tiling_.copyChunkBytes);
+            AscendC::LocalTensor<uint8_t> local =
+                inputQueue_.AllocTensor<uint8_t>();
+            uint32_t localOffset = 0;
+            while (localOffset < chunkBytes) {
+                while (inputIndex < tiling_.inputCount &&
+                       tiling_.inputRowBytes[inputIndex] == 0) {
+                    ++inputIndex;
+                }
+                if (inputIndex == tiling_.inputCount) {
+                    ++row;
+                    inputIndex = 0;
+                    inputOffset = 0;
+                    continue;
+                }
+
+                const uint64_t inputBytes =
+                    tiling_.inputRowBytes[inputIndex];
+                const uint32_t copyBytes = MinU32(
+                    inputBytes - inputOffset,
+                    chunkBytes - localOffset);
                 AscendC::GlobalTensor<uint8_t> input;
                 input.SetGlobalBuffer(
                     inputs_.GetDataPtr<uint8_t>(inputIndex));
-                const uint64_t inputBase = row * bytes;
-                const uint64_t outputBase = outputRowBase +
-                    tiling_.outputPrefixBytes[inputIndex];
-                for (uint64_t offset = 0; offset < bytes; ++offset) {
-                    output_.SetValue(
-                        outputBase + offset,
-                        input.GetValue(inputBase + offset));
+                const uint64_t inputBase = row * inputBytes + inputOffset;
+                for (uint32_t byte = 0; byte < copyBytes; ++byte) {
+                    local.SetValue(
+                        localOffset + byte,
+                        input.GetValue(inputBase + byte));
+                }
+                localOffset += copyBytes;
+                inputOffset += copyBytes;
+                if (inputOffset == inputBytes) {
+                    ++inputIndex;
+                    inputOffset = 0;
                 }
             }
+
+            AscendC::PipeBarrier<PIPE_ALL>();
+            inputQueue_.EnQue(local);
+            local = inputQueue_.DeQue<uint8_t>();
+            const AscendC::DataCopyExtParams outputParams{
+                1, chunkBytes, 0, 0, 0};
+            AscendC::DataCopyPad(
+                output_[outputOffset], local, outputParams);
+            AscendC::PipeBarrier<PIPE_ALL>();
+            inputQueue_.FreeTensor(local);
+            outputOffset += chunkBytes;
+            remaining -= chunkBytes;
         }
     }
 
