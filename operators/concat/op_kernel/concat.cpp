@@ -196,6 +196,12 @@ private:
                     pad);
                 inputQueue_.EnQue(local);
                 local = inputQueue_.DeQue<uint8_t>();
+                // This queue is VECIN but the consumer is MTE3 directly.
+                // DeQue alone does not establish the cross-pipe MTE2->MTE3
+                // dependency on 910B; without the barrier the beginning of a
+                // concurrently owned segment can be written before MTE2 has
+                // populated it.
+                AscendC::PipeBarrier<PIPE_ALL>();
 
                 const AscendC::DataCopyExtParams outputParams{
                     static_cast<uint16_t>(batchRows),
@@ -211,6 +217,7 @@ private:
                         rowOffset * destinationRowBytes + segmentOffset],
                     local,
                     outputParams);
+                AscendC::PipeBarrier<PIPE_ALL>();
                 inputQueue_.FreeTensor(local);
             }
         }
