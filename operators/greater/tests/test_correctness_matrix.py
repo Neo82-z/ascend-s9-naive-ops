@@ -442,6 +442,22 @@ LARGE_CASES = (
         (32, 1, 1, 1024),
         (torch.int32,),
     ),
+    # run256 first satisfies the full-period key10/11 pipeline gates. The
+    # reused-SELF direction may then be promoted to key27 when the changing
+    # period is invariant across the outer axis; reused-OTHER deliberately
+    # remains on key11 until it has an independent positive performance A/B.
+    MatrixCase(
+        "int32-key10-cross-outer-promotion-reuse-self",
+        (2024, 1, 1, 256),
+        (1, 1, 30, 256),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-key11-cross-outer-promotion-control",
+        (1, 1, 30, 256),
+        (2024, 1, 1, 256),
+        (torch.int32,),
+    ),
     # Narrow compact cross-outer keeps the one 30 x 100 changing period in UB
     # while streaming all 2024 reused rows.  Both exact narrow lowerings and
     # both Greater operand orders must preserve their established semantics.
