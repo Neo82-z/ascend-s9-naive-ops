@@ -95,8 +95,10 @@ The rule is geometric, not stylistic:
   An equal-utilisation tie-break from `4 x 10` to `8 x 5` cuts did reduce MTE2
   from 4.11 us to 3.26 us (-20.7%), but increased Scalar, Vector, and MTE3;
   paired Task medians regressed from 9.24 us to 9.71 us (+5.1%). It was
+  reverted. A balanced `5 x 8` follow-up reduced MTE2 by 14.8% and AIV time
+  by 4.6%, but Task still moved from 9.22 us to 9.37 us (+1.6%); it was also
   reverted. Input DMA geometry cannot be optimized independently of the
-  transpose and output geometry.
+  transpose/output geometry or the launch-level Task floor.
 
 No path reads or writes beyond the logical allocation to manufacture
 alignment.
@@ -147,9 +149,9 @@ The visible B1 stage medians identify different bottlenecks:
 | SquareSumV1 | 1.248 us | 0.792 us | 0.234 us | 0.116 us | launch/Scalar floor |
 | Concat | 4.629 us | 5.310 us | 0.015 us | 1.235 us | descriptor and address issue count |
 | IndexAdd | 5.78 us | about 2.1 us | 0.191 us | about 0.12 us | final INT8 narrowing / launch floor |
-| Transpose | 2.154 us | 4.064 us | 0.183 us | 0.461 us | joint MTE2/Vector/MTE3 cut model |
+| Transpose | 2.154 us | 4.064 us | 0.183 us | 0.461 us | reduce per-tile address/instruction cost |
 
 The next high-value experiments are therefore PTO/ISA-assisted signed INT8
-narrowing for IndexAdd and a joint matrix-cut pipeline model for Transpose. Cross-
+narrowing for IndexAdd and lower per-tile address/instruction cost for Transpose. Cross-
 launch L2, unconditional double buffering, and global TPipe ownership changes
 remain outside the evidence boundary.
