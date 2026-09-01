@@ -17,3 +17,11 @@ the first 90 Greater rows (validation plus two warmups) and sums the remaining
 
 The normalized aggregate used by the audit is
 `docs/data/greater-key10-b1-l2-cache.csv`.
+
+Reproduce either aggregate from the repository root with:
+
+```bash
+python3 scripts/summarize-l2-cache.py \
+  docs/data/raw/greater-key10-b1-l2/greater-only/op_summary_20260901205252.csv \
+  --op-name Greater --skip-rows 90
+```
