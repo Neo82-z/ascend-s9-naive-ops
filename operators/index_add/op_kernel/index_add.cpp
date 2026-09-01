@@ -152,7 +152,8 @@ public:
                 tiling_.tileRowPitchElements * sizeof(half);
             pipe_.InitBuffer(
                 int8WorkBuffer_,
-                accumulatorBytes + widenedSourceBytes + halfScratchBytes);
+                accumulatorBytes + widenedSourceBytes +
+                    2U * halfScratchBytes);
         }
     }
 
@@ -272,6 +273,7 @@ private:
         AscendC::LocalTensor<int32_t> int8Accumulator;
         AscendC::LocalTensor<int32_t> int8Source;
         AscendC::LocalTensor<half> int8HalfScratch;
+        AscendC::LocalTensor<half> int8SelectedScratch;
         if constexpr (AscendC::IsSameType<T, int8_t>::value) {
             AscendC::LocalTensor<uint8_t> work =
                 int8WorkBuffer_.Get<uint8_t>();
@@ -281,6 +283,10 @@ private:
             int8Source = work[accumulatorBytes].ReinterpretCast<int32_t>();
             int8HalfScratch =
                 work[accumulatorBytes + widenedSourceBytes]
+                    .ReinterpretCast<half>();
+            int8SelectedScratch =
+                work[accumulatorBytes + widenedSourceBytes +
+                    rowPitch * sizeof(half)]
                     .ReinterpretCast<half>();
             // 910B has no direct INT8 -> INT32 vector conversion. Widen each
             // row through FP16; every INT8 value is exactly representable.
@@ -376,20 +382,10 @@ private:
                     accumulatorRow,
                     int8Source,
                     static_cast<int32_t>(rowPitch));
-                // Sign-extend the low byte without a compare/select mask.
-                // Arithmetic shifts map [128, 255] back to [-128, -1].
-                AscendC::ShiftLeft(
-                    accumulatorRow,
-                    accumulatorRow,
-                    static_cast<int32_t>(24),
-                    rowPitch);
-                AscendC::ShiftRight(
-                    accumulatorRow,
-                    accumulatorRow,
-                    static_cast<int32_t>(24),
-                    rowPitch);
+                AscendC::LocalTensor<uint8_t> sourceWorkBytes =
+                    int8Source.template ReinterpretCast<uint8_t>();
                 AscendC::LocalTensor<int16_t> int8NarrowScratch =
-                    int8Source.template ReinterpretCast<int16_t>();
+                    sourceWorkBytes.ReinterpretCast<int16_t>();
                 AscendC::Cast(
                     int8NarrowScratch,
                     accumulatorRow,
@@ -400,9 +396,34 @@ private:
                     int8NarrowScratch,
                     AscendC::RoundMode::CAST_RINT,
                     rowPitch);
+                // Convert the modulo byte [0, 255] to signed INT8 range.
+                // ShiftRight is logical on this target, so use an explicit
+                // half comparison and select rather than bit sign-extension.
+                AscendC::LocalTensor<half> adjusted =
+                    sourceWorkBytes.ReinterpretCast<half>();
+                AscendC::LocalTensor<uint8_t> highByteMask =
+                    sourceWorkBytes[rowPitch * sizeof(half)];
+                AscendC::Adds(
+                    adjusted,
+                    int8HalfScratch,
+                    static_cast<half>(-256),
+                    rowPitch);
+                AscendC::CompareScalar(
+                    highByteMask,
+                    int8HalfScratch,
+                    static_cast<half>(127),
+                    AscendC::CMPMODE::GT,
+                    rowPitch);
+                AscendC::Select(
+                    int8SelectedScratch,
+                    highByteMask,
+                    adjusted,
+                    int8HalfScratch,
+                    AscendC::SELMODE::VSEL_TENSOR_TENSOR_MODE,
+                    rowPitch);
                 AscendC::Cast(
                     outputBytes[row * rowPitch],
-                    int8HalfScratch,
+                    int8SelectedScratch,
                     AscendC::RoundMode::CAST_RINT,
                     rowPitch);
             }
