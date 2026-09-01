@@ -199,9 +199,6 @@ void ConfigureMatrixCuts(
     uint32_t bestRows = 1;
     uint32_t bestColumns = 1;
     uint32_t bestProduct = 1;
-    uint64_t bestMaxTileSpan = std::max<uint64_t>(
-        CeilDiv(rowBlocks, bestRows) * rowUnit,
-        CeilDiv(columnBlocks, bestColumns) * columnUnit);
     const uint32_t batchParallelism = static_cast<uint32_t>(
         std::min<uint64_t>(tiling.matrixBatches, cores));
     const uint32_t coresPerBatch = std::max<uint32_t>(
@@ -212,20 +209,10 @@ void ConfigureMatrixCuts(
         const uint32_t columnCuts = static_cast<uint32_t>(
             std::min<uint64_t>(columnBlocks, coresPerBatch / rowCuts));
         const uint32_t product = rowCuts * std::max<uint32_t>(columnCuts, 1U);
-        const uint64_t rowTileSpan = CeilDiv(rowBlocks, rowCuts) * rowUnit;
-        const uint64_t columnTileSpan =
-            CeilDiv(columnBlocks, std::max<uint32_t>(columnCuts, 1U)) *
-            columnUnit;
-        const uint64_t maxTileSpan =
-            std::max<uint64_t>(rowTileSpan, columnTileSpan);
-        if (product > bestProduct ||
-            (product == bestProduct && maxTileSpan < bestMaxTileSpan) ||
-            (product == bestProduct && maxTileSpan == bestMaxTileSpan &&
-                rowCuts > bestRows)) {
+        if (product > bestProduct) {
             bestRows = rowCuts;
             bestColumns = std::max<uint32_t>(columnCuts, 1U);
             bestProduct = product;
-            bestMaxTileSpan = maxTileSpan;
         }
     }
     tiling.matrixRowCuts = bestRows;
