@@ -8,6 +8,10 @@
 
 namespace {
 
+constexpr uint32_t DMA_ALIGN_BYTES = 32;
+constexpr uint32_t CONCAT_UB_BYTES = 64 * 1024;
+constexpr uint32_t CONCAT_COPY_CHUNK_BYTES = 16 * 1024;
+
 bool CheckedMultiply(uint64_t lhs, uint64_t rhs, uint64_t &result)
 {
     if (lhs != 0 && rhs > std::numeric_limits<uint64_t>::max() / lhs) {
@@ -127,29 +131,61 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
                 static_cast<uint64_t>(shape.GetDim(dim)), innerElements, rowElements)) {
             return ge::GRAPH_FAILED;
         }
-        tiling.inputRowBytes[input] = rowElements * typeBytes;
-        tiling.outputPrefixBytes[input] = prefixElements * typeBytes;
+        uint64_t rowBytes = 0;
+        uint64_t prefixBytes = 0;
+        if (!CheckedMultiply(rowElements, typeBytes, rowBytes) ||
+            !CheckedMultiply(prefixElements, typeBytes, prefixBytes) ||
+            prefixElements > std::numeric_limits<uint64_t>::max() - rowElements) {
+            return ge::GRAPH_FAILED;
+        }
+        tiling.inputRowBytes[input] = rowBytes;
+        tiling.outputPrefixBytes[input] = prefixBytes;
         prefixElements += rowElements;
     }
-    tiling.outputRowBytes = prefixElements * typeBytes;
-    // One core owns a complete output row.  Assigning (row, input) pairs to
-    // different cores lets two sub-32B segments update the same GM block and
-    // turns a logically disjoint concat into an MTE3 write race.
-    tiling.taskCount = tiling.outerElements;
-    tiling.tileBytes = 16 * 1024;
+    if (!CheckedMultiply(prefixElements, typeBytes, tiling.outputRowBytes)) {
+        return ge::GRAPH_FAILED;
+    }
+    tiling.ubBytes = CONCAT_UB_BYTES;
+    tiling.copyChunkBytes = CONCAT_COPY_CHUNK_BYTES;
+
+    // If every input segment is an integral number of GM blocks, a task may
+    // own one (outer row, input) segment independently.  This exposes
+    // parallelism for dim=0 and small outer dimensions without introducing
+    // MTE3 read-modify-write races at sub-32B boundaries.
+    bool independentSegments = true;
+    for (uint32_t input = 0; input < inputCount; ++input) {
+        independentSegments = independentSegments &&
+            tiling.inputRowBytes[input] % DMA_ALIGN_BYTES == 0;
+    }
+    if (independentSegments) {
+        if (!CheckedMultiply(
+                tiling.outerElements, inputCount, tiling.taskCount)) {
+            return ge::GRAPH_FAILED;
+        }
+        tiling.taskKind = static_cast<uint32_t>(
+            ConcatTaskKind::ALIGNED_INPUT_SEGMENT);
+    } else {
+        // Otherwise one core owns complete output rows. Assigning two
+        // sub-32B segments in the same GM block to different cores would turn
+        // logically disjoint concat slices into a lossy MTE3 update race.
+        tiling.taskCount = tiling.outerElements;
+        tiling.taskKind = static_cast<uint32_t>(ConcatTaskKind::OUTPUT_ROW);
+    }
 
     auto platform = platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
     const uint32_t cores = std::max<uint32_t>(platform.GetCoreNumAiv(), 1U);
     uint32_t blockDim = 1;
     if (tiling.taskCount != 0 && tiling.outputRowBytes != 0) {
-        const uint64_t rowsPerAlignment =
-            32U / Gcd(32U, tiling.outputRowBytes);
-        const uint64_t workGroups = CeilDiv(tiling.taskCount, rowsPerAlignment);
+        const uint64_t tasksPerAlignment =
+            tiling.taskKind == static_cast<uint32_t>(ConcatTaskKind::OUTPUT_ROW)
+            ? DMA_ALIGN_BYTES / Gcd(DMA_ALIGN_BYTES, tiling.outputRowBytes)
+            : 1U;
+        const uint64_t workGroups = CeilDiv(tiling.taskCount, tasksPerAlignment);
         blockDim = static_cast<uint32_t>(std::min<uint64_t>(cores, workGroups));
-        tiling.blockRows = AlignUp(
-            CeilDiv(tiling.taskCount, blockDim), rowsPerAlignment);
+        tiling.blockTasks = AlignUp(
+            CeilDiv(tiling.taskCount, blockDim), tasksPerAlignment);
     } else {
-        tiling.blockRows = tiling.taskCount;
+        tiling.blockTasks = tiling.taskCount;
     }
     *context->GetTilingData<ConcatTiling>() = tiling;
     context->SetBlockDim(blockDim);
