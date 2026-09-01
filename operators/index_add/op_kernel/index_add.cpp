@@ -142,6 +142,15 @@ public:
         pipe_.InitBuffer(selfQueue_, 1, rowTileBytes);
         pipe_.InitBuffer(sourceQueue_, 1, sourceTileBytes);
         pipe_.InitBuffer(outputQueue_, 1, rowTileBytes);
+        if constexpr (AscendC::IsSameType<T, int8_t>::value) {
+            const uint32_t accumulatorBytes =
+                tiling_.tileAxisElements * tiling_.tileRowPitchElements *
+                sizeof(int32_t);
+            const uint32_t widenedSourceBytes =
+                tiling_.tileRowPitchElements * sizeof(int32_t);
+            pipe_.InitBuffer(
+                int8WorkBuffer_, accumulatorBytes + widenedSourceBytes);
+        }
     }
 
     __aicore__ inline void Process()
@@ -257,8 +266,20 @@ private:
         AscendC::LocalTensor<T> outputLocal = outputQueue_.AllocTensor<T>();
         const uint32_t tileElements = axisCount * rowPitch;
 
-        if constexpr (AscendC::IsSameType<T, int8_t>::value ||
-                      AscendC::IsSameType<T, bfloat16_t>::value) {
+        AscendC::LocalTensor<int32_t> int8Accumulator;
+        AscendC::LocalTensor<int32_t> int8Source;
+        if constexpr (AscendC::IsSameType<T, int8_t>::value) {
+            AscendC::LocalTensor<uint8_t> work =
+                int8WorkBuffer_.Get<uint8_t>();
+            const uint32_t accumulatorBytes = tileElements * sizeof(int32_t);
+            int8Accumulator = work.ReinterpretCast<int32_t>();
+            int8Source = work[accumulatorBytes].ReinterpretCast<int32_t>();
+            AscendC::Cast(
+                int8Accumulator,
+                selfLocal,
+                AscendC::RoundMode::CAST_NONE,
+                tileElements);
+        } else if constexpr (AscendC::IsSameType<T, bfloat16_t>::value) {
             // 910B Vector Adds/Add has no native int8 or BF16 path. Keeping
             // the arithmetic in UB still removes the old
             // axis*inner*index GM loop and scans the index array only once
@@ -288,8 +309,21 @@ private:
                     static_cast<uint32_t>(destination - axisStart);
                 AscendC::LocalTensor<T> destinationLocal =
                     outputLocal[localRow * rowPitch];
-                if constexpr (AscendC::IsSameType<T, int8_t>::value ||
-                              AscendC::IsSameType<T, bfloat16_t>::value) {
+                if constexpr (AscendC::IsSameType<T, int8_t>::value) {
+                    AscendC::Cast(
+                        int8Source,
+                        sourceLocal,
+                        AscendC::RoundMode::CAST_NONE,
+                        rowPitch);
+                    AscendC::LocalTensor<int32_t> destinationAccumulator =
+                        int8Accumulator[localRow * rowPitch];
+                    AscendC::Add(
+                        destinationAccumulator,
+                        destinationAccumulator,
+                        int8Source,
+                        rowPitch);
+                } else if constexpr (
+                    AscendC::IsSameType<T, bfloat16_t>::value) {
                     for (uint32_t inner = 0; inner < validInner; ++inner) {
                         destinationLocal.SetValue(
                             inner,
@@ -305,6 +339,26 @@ private:
                         rowPitch);
                 }
                 sourceQueue_.FreeTensor(sourceLocal);
+            }
+        }
+
+        if constexpr (AscendC::IsSameType<T, int8_t>::value) {
+            AscendC::LocalTensor<uint8_t> outputBytes =
+                outputLocal.template ReinterpretCast<uint8_t>();
+            for (uint32_t row = 0; row < axisCount; ++row) {
+                AscendC::LocalTensor<int32_t> accumulatorRow =
+                    int8Accumulator[row * rowPitch];
+                AscendC::Duplicate(int8Source, static_cast<int32_t>(255), rowPitch);
+                AscendC::And(
+                    accumulatorRow,
+                    accumulatorRow,
+                    int8Source,
+                    static_cast<int32_t>(rowPitch));
+                AscendC::Cast(
+                    outputBytes[row * rowPitch],
+                    accumulatorRow,
+                    AscendC::RoundMode::CAST_NONE,
+                    rowPitch);
             }
         }
 
@@ -464,6 +518,7 @@ private:
     AscendC::TQue<AscendC::TPosition::VECIN, 1> selfQueue_;
     AscendC::TQue<AscendC::TPosition::VECIN, 1> sourceQueue_;
     AscendC::TQue<AscendC::TPosition::VECOUT, 1> outputQueue_;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> int8WorkBuffer_;
 };
 
 }  // namespace device
