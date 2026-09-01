@@ -286,13 +286,24 @@ def main():
     # LAST_AXIS_ROWS partitions output rows into disjoint core ranges, then
     # batches rows only inside each range. It must never skip or duplicate a
     # row when output count is not divisible by either tileRows or blockDim.
-    for output_rows, tile_rows, block_dim in [
-        (1, 32, 1),
-        (123, 32, 4),
-        (2024, 8, 40),
-        (10001, 32, 48),
+    for output_rows, tile_rows, output_alignment, hardware_blocks, expected_blocks in [
+        (1, 32, 16, 40, 1),
+        (123, 32, 16, 40, 8),
+        (2024, 8, 16, 40, 32),
+        (10001, 32, 16, 40, 40),
     ]:
-        block_rows = (output_rows + block_dim - 1) // block_dim
+        work_units = (output_rows + output_alignment - 1) // output_alignment
+        block_dim = min(hardware_blocks, work_units)
+        logical_rows = (output_rows + block_dim - 1) // block_dim
+        block_rows = (
+            (logical_rows + output_alignment - 1) // output_alignment *
+            output_alignment
+        )
+        block_dim = min(
+            block_dim,
+            (output_rows + block_rows - 1) // block_rows,
+        )
+        assert block_dim == expected_blocks
         visited = []
         for block in range(block_dim):
             block_start = block * block_rows

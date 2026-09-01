@@ -427,6 +427,10 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
             std::min<uint64_t>(hardwareAiv, workUnits));
         tiling.blockElements = AlignUp(
             CeilDiv(tiling.outputElements, blockDim), ownershipGranularity);
+        blockDim = static_cast<uint32_t>(
+            std::min<uint64_t>(
+                blockDim,
+                CeilDiv(tiling.outputElements, tiling.blockElements)));
     }
 
     *context->GetTilingData<SquareSumV1Tiling>() = tiling;
