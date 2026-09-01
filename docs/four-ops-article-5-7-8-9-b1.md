@@ -50,6 +50,15 @@ Adding a workspace counter would create a state contract the runner does not
 provide. This direction stays frozen until an external runner fixes tensor
 addresses and demonstrates a benefit in the real `Mul -> operator` sequence.
 
+A dedicated final Transpose run enabled `--aic-metrics=L2Cache --l2=on` in
+that real sequence. Read-channel hit ratios were about 95.2% on launch 0,
+99.2--99.4% on launch 1, and 99.794% aggregated over launches 2--29; steady
+writes were 100% hits. The small B1 working set is therefore already naturally
+warm and has no directional-phase headroom. This complements the B4 Greater
+result near 0.3%: small working sets do not need F/R, while the large working
+set is displaced by the runner. Raw aggregates are in
+`docs/data/transpose-b1-l2-cache.csv`.
+
 ## Section 7: exact UB and queue lifetimes
 
 SquareSum derives tiles from physical UB minus an 8 KiB reserve. Host uses the
