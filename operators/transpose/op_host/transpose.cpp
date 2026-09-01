@@ -63,7 +63,8 @@ bool BuildTiling(
     const gert::Shape &input,
     const gert::RuntimeAttrs *attrs,
     TransposeTiling &tiling,
-    bool &identity)
+    bool &identity,
+    bool &groupedSwap)
 {
     const uint32_t rank = static_cast<uint32_t>(input.GetDimNum());
     if (rank > TRANSPOSE_MAX_RANK) return false;
@@ -75,6 +76,7 @@ bool BuildTiling(
     tiling.rank = rank;
     tiling.totalElements = 1;
     identity = true;
+    groupedSwap = false;
     for (uint32_t i = 0; i < rank; ++i) {
         const int64_t extent = input.GetDim(i);
         if (extent < 0) return false;
@@ -92,8 +94,133 @@ bool BuildTiling(
         tiling.outputShape[outputAxis] = inputShape[inputAxis];
         tiling.inputStrideForOutputAxis[outputAxis] = inputStride[inputAxis];
     }
+    tiling.genericInnerRunElements = 1;
+    int32_t expectedInputAxis = static_cast<int32_t>(rank) - 1;
+    for (int32_t outputAxis = static_cast<int32_t>(rank) - 1;
+         outputAxis >= 0 && expectedInputAxis >= 0;
+         --outputAxis, --expectedInputAxis) {
+        if (permutation[outputAxis] !=
+            static_cast<uint32_t>(expectedInputAxis)) {
+            break;
+        }
+        if (!CheckedMultiply(
+                tiling.genericInnerRunElements,
+                inputShape[expectedInputAxis],
+                tiling.genericInnerRunElements)) {
+            return false;
+        }
+    }
+    if (!identity) {
+        // Recognize an identity batch prefix followed by a cyclic rotation of
+        // the remaining contiguous axes. It is exactly a batched 2-D
+        // transpose after flattening both axis groups. This includes ordinary
+        // rank-2 transpose and common ND swaps such as (0, 3, 1, 2).
+        for (uint32_t prefix = 0; prefix + 1U < rank && !groupedSwap; ++prefix) {
+            bool prefixMatches = true;
+            for (uint32_t axis = 0; axis < prefix; ++axis) {
+                prefixMatches = prefixMatches && permutation[axis] == axis;
+            }
+            if (!prefixMatches) continue;
+            for (uint32_t split = prefix + 1U; split < rank; ++split) {
+                bool matches = true;
+                const uint32_t suffixRank = rank - prefix;
+                const uint32_t shift = split - prefix;
+                for (uint32_t outputAxis = prefix;
+                     outputAxis < rank;
+                     ++outputAxis) {
+                    const uint32_t suffixAxis = outputAxis - prefix;
+                    const uint32_t expected =
+                        prefix + (shift + suffixAxis) % suffixRank;
+                    if (permutation[outputAxis] != expected) {
+                        matches = false;
+                        break;
+                    }
+                }
+                if (!matches) continue;
+                tiling.matrixBatches = 1;
+                tiling.matrixRows = 1;
+                tiling.matrixColumns = 1;
+                for (uint32_t axis = 0; axis < prefix; ++axis) {
+                    if (!CheckedMultiply(
+                            tiling.matrixBatches, inputShape[axis],
+                            tiling.matrixBatches)) {
+                        return false;
+                    }
+                }
+                for (uint32_t axis = prefix; axis < split; ++axis) {
+                    if (!CheckedMultiply(
+                            tiling.matrixRows, inputShape[axis],
+                            tiling.matrixRows)) {
+                        return false;
+                    }
+                }
+                for (uint32_t axis = split; axis < rank; ++axis) {
+                    if (!CheckedMultiply(
+                            tiling.matrixColumns, inputShape[axis],
+                            tiling.matrixColumns)) {
+                        return false;
+                    }
+                }
+                groupedSwap = true;
+                break;
+            }
+        }
+    }
     tiling.tileElements = 4096;
     return true;
+}
+
+void ConfigureMatrixCuts(
+    uint32_t cores,
+    uint32_t typeBytes,
+    TransposeTiling &tiling)
+{
+    uint64_t outputRowBytes = 0;
+    const bool outputRowsAreIndependent = CheckedMultiply(
+        tiling.matrixRows, typeBytes, outputRowBytes) &&
+        outputRowBytes % 32U == 0;
+    if (!outputRowsAreIndependent) {
+        // DataCopyPad writes whole 32-byte GM blocks. If an output row is not
+        // block aligned, two AIVs owning adjacent logical rows could update
+        // the same physical block. Keep the vector transpose, but assign one
+        // complete matrix to one task. Different batches may still run in
+        // parallel when their batch boundaries are aligned (checked below).
+        tiling.matrixRowCuts = 1;
+        tiling.matrixColumnCuts = 1;
+        tiling.matrixTaskCount = tiling.matrixBatches;
+        tiling.matrixBlockDim = static_cast<uint32_t>(
+            std::min<uint64_t>(cores, tiling.matrixTaskCount));
+        return;
+    }
+    const uint64_t rowUnit = typeBytes == 1 ? 32U : 16U;
+    const uint64_t columnUnit = 32U / typeBytes;
+    const uint64_t rowBlocks = CeilDiv(tiling.matrixRows, rowUnit);
+    const uint64_t columnBlocks = CeilDiv(tiling.matrixColumns, columnUnit);
+    uint32_t bestRows = 1;
+    uint32_t bestColumns = 1;
+    uint32_t bestProduct = 1;
+    const uint32_t batchParallelism = static_cast<uint32_t>(
+        std::min<uint64_t>(tiling.matrixBatches, cores));
+    const uint32_t coresPerBatch = std::max<uint32_t>(
+        cores / std::max<uint32_t>(batchParallelism, 1U), 1U);
+    const uint32_t maxRowCuts = static_cast<uint32_t>(
+        std::min<uint64_t>(rowBlocks, coresPerBatch));
+    for (uint32_t rowCuts = 1; rowCuts <= maxRowCuts; ++rowCuts) {
+        const uint32_t columnCuts = static_cast<uint32_t>(
+            std::min<uint64_t>(columnBlocks, coresPerBatch / rowCuts));
+        const uint32_t product = rowCuts * std::max<uint32_t>(columnCuts, 1U);
+        if (product > bestProduct) {
+            bestRows = rowCuts;
+            bestColumns = std::max<uint32_t>(columnCuts, 1U);
+            bestProduct = product;
+        }
+    }
+    tiling.matrixRowCuts = bestRows;
+    tiling.matrixColumnCuts = bestColumns;
+    tiling.matrixTaskCount =
+        tiling.matrixBatches * bestRows * bestColumns;
+    tiling.matrixBlockDim = static_cast<uint32_t>(
+        std::min<uint64_t>(cores, tiling.matrixTaskCount));
 }
 
 }  // namespace
@@ -106,7 +233,10 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     if (storage == nullptr) return ge::GRAPH_FAILED;
     TransposeTiling tiling{};
     bool identity = false;
-    if (!BuildTiling(storage->GetOriginShape(), context->GetAttrs(), tiling, identity)) {
+    bool groupedSwap = false;
+    if (!BuildTiling(
+            storage->GetOriginShape(), context->GetAttrs(), tiling,
+            identity, groupedSwap)) {
         return ge::GRAPH_FAILED;
     }
     auto platform = platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
@@ -115,8 +245,29 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     if (inputDesc == nullptr) return ge::GRAPH_FAILED;
     const uint32_t typeBytes = TypeSize(inputDesc->GetDataType());
     if (typeBytes == 0) return ge::GRAPH_FAILED;
+    uint64_t matrixBatchBytes = 0;
+    if (groupedSwap &&
+        (!CheckedMultiply(
+             tiling.matrixRows, tiling.matrixColumns, matrixBatchBytes) ||
+         !CheckedMultiply(matrixBatchBytes, typeBytes, matrixBatchBytes))) {
+        return ge::GRAPH_FAILED;
+    }
+    const bool serializeMatrixBatches = groupedSwap &&
+        tiling.matrixBatches > 1 && matrixBatchBytes % 32U != 0;
     uint32_t blockDim = 1;
-    if (tiling.totalElements != 0) {
+    if (groupedSwap && tiling.totalElements != 0) {
+        ConfigureMatrixCuts(cores, typeBytes, tiling);
+        if (serializeMatrixBatches) {
+            // Adjacent matrices share a 32-byte GM block. Preserve the
+            // TransData fast path, but let one AIV own every batch so the
+            // read-modify-write tail blocks cannot race.
+            tiling.matrixRowCuts = 1;
+            tiling.matrixColumnCuts = 1;
+            tiling.matrixTaskCount = 1;
+            tiling.matrixBlockDim = 1;
+        }
+        blockDim = tiling.matrixBlockDim;
+    } else if (tiling.totalElements != 0) {
         const uint64_t alignmentElements = 32U / typeBytes;
         const uint64_t workGroups = CeilDiv(tiling.totalElements, alignmentElements);
         blockDim = static_cast<uint32_t>(std::min<uint64_t>(cores, workGroups));
@@ -125,7 +276,12 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     }
     *context->GetTilingData<TransposeTiling>() = tiling;
     context->SetBlockDim(blockDim);
-    context->SetTilingKey(identity ? 0 : 1);
+    const uint32_t tilingKey = identity
+        ? 0U
+        : (groupedSwap
+            ? 2U
+            : (tiling.genericInnerRunElements > 1U ? 3U : 1U));
+    context->SetTilingKey(tilingKey);
     context->GetWorkspaceSizes(1)[0] = 0;
     return ge::GRAPH_SUCCESS;
 }

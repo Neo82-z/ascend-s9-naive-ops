@@ -41,19 +41,16 @@ public:
             const uint32_t length = static_cast<uint32_t>(Min(
                 tiling_.tileElements, end - tileStart));
             AscendC::LocalTensor<T> local = queue_.AllocTensor<T>();
+            uint64_t coordinates[TRANSPOSE_MAX_RANK]{};
+            uint64_t resetDistances[TRANSPOSE_MAX_RANK]{};
+            uint64_t inputOffset = DecodeOutputOffset(
+                tileStart, coordinates, resetDistances);
             for (uint32_t localOffset = 0; localOffset < length; ++localOffset) {
-                const uint64_t outputOffset = tileStart + localOffset;
-                uint64_t remaining = outputOffset;
-                uint64_t inputOffset = 0;
-                for (int32_t axis = static_cast<int32_t>(tiling_.rank) - 1;
-                     axis >= 0;
-                     --axis) {
-                    const uint64_t extent = tiling_.outputShape[axis];
-                    const uint64_t coordinate = extent == 0 ? 0 : remaining % extent;
-                    remaining = extent == 0 ? 0 : remaining / extent;
-                    inputOffset += coordinate * tiling_.inputStrideForOutputAxis[axis];
-                }
                 local.SetValue(localOffset, input_.GetValue(inputOffset));
+                if (localOffset + 1U < length) {
+                    AdvanceOutputOffset(
+                        coordinates, resetDistances, inputOffset);
+                }
             }
             AscendC::PipeBarrier<PIPE_ALL>();
             const AscendC::DataCopyExtParams params{
@@ -64,10 +61,83 @@ public:
         }
     }
 
+    __aicore__ inline void ProcessGenericRuns()
+    {
+        const uint64_t start =
+            static_cast<uint64_t>(AscendC::GetBlockIdx()) *
+            tiling_.blockElements;
+        const uint64_t end = Min(
+            start + tiling_.blockElements, tiling_.totalElements);
+        uint64_t outputOffset = start;
+        while (outputOffset < end) {
+            const uint64_t positionInRun =
+                outputOffset % tiling_.genericInnerRunElements;
+            const uint32_t length = static_cast<uint32_t>(Min(
+                tiling_.tileElements,
+                Min(
+                    end - outputOffset,
+                    tiling_.genericInnerRunElements - positionInRun)));
+            const uint64_t inputOffset = DecodeOutputOffset(outputOffset);
+            Copy(input_[inputOffset], output_[outputOffset], length);
+            outputOffset += length;
+        }
+    }
+
 private:
     __aicore__ inline uint64_t Min(uint64_t lhs, uint64_t rhs) const
     {
         return lhs < rhs ? lhs : rhs;
+    }
+
+    __aicore__ inline uint64_t DecodeOutputOffset(uint64_t outputOffset) const
+    {
+        uint64_t inputOffset = 0;
+        for (int32_t axis = static_cast<int32_t>(tiling_.rank) - 1;
+             axis >= 0;
+             --axis) {
+            const uint64_t extent = tiling_.outputShape[axis];
+            const uint64_t coordinate = outputOffset % extent;
+            outputOffset /= extent;
+            inputOffset +=
+                coordinate * tiling_.inputStrideForOutputAxis[axis];
+        }
+        return inputOffset;
+    }
+
+    __aicore__ inline uint64_t DecodeOutputOffset(
+        uint64_t outputOffset,
+        uint64_t *coordinates,
+        uint64_t *resetDistances) const
+    {
+        uint64_t inputOffset = 0;
+        for (int32_t axis = static_cast<int32_t>(tiling_.rank) - 1;
+             axis >= 0;
+             --axis) {
+            const uint64_t extent = tiling_.outputShape[axis];
+            coordinates[axis] = outputOffset % extent;
+            outputOffset /= extent;
+            inputOffset += coordinates[axis] *
+                tiling_.inputStrideForOutputAxis[axis];
+            resetDistances[axis] = extent *
+                tiling_.inputStrideForOutputAxis[axis];
+        }
+        return inputOffset;
+    }
+
+    __aicore__ inline void AdvanceOutputOffset(
+        uint64_t *coordinates,
+        const uint64_t *resetDistances,
+        uint64_t &inputOffset) const
+    {
+        for (int32_t axis = static_cast<int32_t>(tiling_.rank) - 1;
+             axis >= 0;
+             --axis) {
+            ++coordinates[axis];
+            inputOffset += tiling_.inputStrideForOutputAxis[axis];
+            if (coordinates[axis] < tiling_.outputShape[axis]) return;
+            coordinates[axis] = 0;
+            inputOffset -= resetDistances[axis];
+        }
     }
 
     __aicore__ inline void Copy(
@@ -95,6 +165,417 @@ private:
     AscendC::TQue<AscendC::TPosition::VECIN, 1> queue_;
 };
 
+template <typename T>
+class KernelTransposeMatrix {
+public:
+    static constexpr uint32_t UB_ALIGN_BYTES = 32;
+    static constexpr uint32_t ADDRESS_BUFFER_BYTES = 1024;
+    static constexpr uint32_t MAX_TILE_BYTES = 47U << 10;
+    static constexpr uint32_t MAX_HIGH_TILE = 1024;
+
+    __aicore__ inline void Init(
+        GM_ADDR input,
+        GM_ADDR output,
+        const TransposeTiling &tiling)
+    {
+        tiling_ = tiling;
+        input_.SetGlobalBuffer(
+            reinterpret_cast<__gm__ T *>(input), tiling_.totalElements);
+        output_.SetGlobalBuffer(
+            reinterpret_cast<__gm__ T *>(output), tiling_.totalElements);
+        pipe_.InitBuffer(inputQueue_, 1, MAX_TILE_BYTES);
+        pipe_.InitBuffer(outputQueue_, 1, MAX_TILE_BYTES);
+        pipe_.InitBuffer(addressBuffer_, ADDRESS_BUFFER_BYTES);
+    }
+
+    __aicore__ inline void Process()
+    {
+        constexpr uint32_t dataBlockElements = UB_ALIGN_BYTES / sizeof(T);
+        constexpr uint32_t rowUnit = sizeof(T) == 1 ? 32U : 16U;
+        const uint32_t block = AscendC::GetBlockIdx();
+        const uint32_t partsPerBatch =
+            tiling_.matrixRowCuts * tiling_.matrixColumnCuts;
+        for (uint64_t task = block;
+             task < tiling_.matrixTaskCount;
+             task += tiling_.matrixBlockDim) {
+            const bool serializedBatches =
+                tiling_.matrixTaskCount == 1 &&
+                tiling_.matrixBatches > 1;
+            const uint64_t firstBatch =
+                serializedBatches ? 0 : task / partsPerBatch;
+            const uint64_t batchCount =
+                serializedBatches ? tiling_.matrixBatches : 1;
+            const uint32_t part = static_cast<uint32_t>(task % partsPerBatch);
+            const uint32_t rowPart = part / tiling_.matrixColumnCuts;
+            const uint32_t columnPart = part % tiling_.matrixColumnCuts;
+            const uint64_t rowBlocks =
+                CeilDivU64(tiling_.matrixRows, rowUnit);
+            const uint64_t rowStart =
+                rowBlocks * rowPart / tiling_.matrixRowCuts * rowUnit;
+            const uint64_t rowEnd = MinU64(
+                rowBlocks * (rowPart + 1U) /
+                    tiling_.matrixRowCuts * rowUnit,
+                tiling_.matrixRows);
+            const uint64_t columnBlocks =
+                CeilDivU64(tiling_.matrixColumns, dataBlockElements);
+            const uint64_t columnStart =
+                columnBlocks * columnPart / tiling_.matrixColumnCuts *
+                dataBlockElements;
+            const uint64_t columnEnd = MinU64(
+                columnBlocks * (columnPart + 1U) /
+                    tiling_.matrixColumnCuts * dataBlockElements,
+                tiling_.matrixColumns);
+
+            for (uint64_t batchOffset = 0;
+                 batchOffset < batchCount;
+                 ++batchOffset) {
+                const uint64_t batch = firstBatch + batchOffset;
+                for (uint64_t highStart = rowStart;
+                     highStart < rowEnd;
+                     highStart += MAX_HIGH_TILE) {
+                    const uint32_t highLength = static_cast<uint32_t>(MinU64(
+                        MAX_HIGH_TILE, rowEnd - highStart));
+                    const uint32_t roundHigh = AlignUpU32(highLength, rowUnit);
+                    uint32_t maxLow =
+                        (MAX_TILE_BYTES / sizeof(T)) /
+                        (roundHigh * dataBlockElements) * dataBlockElements;
+                    if (maxLow == 0) maxLow = dataBlockElements;
+                    for (uint64_t lowStart = columnStart;
+                         lowStart < columnEnd;
+                         lowStart += maxLow) {
+                        const uint32_t lowLength = static_cast<uint32_t>(MinU64(
+                            maxLow, columnEnd - lowStart));
+                        TransposeTile(
+                            batch, highStart, lowStart,
+                            highLength, lowLength, roundHigh);
+                    }
+                }
+            }
+        }
+    }
+
+private:
+    __aicore__ inline uint64_t MinU64(uint64_t lhs, uint64_t rhs) const
+    {
+        return lhs < rhs ? lhs : rhs;
+    }
+
+    __aicore__ inline uint64_t CeilDivU64(
+        uint64_t value, uint64_t divisor) const
+    {
+        return value / divisor + static_cast<uint64_t>(value % divisor != 0);
+    }
+
+    __aicore__ inline uint32_t AlignUpU32(
+        uint32_t value, uint32_t alignment) const
+    {
+        return (value + alignment - 1U) / alignment * alignment;
+    }
+
+    __aicore__ inline void TransposeTile(
+        uint64_t batch,
+        uint64_t highStart,
+        uint64_t lowStart,
+        uint32_t highLength,
+        uint32_t lowLength,
+        uint32_t roundHigh)
+    {
+        constexpr uint32_t dataBlockElements = UB_ALIGN_BYTES / sizeof(T);
+        const uint32_t roundLow = AlignUpU32(lowLength, dataBlockElements);
+        AscendC::LocalTensor<T> inputLocal = CopyInput(
+            batch, highStart, lowStart,
+            highLength, lowLength, roundLow);
+        AscendC::LocalTensor<T> outputLocal =
+            outputQueue_.AllocTensor<T>();
+        TransposeLocal(
+            inputLocal, outputLocal, highLength, lowLength,
+            roundHigh, roundLow);
+        inputQueue_.FreeTensor(inputLocal);
+        outputQueue_.EnQue(outputLocal);
+        outputLocal = outputQueue_.DeQue<T>();
+        CopyOutput(
+            batch, highStart, lowStart, highLength, lowLength,
+            roundHigh, outputLocal);
+        outputQueue_.FreeTensor(outputLocal);
+    }
+
+    __aicore__ inline AscendC::LocalTensor<T> CopyInput(
+        uint64_t batch,
+        uint64_t highStart,
+        uint64_t lowStart,
+        uint32_t highLength,
+        uint32_t lowLength,
+        uint32_t roundLow)
+    {
+        AscendC::LocalTensor<T> local = inputQueue_.AllocTensor<T>();
+        const uint32_t blockBytes = lowLength * sizeof(T);
+        const uint64_t sourceGapBytes =
+            (tiling_.matrixColumns - lowLength) * sizeof(T);
+        const AscendC::DataCopyPadExtParams<T> padParams{
+            true,
+            0,
+            static_cast<uint8_t>(roundLow - lowLength),
+            static_cast<T>(0),
+        };
+        const uint64_t gmOffset =
+            batch * tiling_.matrixRows * tiling_.matrixColumns +
+            highStart * tiling_.matrixColumns + lowStart;
+        if (sourceGapBytes <= 0xffffffffULL) {
+            const AscendC::DataCopyExtParams copyParams{
+                static_cast<uint16_t>(highLength),
+                blockBytes,
+                static_cast<uint32_t>(sourceGapBytes),
+                0,
+                0,
+            };
+            AscendC::DataCopyPad(local, input_[gmOffset], copyParams, padParams);
+        } else {
+            const AscendC::DataCopyExtParams oneRow{1, blockBytes, 0, 0, 0};
+            for (uint32_t row = 0; row < highLength; ++row) {
+                AscendC::DataCopyPad(
+                    local[row * roundLow],
+                    input_[gmOffset +
+                        static_cast<uint64_t>(row) * tiling_.matrixColumns],
+                    oneRow,
+                    padParams);
+            }
+        }
+        inputQueue_.EnQue(local);
+        return inputQueue_.DeQue<T>();
+    }
+
+    __aicore__ inline void TransposeLocal(
+        AscendC::LocalTensor<T> inputLocal,
+        AscendC::LocalTensor<T> outputLocal,
+        uint32_t highLength,
+        uint32_t lowLength,
+        uint32_t roundHigh,
+        uint32_t roundLow)
+    {
+        (void)highLength;
+        AscendC::LocalTensor<int32_t> dstList =
+            addressBuffer_.Get<int32_t>();
+        AscendC::LocalTensor<uint64_t> dstListU64 =
+            dstList.ReinterpretCast<uint64_t>();
+        AscendC::LocalTensor<int32_t> srcList = dstList[32];
+        AscendC::LocalTensor<uint64_t> srcListU64 =
+            srcList.ReinterpretCast<uint64_t>();
+        AscendC::LocalTensor<int32_t> dstBackup = dstList[64];
+        AscendC::LocalTensor<int64_t> dstBackupI64 =
+            dstBackup.ReinterpretCast<int64_t>();
+        AscendC::LocalTensor<int32_t> srcBackup = dstList[96];
+        AscendC::LocalTensor<int64_t> srcBackupI64 =
+            srcBackup.ReinterpretCast<int64_t>();
+        const AscendC::CopyRepeatParams copyParams{1, 1, 8, 8};
+
+        if constexpr (sizeof(T) == 1) {
+            BuildAddressLists(
+                inputLocal, outputLocal, roundHigh, roundLow,
+                srcList, srcBackup, srcBackupI64,
+                dstList, dstBackup, dstBackupI64, copyParams);
+            AscendC::TransDataTo5HDParams params;
+            if (roundHigh > 32) {
+                params.repeatTimes = roundHigh / 32;
+                params.dstRepStride = 1;
+                params.srcRepStride = roundLow;
+            }
+            for (uint32_t column = 0; column < lowLength; column += 32) {
+                AscendC::TransDataTo5HD<T>(dstListU64, srcListU64, params);
+                // 8-bit transpose is emitted as four dependent half-select
+                // instructions.  The following address-list updates must not
+                // overtake the preceding TransDataTo5HD on PIPE_V.
+                AscendC::PipeBarrier<PIPE_V>();
+                AscendC::Adds(
+                    srcBackup, srcBackup,
+                    static_cast<int32_t>(roundLow * 16 * sizeof(T)),
+                    (uint64_t[]){0x55555555}, 1, {});
+                AscendC::Copy(srcList, srcBackup, 32, 1, copyParams);
+                AscendC::Copy(dstList, dstBackup, 32, 1, copyParams);
+                params.dstHighHalf = true;
+                AscendC::TransDataTo5HD<T>(dstListU64, srcListU64, params);
+                AscendC::PipeBarrier<PIPE_V>();
+                AscendC::Copy(srcList, srcBackup, 32, 1, copyParams);
+                AscendC::Adds(
+                    dstBackup, dstBackup,
+                    static_cast<int32_t>(roundHigh * 16 * sizeof(T)),
+                    (uint64_t[]){0x55555555}, 1, {});
+                AscendC::Copy(dstList, dstBackup, 32, 1, copyParams);
+                params.srcHighHalf = true;
+                AscendC::TransDataTo5HD<T>(dstListU64, srcListU64, params);
+                AscendC::PipeBarrier<PIPE_V>();
+                AscendC::Adds(
+                    srcBackup, srcBackup,
+                    -static_cast<int32_t>(roundLow * 16 * sizeof(T)),
+                    (uint64_t[]){0x55555555}, 1, {});
+                AscendC::Copy(srcList, srcBackup, 32, 1, copyParams);
+                AscendC::Copy(dstList, dstBackup, 32, 1, copyParams);
+                params.dstHighHalf = false;
+                AscendC::TransDataTo5HD<T>(dstListU64, srcListU64, params);
+                AscendC::PipeBarrier<PIPE_V>();
+                AscendC::Adds(
+                    srcBackup, srcBackup, 32,
+                    (uint64_t[]){0x55555555}, 1, {});
+                AscendC::Copy(srcList, srcBackup, 32, 1, copyParams);
+                AscendC::Adds(
+                    dstBackup, dstBackup,
+                    static_cast<int32_t>(roundHigh * 16 * sizeof(T)),
+                    (uint64_t[]){0x55555555}, 1, {});
+                AscendC::Copy(dstList, dstBackup, 32, 1, copyParams);
+                params.srcHighHalf = false;
+            }
+        } else if constexpr (sizeof(T) == 2) {
+            BuildAddressLists(
+                inputLocal, outputLocal, roundHigh, roundLow,
+                srcList, srcBackup, srcBackupI64,
+                dstList, dstBackup, dstBackupI64, copyParams);
+            AscendC::TransDataTo5HDParams params;
+            if (roundHigh > 16) {
+                params.repeatTimes = roundHigh / 16;
+                params.dstRepStride = 1;
+                params.srcRepStride = roundLow;
+            }
+            for (uint32_t column = 0; column < lowLength; column += 16) {
+                AscendC::TransDataTo5HD<T>(dstListU64, srcListU64, params);
+                AscendC::Adds(
+                    srcBackup, srcBackup, 32,
+                    (uint64_t[]){0x55555555}, 1, {});
+                AscendC::Copy(srcList, srcBackup, 32, 1, copyParams);
+                AscendC::Adds(
+                    dstBackup, dstBackup,
+                    static_cast<int32_t>(roundHigh * 16 * sizeof(T)),
+                    (uint64_t[]){0x55555555}, 1, {});
+                AscendC::Copy(dstList, dstBackup, 32, 1, copyParams);
+            }
+        } else {
+            AscendC::CreateVecIndex(dstList, 0, 16);
+            AscendC::Muls(
+                srcList, dstList,
+                static_cast<int32_t>(roundLow * sizeof(T)), 16);
+            AscendC::Adds(
+                srcList, srcList,
+                static_cast<int32_t>(inputLocal.GetPhyAddr()), 16);
+            AscendC::Cast(
+                srcBackupI64, srcList, AscendC::RoundMode::CAST_NONE, 16);
+            AscendC::Copy(srcList, srcBackup, 32, 1, copyParams);
+            AscendC::ShiftRight(dstList, dstList, 1, 16);
+            AscendC::Muls(
+                dstList, dstList,
+                static_cast<int32_t>(roundHigh * sizeof(T)), 16);
+            AscendC::Adds(
+                dstList, dstList,
+                static_cast<int32_t>(outputLocal.GetPhyAddr()), 16);
+            AscendC::Adds(
+                dstList, dstList, 32,
+                (uint64_t[]){0xaaaa}, 1, {});
+            AscendC::Cast(
+                dstBackupI64, dstList, AscendC::RoundMode::CAST_NONE, 16);
+            AscendC::Copy(dstList, dstBackup, 32, 1, copyParams);
+            AscendC::TransDataTo5HDParams params;
+            if (roundHigh > 16) {
+                params.repeatTimes = roundHigh / 16;
+                params.dstRepStride = 2;
+                params.srcRepStride = roundLow * 2;
+            }
+            for (uint32_t column = 0; column < lowLength; column += 8) {
+                AscendC::TransDataTo5HD<T>(dstListU64, srcListU64, params);
+                AscendC::Adds(
+                    srcBackup, srcBackup, 32,
+                    (uint64_t[]){0x55555555}, 1, {});
+                AscendC::Copy(srcList, srcBackup, 32, 1, copyParams);
+                AscendC::Adds(
+                    dstBackup, dstBackup,
+                    static_cast<int32_t>(roundHigh * 8 * sizeof(T)),
+                    (uint64_t[]){0x55555555}, 1, {});
+                AscendC::Copy(dstList, dstBackup, 32, 1, copyParams);
+            }
+        }
+    }
+
+    __aicore__ inline void BuildAddressLists(
+        AscendC::LocalTensor<T> inputLocal,
+        AscendC::LocalTensor<T> outputLocal,
+        uint32_t roundHigh,
+        uint32_t roundLow,
+        AscendC::LocalTensor<int32_t> srcList,
+        AscendC::LocalTensor<int32_t> srcBackup,
+        AscendC::LocalTensor<int64_t> srcBackupI64,
+        AscendC::LocalTensor<int32_t> dstList,
+        AscendC::LocalTensor<int32_t> dstBackup,
+        AscendC::LocalTensor<int64_t> dstBackupI64,
+        const AscendC::CopyRepeatParams &copyParams)
+    {
+        AscendC::CreateVecIndex(dstList, 0, 16);
+        AscendC::Muls(
+            srcList, dstList,
+            static_cast<int32_t>(roundLow * sizeof(T)), 16);
+        AscendC::Adds(
+            srcList, srcList,
+            static_cast<int32_t>(inputLocal.GetPhyAddr()), 16);
+        AscendC::Cast(
+            srcBackupI64, srcList, AscendC::RoundMode::CAST_NONE, 16);
+        AscendC::Copy(srcList, srcBackup, 32, 1, copyParams);
+        AscendC::Muls(
+            dstList, dstList,
+            static_cast<int32_t>(roundHigh * sizeof(T)), 16);
+        AscendC::Adds(
+            dstList, dstList,
+            static_cast<int32_t>(outputLocal.GetPhyAddr()), 16);
+        AscendC::Cast(
+            dstBackupI64, dstList, AscendC::RoundMode::CAST_NONE, 16);
+        AscendC::Copy(dstList, dstBackup, 32, 1, copyParams);
+    }
+
+    __aicore__ inline void CopyOutput(
+        uint64_t batch,
+        uint64_t highStart,
+        uint64_t lowStart,
+        uint32_t highLength,
+        uint32_t lowLength,
+        uint32_t roundHigh,
+        AscendC::LocalTensor<T> local)
+    {
+        constexpr uint32_t dataBlockElements = UB_ALIGN_BYTES / sizeof(T);
+        const uint32_t blockBytes = highLength * sizeof(T);
+        const uint32_t sourceStrideBlocks =
+            (roundHigh - highLength) / dataBlockElements;
+        const bool sourceGapIsBlockAligned =
+            (roundHigh - highLength) % dataBlockElements == 0;
+        const uint64_t destinationGapBytes =
+            (tiling_.matrixRows - highLength) * sizeof(T);
+        const uint64_t gmOffset =
+            batch * tiling_.matrixRows * tiling_.matrixColumns +
+            lowStart * tiling_.matrixRows + highStart;
+        if (sourceGapIsBlockAligned &&
+            destinationGapBytes <= 0xffffffffULL) {
+            const AscendC::DataCopyExtParams copyParams{
+                static_cast<uint16_t>(lowLength),
+                blockBytes,
+                sourceStrideBlocks,
+                static_cast<uint32_t>(destinationGapBytes),
+                0,
+            };
+            AscendC::DataCopyPad(output_[gmOffset], local, copyParams);
+        } else {
+            const AscendC::DataCopyExtParams oneRow{1, blockBytes, 0, 0, 0};
+            for (uint32_t row = 0; row < lowLength; ++row) {
+                AscendC::DataCopyPad(
+                    output_[gmOffset +
+                        static_cast<uint64_t>(row) * tiling_.matrixRows],
+                    local[row * roundHigh],
+                    oneRow);
+            }
+        }
+    }
+
+    TransposeTiling tiling_{};
+    AscendC::GlobalTensor<T> input_;
+    AscendC::GlobalTensor<T> output_;
+    AscendC::TPipe pipe_;
+    AscendC::TQue<AscendC::TPosition::VECIN, 1> inputQueue_;
+    AscendC::TQue<AscendC::TPosition::VECOUT, 1> outputQueue_;
+    AscendC::TBuf<> addressBuffer_;
+};
+
 }  // namespace device
 
 extern "C" __global__ __aicore__ void transpose(
@@ -106,11 +587,19 @@ extern "C" __global__ __aicore__ void transpose(
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
     REGISTER_TILING_DEFAULT(TransposeTiling);
     GET_TILING_DATA(tilingData, tiling);
-    device::KernelTranspose<DTYPE_INPUT> op;
-    op.Init(input, output, tilingData);
-    if (TILING_KEY_IS(0)) {
-        op.ProcessIdentity();
-    } else if (TILING_KEY_IS(1)) {
-        op.ProcessGeneric();
+    if (TILING_KEY_IS(2)) {
+        device::KernelTransposeMatrix<DTYPE_INPUT> op;
+        op.Init(input, output, tilingData);
+        op.Process();
+    } else {
+        device::KernelTranspose<DTYPE_INPUT> op;
+        op.Init(input, output, tilingData);
+        if (TILING_KEY_IS(0)) {
+            op.ProcessIdentity();
+        } else if (TILING_KEY_IS(1)) {
+            op.ProcessGeneric();
+        } else if (TILING_KEY_IS(3)) {
+            op.ProcessGenericRuns();
+        }
     }
 }
