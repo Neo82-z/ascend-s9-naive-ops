@@ -302,6 +302,21 @@ LARGE_CASES = (
         (2024, 30, 100),
         (torch.int32,),
     ),
+    # Probe E controls share physical key10 but deliberately select opposite
+    # leaves.  run256 fits the complete 30-row period in one batch; run1024
+    # is still single-segment but the UB planner limits it to eight rows.
+    MatrixCase(
+        "int32-key10-full-period-probe-control",
+        (80, 1, 256),
+        (80, 30, 256),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-key10-multi-batch-probe-control",
+        (80, 1, 1024),
+        (80, 30, 1024),
+        (torch.int32,),
+    ),
     # Compact-gather coverage beyond the former 27-phase proxy limit. run300
     # owns 75 lookup phases; run500 owns 125 and also requires the compact UB
     # planner to reduce the row batch below the row-pitched maximum.

@@ -10,6 +10,9 @@
 #ifndef CONFIG_INT32_ROUTE_PROBE_MASK
 #define CONFIG_INT32_ROUTE_PROBE_MASK 0
 #endif
+#ifndef CONFIG_INT32_KEY10_FULL_PERIOD_PROBE
+#define CONFIG_INT32_KEY10_FULL_PERIOD_PROBE 0
+#endif
 namespace device {
 
 // 普通路径保持单 buffer。Host 只把满足复用、行数和 UB 门槛的流水
@@ -24,6 +27,12 @@ constexpr uint32_t INNER_RUN_CONTIGUOUS = 1;
 constexpr bool USE_INT32_MAX_EQ = CONFIG_INT32_MAX_EQ != 0;
 constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
 constexpr uint64_t INT32_ROUTE_PROBE_MASK = CONFIG_INT32_ROUTE_PROBE_MASK;
+constexpr bool PROBE_INT32_KEY10_FULL_PERIOD =
+    CONFIG_INT32_KEY10_FULL_PERIOD_PROBE != 0;
+static_assert(
+    CONFIG_INT32_KEY10_FULL_PERIOD_PROBE == 0 ||
+    CONFIG_INT32_KEY10_FULL_PERIOD_PROBE == 1,
+    "key10 full-period probe must be 0 or 1");
 static_assert(
     INT32_ROUTE_PROBE_MASK == 0 ||
     INT32_ROUTE_PROBE_MASK == 1024 ||
@@ -3680,6 +3689,15 @@ public:
                     ? OperandSide::SELF
                     : OperandSide::OTHER;
                 ProcessPipelinedInt32FullPeriods<ReusedSide>();
+                if constexpr (
+                    PROBE_INT32_KEY10_FULL_PERIOD &&
+                    Policy::PIPELINE == PipelineKind::REUSED_SELF) {
+                    // Probe E is intentionally narrower than physical-key
+                    // Probe D: only key10's full-period leaf is repeated.
+                    // The multi-batch leaf below remains a single execution.
+                    ProcessPipelinedInt32FullPeriods<ReusedSide>();
+                    ProcessPipelinedInt32FullPeriods<ReusedSide>();
+                }
                 return;
             }
         }
@@ -3822,9 +3840,10 @@ public:
         // Full-period batches previously stayed on key9 because there is only
         // one changing-input batch per period. Across outer periods, however,
         // every core owns a long FIFO of such batches. Keep the compact reused
-        // row single-buffered and use key10/11's depth-2 changing/output queues
-        // to prefetch the next large rectangle before computing the current
-        // one. The Host admits this executor only for direct zero-stride
+        // row single-buffered and use key10/11's depth-2 changing queue to
+        // prefetch the next large rectangle before computing the current one.
+        // Output remains depth 1 and holds one complete row batch. The Host
+        // admits this executor only for direct zero-stride
         // Min/Max tiles and when at least two period chunks exist per core.
         constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
         const uint64_t changingRowStep =

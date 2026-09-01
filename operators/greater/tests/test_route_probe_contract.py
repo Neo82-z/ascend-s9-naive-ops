@@ -2,6 +2,8 @@ import re
 import unittest
 from pathlib import Path
 
+from operators.greater.pattern_model import build_pattern_report
+
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 KERNEL = REPO_ROOT / "operators/greater/op_kernel/greater.cpp"
@@ -85,6 +87,67 @@ class RouteProbeContractTest(unittest.TestCase):
         self.assertIn(
             "int32_route_probe_mask=${submission_int32_route_probe_mask}",
             source,
+        )
+
+    def test_probe_e_repeats_only_key10_full_period_leaf(self) -> None:
+        source = KERNEL.read_text(encoding="utf-8")
+        start = source.index(
+            "if (innerRunMetadata.segmentCount == 1 &&\n"
+            "                innerRunMetadata.batchRows == innerRunMetadata.periodRows)"
+        )
+        end = source.index("// Scheduler", start)
+        leaf = source[start:end]
+        self.assertIn("PROBE_INT32_KEY10_FULL_PERIOD", leaf)
+        self.assertIn(
+            "Policy::PIPELINE == PipelineKind::REUSED_SELF", leaf
+        )
+        self.assertEqual(
+            leaf.count("ProcessPipelinedInt32FullPeriods<ReusedSide>();"),
+            3,
+        )
+        self.assertNotIn("ProcessPipelinedReusedInnerRunTiles", leaf)
+
+    def test_probe_e_controls_select_opposite_key10_leaves(self) -> None:
+        common = {
+            "dtype": "int32",
+            "available_cores": 40,
+            "configured_batch_rows": 8,
+            "double_buffer_enabled": True,
+            "int32_reused_row_batch_enabled": True,
+            "int32_ub_broadcast_flat_enabled": True,
+        }
+        full = build_pattern_report(
+            (80, 1, 256), (80, 30, 256), **common
+        )
+        multi = build_pattern_report(
+            (80, 1, 1024), (80, 30, 1024), **common
+        )
+        for report in (full, multi):
+            self.assertEqual(report["segment_count"], 1)
+            self.assertEqual(
+                report["int32_batch_analysis"]["period_row_count"], 30
+            )
+            self.assertGreaterEqual(report["block_dim"], 1)
+        self.assertEqual(full["batch_rows"], 30)
+        self.assertEqual(multi["batch_rows"], 8)
+
+    def test_probe_e_packaging_is_explicit_and_excludes_route_masks(self) -> None:
+        cmake = CMAKE.read_text(encoding="utf-8")
+        packager = PACKAGER.read_text(encoding="utf-8")
+        self.assertIn(
+            "ASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE", cmake
+        )
+        self.assertIn(
+            "key10 full-period probe requires the physical route-probe mask to be 0",
+            cmake,
+        )
+        self.assertIn("--key10-full-period-probe", packager)
+        self.assertIn(
+            "key10 full-period probe requires route-probe mask 0", packager
+        )
+        self.assertIn(
+            "int32_key10_full_period_probe=${submission_int32_key10_full_period_probe}",
+            packager,
         )
 
 

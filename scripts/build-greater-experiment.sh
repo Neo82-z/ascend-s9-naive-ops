@@ -21,6 +21,7 @@ int32_max_eq_compare="${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:-OFF}"
 int32_ub_broadcast_flat="${ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT:-OFF}"
 int32_max_tile_elements="${ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS:-0}"
 int32_route_probe_mask="${ASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK:-0}"
+int32_key10_full_period_probe="${ASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE:-OFF}"
 fp32_dense_tile_elements="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
 save_kernel_temps="${ASCEND_S9_SAVE_KERNEL_TEMPS:-ON}"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
@@ -77,6 +78,16 @@ if [[ ! "${int32_max_tile_elements}" =~ ^[0-9]+$ ]]; then
 fi
 if [[ ! "${int32_route_probe_mask}" =~ ^(0|1024|144704000|170917888|180355072)$ ]]; then
   echo "ASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK must be 0 or an audited A/B/C/key10 mask" >&2
+  exit 2
+fi
+if [[ "${int32_key10_full_period_probe}" != "ON" && \
+      "${int32_key10_full_period_probe}" != "OFF" ]]; then
+  echo "ASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE must be ON or OFF" >&2
+  exit 2
+fi
+if [[ "${int32_key10_full_period_probe}" == "ON" && \
+      "${int32_route_probe_mask}" != "0" ]]; then
+  echo "key10 full-period probe requires route-probe mask 0" >&2
   exit 2
 fi
 if [[ "${fp32_dense_tile_elements}" != "4096" && \
@@ -188,6 +199,9 @@ fi
 if [[ "${int32_route_probe_mask}" != "0" ]]; then
   config_label+="-routepm${int32_route_probe_mask}"
 fi
+if [[ "${int32_key10_full_period_probe}" == "ON" ]]; then
+  config_label+="-k10fullp1"
+fi
 if [[ "${fp32_dense_tile_elements}" != "4096" ]]; then
   config_label+="-f32tile${fp32_dense_tile_elements}"
 fi
@@ -249,6 +263,7 @@ fi
   echo "  -DASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT=${int32_ub_broadcast_flat}"
   echo "  -DASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS=${int32_max_tile_elements}"
   echo "  -DASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK=${int32_route_probe_mask}"
+  echo "  -DASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE=${int32_key10_full_period_probe}"
   echo "  -DASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS=${fp32_dense_tile_elements}"
   echo "  -DASCEND_S9_GREATER_MATERIALIZED_PERIOD=${materialized_period}"
   echo "  -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD=${cross_scalar_period}"
@@ -268,6 +283,7 @@ fi
     -DASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT="${int32_ub_broadcast_flat}" \
     -DASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS="${int32_max_tile_elements}" \
     -DASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK="${int32_route_probe_mask}" \
+    -DASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE="${int32_key10_full_period_probe}" \
     -DASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS="${fp32_dense_tile_elements}" \
     -DASCEND_S9_GREATER_MATERIALIZED_PERIOD="${materialized_period}" \
     -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD="${cross_scalar_period}" \
@@ -382,6 +398,7 @@ fi
   echo "int32_ub_broadcast_flat=${int32_ub_broadcast_flat}"
   echo "int32_max_tile_elements=${int32_max_tile_elements}"
   echo "int32_route_probe_mask=${int32_route_probe_mask}"
+  echo "int32_key10_full_period_probe=${int32_key10_full_period_probe}"
   echo "fp32_dense_tile_elements=${fp32_dense_tile_elements}"
   echo "materialized_period=${materialized_period}"
   echo "cross_scalar_period=${cross_scalar_period}"
