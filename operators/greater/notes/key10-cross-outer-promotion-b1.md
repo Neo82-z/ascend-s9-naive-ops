@@ -61,3 +61,46 @@ structure. A flat OJ result would close this scheduler hypothesis and return
 the next optimization to the two key10 leaves (full-period versus multi-batch),
 especially reused-row prefetch and the single-buffered output/scratch lifetime.
 
+## B4 confirmation after Probe E
+
+Date: 2026-09-02. Production/probe base: `a4a0827`. Candidate source tip:
+`dbceed7` (the production Host change is `72d23d7`; later commits add only
+correctness/evidence cases).
+
+Probe E returned Case2 `413.45 us` and total `732.39 us`. Compared with the
+key10-family probe, its full-period-only repetition produced no positive delay
+signal, so the hidden call is dominated by key10's multi-batch leaf.
+
+Before retesting cross-outer promotion, four key10-local alternatives were
+closed on the same Ascend910B4/CANN 8.5.0 machine and the same run1024 proxy:
+
+| Candidate | B4 Task median | Baseline | Decision |
+|---|---:|---:|---|
+| production key10 multi | `21.980 us` | — | reference |
+| switch to larger single-buffer epochs (`7174887`) | `21.760 us` | `21.980 us` | reject: only about 1% |
+| alias zero tensor to dead changing input (`a57272f`) | `22.460 us` | `21.980 us` | reject: `+2.18%` |
+| one-block contiguous batch transport (`623255a`) | `22.980 us` | `21.980 us` | reject: `+4.55%` |
+| 256-byte changing-queue phase shift (`69558f7`) | `22.420 us` | `21.980 us` | reject: `+2.00%` |
+
+An earlier one-repeat zero-source attempt (`4e74e56`) is invalid: count-mode
+VSEL still advanced beyond the shortened source and raised a Vector UB
+out-of-bounds exception. It must never be packaged.
+
+The cross-outer candidate was then measured with the legal key10+cross-axis
+shape `(2024,1,1,256)` vs `(1,1,30,256)`. Each entry is the median of 50
+post-warmup Greater task-event samples; order was baseline/candidate twice.
+
+| Pair | Baseline | Candidate | Delta | Correct |
+|---|---:|---:|---:|---|
+| 1 | `13199.27 us` | `11672.34 us` | **-11.57%** | yes |
+| 2 | `13266.98 us` | `11694.32 us` | **-11.85%** | yes |
+
+This is the first B4 result in this round that clears the structural 8% gate.
+It confirms that key10 legality must not terminate candidate generation when
+the unchanged key27 legality/cost checks also pass.
+
+The platform SSH endpoint reset while the final single-launch route profile
+was running and subsequently timed out. Therefore the 455-case package gate
+and submission archive were not completed in this session. The next B4 run
+must still confirm the profiled suffix is `_27`, pass the complete matrix, and
+package with route mask 0 and the key10 full-period probe disabled.
