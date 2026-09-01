@@ -74,24 +74,30 @@ private:
         uint64_t rowStart,
         uint64_t rowEnd)
     {
-        const uint64_t rowCount = rowEnd - rowStart;
-        for (uint32_t inputIndex = 0;
-             inputIndex < tiling_.inputCount;
-             ++inputIndex) {
-            const uint64_t bytes = tiling_.inputRowBytes[inputIndex];
-            if (bytes == 0) continue;
-
-            AscendC::GlobalTensor<uint8_t> input;
-            input.SetGlobalBuffer(inputs_.GetDataPtr<uint8_t>(inputIndex));
-            CopyRows(
-                input,
-                rowStart * bytes,
-                bytes,
-                rowStart * tiling_.outputRowBytes +
-                    tiling_.outputPrefixBytes[inputIndex],
-                tiling_.outputRowBytes,
-                rowCount,
-                bytes);
+        // At least one segment in this path is shorter than a complete 32B
+        // GM block. Separate UB->GM DataCopyPad calls can then touch the same
+        // physical block and are not an exact byte-concatenation primitive,
+        // even when one core owns the row. Keep the generic path exact with
+        // scalar byte accesses; the aligned path above retains batched DMA.
+        for (uint64_t row = rowStart; row < rowEnd; ++row) {
+            const uint64_t outputRowBase = row * tiling_.outputRowBytes;
+            for (uint32_t inputIndex = 0;
+                 inputIndex < tiling_.inputCount;
+                 ++inputIndex) {
+                const uint64_t bytes = tiling_.inputRowBytes[inputIndex];
+                if (bytes == 0) continue;
+                AscendC::GlobalTensor<uint8_t> input;
+                input.SetGlobalBuffer(
+                    inputs_.GetDataPtr<uint8_t>(inputIndex));
+                const uint64_t inputBase = row * bytes;
+                const uint64_t outputBase = outputRowBase +
+                    tiling_.outputPrefixBytes[inputIndex];
+                for (uint64_t offset = 0; offset < bytes; ++offset) {
+                    output_.SetValue(
+                        outputBase + offset,
+                        input.GetValue(inputBase + offset));
+                }
+            }
         }
     }
 
