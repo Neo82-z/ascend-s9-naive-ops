@@ -252,10 +252,13 @@ private:
         AscendC::LocalTensor<T> outputLocal = outputQueue_.AllocTensor<T>();
         const uint32_t tileElements = axisCount * rowPitch;
 
-        if constexpr (AscendC::IsSameType<T, int8_t>::value) {
-            // 910B Vector Add has no native int8 path. Keeping the arithmetic
-            // in UB still removes the old axis*inner*index GM loop and scans
-            // the index array only once per destination tile.
+        if constexpr (AscendC::IsSameType<T, int8_t>::value ||
+                      AscendC::IsSameType<T, bfloat16_t>::value) {
+            // 910B Vector Adds/Add has no native int8 or BF16 path. Keeping
+            // the arithmetic in UB still removes the old
+            // axis*inner*index GM loop and scans the index array only once
+            // per destination tile. BF16 uses AddValues so each update keeps
+            // the reference path's BF16 rounding point.
             for (uint32_t element = 0; element < tileElements; ++element) {
                 outputLocal.SetValue(element, selfLocal.GetValue(element));
             }
@@ -280,7 +283,8 @@ private:
                     static_cast<uint32_t>(destination - axisStart);
                 AscendC::LocalTensor<T> destinationLocal =
                     outputLocal[localRow * rowPitch];
-                if constexpr (AscendC::IsSameType<T, int8_t>::value) {
+                if constexpr (AscendC::IsSameType<T, int8_t>::value ||
+                              AscendC::IsSameType<T, bfloat16_t>::value) {
                     for (uint32_t inner = 0; inner < validInner; ++inner) {
                         destinationLocal.SetValue(
                             inner,
