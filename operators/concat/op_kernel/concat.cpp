@@ -57,8 +57,7 @@ private:
             if (bytes == 0) continue;
 
             AscendC::GlobalTensor<uint8_t> input;
-            input.SetGlobalBuffer(inputs_.GetDataPtr<uint8_t>(
-                tiling_.inputDataIndex[inputIndex]));
+            input.SetGlobalBuffer(inputs_.GetDataPtr<uint8_t>(inputIndex));
             CopyRows(
                 input,
                 outerIndex * bytes,
@@ -83,8 +82,7 @@ private:
             if (bytes == 0) continue;
 
             AscendC::GlobalTensor<uint8_t> input;
-            input.SetGlobalBuffer(inputs_.GetDataPtr<uint8_t>(
-                tiling_.inputDataIndex[inputIndex]));
+            input.SetGlobalBuffer(inputs_.GetDataPtr<uint8_t>(inputIndex));
             CopyRows(
                 input,
                 rowStart * bytes,

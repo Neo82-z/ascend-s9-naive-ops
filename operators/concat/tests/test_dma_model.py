@@ -66,16 +66,6 @@ def owned_intervals(outer, segment_bytes, cores):
     return kind, row_bytes, block_dim, intervals
 
 
-def compact_data_indices(segment_bytes):
-    """Mirror the runtime TensorList's non-empty data-pointer table."""
-    result = []
-    data_index = 0
-    for length in segment_bytes:
-        result.append(data_index)
-        data_index += int(length != 0)
-    return result
-
-
 def main():
     cases = [
         # Aligned segments expose (row,input) tasks, including dim=0-like work.
@@ -113,10 +103,6 @@ def main():
             f"[PASS] outer={outer} segments={segments} kind={kind} "
             f"blocks={block_dim} bytes={outer * row_bytes}"
         )
-
-    assert compact_data_indices((12, 0, 24)) == [0, 1, 1]
-    assert compact_data_indices((0, 0, 32, 0, 64)) == [0, 0, 0, 1, 1]
-    print("[PASS] compact TensorList data-pointer indices")
 
 
 if __name__ == "__main__":
