@@ -184,6 +184,13 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         blockDim = static_cast<uint32_t>(std::min<uint64_t>(cores, workGroups));
         tiling.blockTasks = AlignUp(
             CeilDiv(tiling.taskCount, blockDim), tasksPerAlignment);
+        // blockTasks is rounded up for ownership alignment. Recompute the
+        // actual number of non-empty groups so the launch does not include
+        // AIV blocks whose start is already beyond taskCount.
+        blockDim = static_cast<uint32_t>(
+            std::min<uint64_t>(
+                blockDim,
+                CeilDiv(tiling.taskCount, tiling.blockTasks)));
     } else {
         tiling.blockTasks = tiling.taskCount;
     }
