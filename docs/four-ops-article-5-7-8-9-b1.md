@@ -176,6 +176,21 @@ the false-success condition: the gate returned 1, emitted the refusal, and the
 package timestamp remained unchanged. These negative results are not
 templates for the other operators.
 
+## Audit closure boundary
+
+| Article area | Final state | Remaining gap |
+|---|---|---|
+| Section 5, cross-launch L2 | frozen by runner contract and B1/B4 evidence | only reopen with fixed-address F/R controls in the real intervening-op sequence |
+| Section 7, UB/lifetimes | path-specific Host/Device byte formulas and depth-1 lifetime plans are implemented | one shared machine-readable `ResourcePlan` with offsets, alias groups, and compiler UB-report archival is still an engineering asset |
+| Section 8, DMA selection | aligned full rows use `DataCopy`; tails, strides, and padded reductions keep `DataCopyPad` | no profitable zero-gap replacement remains in the measured paths; Transpose cut geometry now needs ISA-level issue-count work |
+| Section 9, lowering | all four operators have geometry-specific Host lowering and destination ownership | IndexAdd signed narrowing and Transpose address generation are the two remaining lowering problems below AscendC's current surface |
+
+All four kernels still own their `TPipe` inside the executor object. This is
+intentional at this checkpoint: Greater's isolated external-`TPipe` A/B was
+only -1.5% to -1.8%, below the 5% gate, so it is not copied blindly into four
+different kernels. It remains a per-operator compiler experiment, not a
+missing correctness or resource-plan requirement.
+
 ## Next profiling targets
 
 The visible B1 stage medians identify different bottlenecks:
