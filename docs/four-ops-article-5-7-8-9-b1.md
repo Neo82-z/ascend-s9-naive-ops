@@ -1,0 +1,137 @@
+# Four-operator article audit and B1 evidence
+
+Date: 2026-09-02. Device: Ascend910B1. Toolchain: CANN/ops 8.5.0,
+torch/torch-npu 2.5.1. Every package was clean-built and installed in an
+operator-specific OPP root. Device accuracy used the official PyBind bridge;
+performance used the official `Mul -> custom operator` runner under full
+`msprof --application`, without kernel replay.
+
+The comparison base is correctness checkpoint `e586104`. Task values are the
+median of the runner's 30 custom-operator launches.
+
+| Operator | `e586104` Task | Article branch Task | Delta | NPU matrix |
+|---|---:|---:|---:|---:|
+| SquareSumV1 | 3.76 us | 3.64 us | -3.2% | 21 / 21 |
+| Concat | 19.87 us | 14.98 us | -24.6% | 20 / 20 |
+| IndexAdd | 2807.82 us | about 30.35 us | -98.9% | 30 / 30 |
+| Transpose | 93.94 us | 9.22 us | -90.2% | 28 / 28 |
+
+IndexAdd's final number is the median of two run medians for the aligned
+`DataCopy` candidate. The matching padded baseline is 31.51 us, so that final
+section-8 change is a preliminary -3.7%, not a large standalone win. The main
+IndexAdd speedup comes from changing its execution graph and write ownership.
+
+## Section 5: cross-launch L2
+
+Status: deliberately not implemented for all four operators.
+
+Every Host tiler requests zero workspace, and no kernel consumes a persistent
+phase. The official runner inserts a 4096x4096 FP32 Mul between operator
+launches. More importantly, none of these contracts guarantees that the next
+launch reuses the same input allocation:
+
+- SquareSum and Transpose stream each input once;
+- Concat streams independent list inputs once;
+- IndexAdd reuses `index` inside one launch, which is already handled by one
+  per-core UB load, but has no cross-launch address contract.
+
+The B1/B4 L2 capacity difference therefore does not make an F/R phase valid.
+Adding a workspace counter would create a state contract the runner does not
+provide. This direction stays frozen until an external runner fixes tensor
+addresses and demonstrates a benefit in the real `Mul -> operator` sequence.
+
+## Section 7: exact UB and queue lifetimes
+
+SquareSum derives tiles from physical UB minus an 8 KiB reserve. Host uses the
+same typed input/cast/partial/accumulator/output byte formula as Device
+`InitBuffer`. FP32 aliases its input allocation as the compute tile; FP16/BF16
+own an explicit FP32 cast tile. All queues remain depth 1 because the measured
+visible case is launch/Scalar dominated and no double-buffer overlap has been
+demonstrated.
+
+Concat owns one 64 KiB VECIN allocation at depth 1. It is a transport kernel,
+so a second queue slot would not by itself add a compute stage to overlap.
+When VECIN is consumed directly by MTE3, the B1 accuracy run proved that
+`DeQue` alone is not a complete MTE2-to-MTE3 dependency; the retained barriers
+are required. Removing them corrupted the beginning of a concurrently owned
+segment.
+
+IndexAdd's Host plan accounts for an aligned resident INT32 index, one self
+rectangle, one source row, one output rectangle, and an 8 KiB reserve under a
+160 KiB path cap. All queues are depth 1. Destination ownership is separated
+from UB tile size: a task owns complete output rows and may process them in
+smaller axis/inner tiles. That distinction is what exposes 32 useful AIV tasks
+for the visible `[32,128]` case without duplicate-index atomics.
+
+Transpose's generic path owns one typed 4096-element queue. The matrix path
+owns 47 KiB input + 47 KiB output + 1 KiB address lists = 95 KiB. It does not
+claim the unused UB as an optimization: current matrix tiles are constrained
+by output ownership and transpose geometry, not by capacity. Depth 2 remains
+unjustified until a timeline shows MTE2 or MTE3 can overlap the Vector stage.
+
+## Section 8: `DataCopy` and `DataCopyPad`
+
+The rule is geometric, not stylistic:
+
+- SquareSum uses `DataCopyPad` for reduction rectangles and explicit zero
+  padding. The visible row length is 31 FP16 values, so ordinary `DataCopy`
+  would not be legal.
+- Concat batches equal slices from several rows into one two-dimensional MTE2
+  and one MTE3 descriptor. Fully aligned input segments may be independent
+  tasks; sub-block segments keep complete output rows on one core. A trial UB
+  byte-packing fallback was correct but regressed visible Task by 18.2% and
+  was reverted.
+- IndexAdd uses ordinary `DataCopy` only when a complete inner row is
+  contiguous, its GM start is 32B aligned, and its byte length is a 32B
+  multiple. Every tail and strided rectangle keeps `DataCopyPad`. The isolated
+  A/B is small (-3.7% by median of run medians), so this is a secondary asset.
+- Transpose keeps two-dimensional `DataCopyPad` for matrix tiles. Replacing a
+  single 2-D descriptor with many aligned row copies would increase descriptor
+  count; no zero-gap rectangle has yet been identified in the profiled path.
+
+No path reads or writes beyond the logical allocation to manufacture
+alignment.
+
+## Section 9: transferable lowering rules
+
+Host lowering now removes the expensive semantic work from steady loops:
+
+- SquareSum lowers arbitrary axes to a mixed-prefix odometer plus a contiguous
+  reduction run; last-axis rows use a batched AR reduction.
+- Concat lowers list inputs to row bytes, output prefixes, task ownership, and
+  two-dimensional DMA geometry.
+- IndexAdd lowers to destination-owned rows, loads `index` once per core, and
+  scans duplicate indices in program order before one output write.
+- Transpose recognizes suffix rotations as batched 2-D transposes and generic
+  contiguous suffixes as runs; only the irreducible fallback retains a
+  coordinate odometer.
+
+Two dependency lessons transferred across operators during B1 validation:
+
+1. A queue position describes its normal consumer, not every possible
+   cross-pipe edge. VECIN-to-MTE3 in Concat and VECIN-to-Scalar in IndexAdd
+   required explicit, accuracy-proven barriers.
+2. GM write ownership must be chosen before UB tiling. UB capacity controls
+   issued rectangle size; it must not accidentally decide which core owns a
+   partial 32B output block or a duplicate-index destination.
+
+Rejected ideas are kept in history rather than hidden: compacting TensorList
+pointers around empty Concat inputs caused an MTE out-of-range fault; UB byte
+packing was slower; Greater's external-TPipe A/B stayed below its 5% gate.
+These negative results are not templates for the other operators.
+
+## Next profiling targets
+
+The visible B1 stage medians identify different bottlenecks:
+
+| Operator | Scalar | MTE2 | Vector | MTE3 | Next question |
+|---|---:|---:|---:|---:|---|
+| SquareSumV1 | 1.248 us | 0.792 us | 0.234 us | 0.116 us | launch/Scalar floor |
+| Concat | 4.629 us | 5.310 us | 0.015 us | 1.235 us | descriptor and address issue count |
+| IndexAdd | 16.0 us | about 2.1 us | 0.018 us | about 0.12 us | remove Scalar index scan, not more DMA tuning |
+| Transpose | 2.154 us | 4.064 us | 0.183 us | 0.461 us | matrix MTE2 geometry and cut selection |
+
+The next high-value experiments are therefore an index-to-destination bucket
+plan for IndexAdd and a matrix-cut/MTE2 descriptor study for Transpose. Cross-
+launch L2, unconditional double buffering, and global TPipe ownership changes
+remain outside the evidence boundary.
