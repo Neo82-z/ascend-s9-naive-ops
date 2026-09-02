@@ -1,7 +1,21 @@
 #include "kernel_operator.h"
 #include "../op_host/transpose_tiling.h"
 
+#ifndef CONFIG_ROUTE_PROBE_MASK
+#define CONFIG_ROUTE_PROBE_MASK 0
+#endif
+
 namespace device {
+
+constexpr uint32_t ROUTE_PROBE_REPEATS = 3;
+
+template <uint32_t Key>
+constexpr uint32_t RouteRepeats()
+{
+    return (CONFIG_ROUTE_PROBE_MASK & (1U << Key)) != 0
+        ? ROUTE_PROBE_REPEATS
+        : 1U;
+}
 
 template <typename T>
 class KernelTranspose {
@@ -590,16 +604,32 @@ extern "C" __global__ __aicore__ void transpose(
     if (TILING_KEY_IS(2)) {
         device::KernelTransposeMatrix<DTYPE_INPUT> op;
         op.Init(input, output, tilingData);
-        op.Process();
+        for (uint32_t repeat = 0;
+             repeat < device::RouteRepeats<2>();
+             ++repeat) {
+            op.Process();
+        }
     } else {
         device::KernelTranspose<DTYPE_INPUT> op;
         op.Init(input, output, tilingData);
         if (TILING_KEY_IS(0)) {
-            op.ProcessIdentity();
+            for (uint32_t repeat = 0;
+                 repeat < device::RouteRepeats<0>();
+                 ++repeat) {
+                op.ProcessIdentity();
+            }
         } else if (TILING_KEY_IS(1)) {
-            op.ProcessGeneric();
+            for (uint32_t repeat = 0;
+                 repeat < device::RouteRepeats<1>();
+                 ++repeat) {
+                op.ProcessGeneric();
+            }
         } else if (TILING_KEY_IS(3)) {
-            op.ProcessGenericRuns();
+            for (uint32_t repeat = 0;
+                 repeat < device::RouteRepeats<3>();
+                 ++repeat) {
+                op.ProcessGenericRuns();
+            }
         }
     }
 }

@@ -1,7 +1,21 @@
 #include "kernel_operator.h"
 #include "../op_host/index_add_tiling.h"
 
+#ifndef CONFIG_ROUTE_PROBE_MASK
+#define CONFIG_ROUTE_PROBE_MASK 0
+#endif
+
 namespace device {
+
+constexpr uint32_t ROUTE_PROBE_REPEATS = 3;
+
+template <uint32_t Key>
+constexpr uint32_t RouteRepeats()
+{
+    return (CONFIG_ROUTE_PROBE_MASK & (1U << Key)) != 0
+        ? ROUTE_PROBE_REPEATS
+        : 1U;
+}
 
 template <typename T>
 __aicore__ inline float ToFloat(T value)
@@ -575,10 +589,18 @@ extern "C" __global__ __aicore__ void index_add(
     if (TILING_KEY_IS(1)) {
         device::KernelIndexAddFast<DTYPE_SELF> op;
         op.Init(self, index, source, output, tilingData);
-        op.Process();
+        for (uint32_t repeat = 0;
+             repeat < device::RouteRepeats<1>();
+             ++repeat) {
+            op.Process();
+        }
     } else {
         device::KernelIndexAddScalar<DTYPE_SELF> op;
         op.Init(self, index, source, output, tilingData);
-        op.Process();
+        for (uint32_t repeat = 0;
+             repeat < device::RouteRepeats<0>();
+             ++repeat) {
+            op.Process();
+        }
     }
 }

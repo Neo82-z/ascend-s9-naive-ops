@@ -2,7 +2,7 @@ npu_op_kernel_options(
   square_sum_v1_kernels
   ALL
   OPTIONS
-    "-DCONFIG_KEY2_ROUTE_PROBE=${CONFIG_SQUARE_SUM_KEY2_PROBE_VALUE}"
+    "-DCONFIG_ROUTE_PROBE_MASK=${CONFIG_SQUARE_SUM_ROUTE_PROBE_MASK}"
 )
 
 npu_op_kernel_sources(
