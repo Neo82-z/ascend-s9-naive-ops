@@ -219,6 +219,21 @@ private:
             innerOffset == 0 && segmentLength == 1 &&
             tiling_.innerElements == 1;
 
+        uint64_t prefixRowStep = 0;
+        if (flatReductionRun && tiling_.tileRows > 1 &&
+            GetPrefixRowStep(prefixRowStep)) {
+            AccumulatePrefixRows(
+                prefixInputOffset,
+                prefixRowStep,
+                accumulator,
+                hasPartial);
+            if (!hasPartial) {
+                AscendC::Duplicate(accumulator, 0.0f, segmentLength);
+            }
+            CopyOut(outputOffset, accumulator, segmentLength);
+            return;
+        }
+
         for (uint64_t prefixReduceIndex = 0;
              prefixReduceIndex < tiling_.prefixReduceElements;
              ++prefixReduceIndex) {
@@ -237,6 +252,82 @@ private:
             AscendC::Duplicate(accumulator, 0.0f, segmentLength);
         }
         CopyOut(outputOffset, accumulator, segmentLength);
+    }
+
+    __aicore__ inline bool GetPrefixRowStep(uint64_t &rowStep) const
+    {
+        int32_t firstReduced = -1;
+        int32_t lastReduced = -1;
+        for (uint32_t axis = 0; axis < tiling_.groupedRunFirst; ++axis) {
+            if ((tiling_.axisMask & (1U << axis)) != 0) {
+                if (firstReduced < 0) {
+                    firstReduced = static_cast<int32_t>(axis);
+                }
+                lastReduced = static_cast<int32_t>(axis);
+            }
+        }
+        if (firstReduced < 0 || tiling_.prefixReduceElements <= 1) {
+            return false;
+        }
+        for (int32_t axis = firstReduced; axis <= lastReduced; ++axis) {
+            if ((tiling_.axisMask & (1U << axis)) == 0) return false;
+        }
+        rowStep = inputStrides_[lastReduced];
+        return true;
+    }
+
+    __aicore__ inline void AccumulatePrefixRows(
+        uint64_t inputOffset,
+        uint64_t prefixRowStep,
+        AscendC::LocalTensor<float> accumulator,
+        bool &hasPartial)
+    {
+        const uint32_t inputAlignElements =
+            UB_ALIGN_BYTES / static_cast<uint32_t>(sizeof(T));
+        for (uint64_t prefixOffset = 0;
+             prefixOffset < tiling_.prefixReduceElements;
+             prefixOffset += tiling_.tileRows) {
+            const uint32_t rowCount = MinU32(
+                tiling_.prefixReduceElements - prefixOffset,
+                tiling_.tileRows);
+            for (uint64_t reduceOffset = 0;
+                 reduceOffset < tiling_.reduceElements;
+                 reduceOffset += tiling_.tileReduceElements) {
+                const uint32_t reduceLength = MinU32(
+                    tiling_.reduceElements - reduceOffset,
+                    tiling_.tileReduceElements);
+                const uint32_t rowPitch = AlignUpU32(
+                    reduceLength, inputAlignElements);
+                CopyInPrefixRows(
+                    inputOffset + prefixOffset * prefixRowStep,
+                    prefixRowStep,
+                    reduceOffset,
+                    rowCount,
+                    reduceLength,
+                    rowPitch);
+                AscendC::LocalTensor<T> inputLocal =
+                    inputQueue_.DeQue<T>();
+                const uint32_t computeLength = rowCount * rowPitch;
+                AscendC::LocalTensor<float> fp32Tile = PrepareFp32Tile(
+                    inputLocal, computeLength);
+                AscendC::Mul(
+                    fp32Tile, fp32Tile, fp32Tile, computeLength);
+                AscendC::LocalTensor<float> partial =
+                    partialBuffer_.Get<float>();
+                uint32_t reduceShape[2] = {1, computeLength};
+                AscendC::ReduceSum<
+                    float,
+                    AscendC::Pattern::Reduce::AR,
+                    true>(partial, fp32Tile, reduceShape, true);
+                if (!hasPartial) {
+                    AscendC::Adds(accumulator, partial, 0.0f, 1);
+                    hasPartial = true;
+                } else {
+                    AscendC::Add(accumulator, accumulator, partial, 1);
+                }
+                inputQueue_.FreeTensor(inputLocal);
+            }
+        }
     }
 
     __aicore__ inline void AccumulateRun(
@@ -496,6 +587,56 @@ private:
                     inputLocal[row * rowPitch],
                     inputGm_[gmOffset +
                         static_cast<uint64_t>(row) * tiling_.reduceElements],
+                    oneRowCopy,
+                    padParams);
+            }
+        }
+        inputQueue_.EnQue(inputLocal);
+    }
+
+    __aicore__ inline void CopyInPrefixRows(
+        uint64_t inputOffset,
+        uint64_t prefixRowStep,
+        uint64_t reduceOffset,
+        uint32_t rowCount,
+        uint32_t reduceLength,
+        uint32_t rowPitch)
+    {
+        AscendC::LocalTensor<T> inputLocal = inputQueue_.AllocTensor<T>();
+        const uint32_t typeBytes = static_cast<uint32_t>(sizeof(T));
+        const uint32_t blockBytes = reduceLength * typeBytes;
+        const uint64_t sourceGapBytes =
+            (prefixRowStep - reduceLength) * typeBytes;
+        const AscendC::DataCopyPadExtParams<T> padParams{
+            true,
+            0,
+            static_cast<uint8_t>(rowPitch - reduceLength),
+            static_cast<T>(0),
+        };
+        const uint64_t gmOffset = inputOffset + reduceOffset;
+        if (sourceGapBytes <= 0xffffffffULL) {
+            const AscendC::DataCopyExtParams copyParams{
+                static_cast<uint16_t>(rowCount),
+                blockBytes,
+                static_cast<uint32_t>(sourceGapBytes),
+                0,
+                0,
+            };
+            AscendC::DataCopyPad(
+                inputLocal, inputGm_[gmOffset], copyParams, padParams);
+        } else {
+            const AscendC::DataCopyExtParams oneRowCopy{
+                1,
+                blockBytes,
+                0,
+                0,
+                0,
+            };
+            for (uint32_t row = 0; row < rowCount; ++row) {
+                AscendC::DataCopyPad(
+                    inputLocal[row * rowPitch],
+                    inputGm_[gmOffset +
+                        static_cast<uint64_t>(row) * prefixRowStep],
                     oneRowCopy,
                     padParams);
             }

@@ -302,6 +302,23 @@ uint64_t EstimateLastAxisUbBytes(
     return inputBytes + castBytes + rowVectorBytes + outputBytes;
 }
 
+bool HasSinglePrefixReductionRun(const SquareSumV1Tiling &tiling)
+{
+    int32_t firstReduced = -1;
+    int32_t lastReduced = -1;
+    for (uint32_t axis = 0; axis < tiling.groupedRunFirst; ++axis) {
+        if ((tiling.axisMask & (1U << axis)) != 0) {
+            if (firstReduced < 0) firstReduced = static_cast<int32_t>(axis);
+            lastReduced = static_cast<int32_t>(axis);
+        }
+    }
+    if (firstReduced < 0 || tiling.prefixReduceElements <= 1) return false;
+    for (int32_t axis = firstReduced; axis <= lastReduced; ++axis) {
+        if ((tiling.axisMask & (1U << axis)) == 0) return false;
+    }
+    return true;
+}
+
 bool ConfigureTile(
     uint64_t ubBytes,
     ge::DataType dataType,
@@ -392,6 +409,22 @@ bool ConfigureTile(
             return false;
         }
     }
+    // A GENERAL_AXES reduction with no surviving inner dimension may still
+    // contain many equally-strided prefix rows.  When those reduced prefix
+    // axes form one contiguous group, one 2-D MTE2 descriptor can materialize
+    // several complete rows and one flat AR reduction can consume them.  Fill
+    // the remaining UB with prefix rows instead of issuing one queue/Vector
+    // lifetime per prefix coordinate.
+    uint32_t tileRows = 1;
+    if (flatGeneralReduction && HasSinglePrefixReductionRun(tiling)) {
+        const uint32_t maxRows = static_cast<uint32_t>(std::min<uint64_t>(
+            tiling.prefixReduceElements, 65535U));
+        while (tileRows < maxRows &&
+               EstimateLastAxisUbBytes(
+                   typeBytes, tileRows + 1U, tileReduce) <= usableUbBytes) {
+            ++tileRows;
+        }
+    }
     // The contiguous-axes executor pays one queue lifetime, one RA reduction
     // and one accumulator update per reduction tile.  The old fixed target of
     // eight rows left most of the 192 KiB UB unused (about 44 KiB for FP32 at
@@ -409,7 +442,7 @@ bool ConfigureTile(
     }
     tiling.tileInnerElements = tileInner;
     tiling.tileReduceElements = tileReduce;
-    tiling.tileRows = 1;
+    tiling.tileRows = tileRows;
     return true;
 }
 
