@@ -39,11 +39,13 @@ constexpr uint64_t UB_ALIGN_BYTES = 32;
 constexpr uint64_t FAST_UB_BUDGET_BYTES = 160U * 1024U;
 constexpr uint64_t FAST_UB_RESERVE_BYTES = 8U * 1024U;
 constexpr uint64_t SOURCE_TILE_BUDGET_BYTES = 16U * 1024U;
+constexpr uint64_t STREAM_INDEX_TILE_BYTES = 16U * 1024U;
 
 bool ConfigureFastTiles(
     uint64_t ubBytes,
     uint32_t hardwareAiv,
     uint32_t typeBytes,
+    uint64_t indexTileLimitBytes,
     IndexAddTiling &tiling)
 {
     const uint64_t alignmentElements = UB_ALIGN_BYTES / typeBytes;
@@ -52,8 +54,10 @@ bool ConfigureFastTiles(
             tiling.indexElements, sizeof(int32_t), indexPayloadBytes)) {
         return false;
     }
-    const uint64_t indexBytes = AlignUp(
+    const uint64_t fullIndexBytes = AlignUp(
         std::max<uint64_t>(indexPayloadBytes, 1U), UB_ALIGN_BYTES);
+    const uint64_t indexBytes = std::min<uint64_t>(
+        fullIndexBytes, indexTileLimitBytes);
     if (indexBytes > std::numeric_limits<uint32_t>::max()) return false;
     const uint64_t usableBytes = std::min<uint64_t>(
         ubBytes == 0 ? FAST_UB_BUDGET_BYTES : ubBytes,
@@ -205,8 +209,22 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     uint64_t ubBytes = 0;
     platform.GetCoreMemSize(platform_ascendc::CoreMemType::UB, ubBytes);
     uint32_t blockDim = 1;
+    // A full long index can consume almost the entire UB, forcing every AIV
+    // to own only a tiny destination-axis tile and rescan thousands of index
+    // entries for each tile.  FP16/BF16 cannot use source-owned atomics
+    // without changing ordered low-precision rounding, so stream the index
+    // through a bounded slot and spend the released UB on destination rows.
+    const bool useStreamedIndex =
+        (dataType == ge::DT_FLOAT16 || dataType == ge::DT_BF16) &&
+        tiling.indexElements * sizeof(int32_t) > STREAM_INDEX_TILE_BYTES;
     const bool useFastPath = ConfigureFastTiles(
-        ubBytes, cores, typeBytes, tiling);
+        ubBytes,
+        cores,
+        typeBytes,
+        useStreamedIndex
+            ? STREAM_INDEX_TILE_BYTES
+            : std::numeric_limits<uint64_t>::max(),
+        tiling);
     // Atomic source ownership changes floating-point accumulation order. It
     // is bit-exact for integer addition and stays within the official FP32
     // tolerance, but FP16/BF16 long-duplicate probes do not. Keep those types
@@ -246,7 +264,8 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     }
     *context->GetTilingData<IndexAddTiling>() = tiling;
     context->SetBlockDim(blockDim);
-    context->SetTilingKey(useSourceOwned ? 2 : (useFastPath ? 1 : 0));
+    context->SetTilingKey(
+        useSourceOwned ? 2 : (useFastPath ? (useStreamedIndex ? 3 : 1) : 0));
     context->GetWorkspaceSizes(1)[0] = useSourceOwned
         ? static_cast<size_t>(cores) * 32U
         : 0U;

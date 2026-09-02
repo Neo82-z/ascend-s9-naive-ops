@@ -127,7 +127,7 @@ __aicore__ inline uint32_t AlignUpU32(uint32_t value, uint32_t alignment)
     return (value + alignment - 1U) / alignment * alignment;
 }
 
-template <typename T>
+template <typename T, bool StreamIndex = false>
 class KernelIndexAddFast {
 public:
     __aicore__ inline void Init(
@@ -174,12 +174,15 @@ public:
     {
         AscendC::LocalTensor<int32_t> indexLocal;
         const bool hasIndex = tiling_.indexElements != 0;
-        if (hasIndex) {
-            indexLocal = LoadIndex();
-            // The resident index queue is VECIN, but its consumer is Scalar
-            // GetValue rather than a Vector instruction. DeQue does not
-            // fully express that MTE2->Scalar dependency on 910B.
-            AscendC::PipeBarrier<PIPE_ALL>();
+        if constexpr (!StreamIndex) {
+            if (hasIndex) {
+                indexLocal = LoadIndexRange(
+                    0, static_cast<uint32_t>(tiling_.indexElements));
+                // The resident index queue is VECIN, but its consumer is
+                // Scalar GetValue rather than a Vector instruction. DeQue
+                // does not fully express that dependency on 910B.
+                AscendC::PipeBarrier<PIPE_ALL>();
+            }
         }
 
         const uint64_t block = AscendC::GetBlockIdx();
@@ -206,9 +209,11 @@ public:
             row += axisCount;
         }
 
-        if (hasIndex) {
-            AscendC::PipeBarrier<PIPE_ALL>();
-            indexQueue_.FreeTensor(indexLocal);
+        if constexpr (!StreamIndex) {
+            if (hasIndex) {
+                AscendC::PipeBarrier<PIPE_ALL>();
+                indexQueue_.FreeTensor(indexLocal);
+            }
         }
     }
 
@@ -223,25 +228,29 @@ private:
         return static_cast<uint32_t>(lhs < rhs ? lhs : rhs);
     }
 
-    __aicore__ inline AscendC::LocalTensor<int32_t> LoadIndex()
+    __aicore__ inline AscendC::LocalTensor<int32_t> LoadIndexRange(
+        uint64_t indexOffset,
+        uint32_t indexCount)
     {
         AscendC::LocalTensor<int32_t> local =
             indexQueue_.AllocTensor<int32_t>();
         const AscendC::DataCopyExtParams copyParams{
             1,
-            static_cast<uint32_t>(tiling_.indexElements * sizeof(int32_t)),
+            indexCount * static_cast<uint32_t>(sizeof(int32_t)),
             0,
             0,
             0,
         };
-        const uint32_t paddedElements = tiling_.indexBufferBytes / sizeof(int32_t);
+        const uint32_t paddedElements = AlignUpU32(
+            indexCount, UB_ALIGN_BYTES / sizeof(int32_t));
         const AscendC::DataCopyPadExtParams<int32_t> padParams{
             true,
             0,
-            static_cast<uint8_t>(paddedElements - tiling_.indexElements),
+            static_cast<uint8_t>(paddedElements - indexCount),
             0,
         };
-        AscendC::DataCopyPad(local, index_, copyParams, padParams);
+        AscendC::DataCopyPad(
+            local, index_[indexOffset], copyParams, padParams);
         indexQueue_.EnQue(local);
         return indexQueue_.DeQue<int32_t>();
     }
@@ -331,53 +340,31 @@ private:
         }
 
         if (hasIndex) {
-            for (uint64_t item = 0; item < tiling_.indexElements; ++item) {
-                const int32_t destination = indexLocal.GetValue(item);
-                if (destination < static_cast<int32_t>(axisStart) ||
-                    destination >= static_cast<int32_t>(axisStart + axisCount)) {
-                    continue;
+            if constexpr (StreamIndex) {
+                const uint32_t indexCapacity =
+                    tiling_.indexBufferBytes / sizeof(int32_t);
+                for (uint64_t itemStart = 0;
+                     itemStart < tiling_.indexElements;
+                     itemStart += indexCapacity) {
+                    const uint32_t itemCount = MinU32(
+                        indexCapacity, tiling_.indexElements - itemStart);
+                    AscendC::LocalTensor<int32_t> streamedIndex =
+                        LoadIndexRange(itemStart, itemCount);
+                    AscendC::PipeBarrier<PIPE_ALL>();
+                    AccumulateIndexRange(
+                        outer, axisStart, axisCount, innerStart, validInner,
+                        rowPitch, itemStart, itemCount, streamedIndex,
+                        outputLocal, int8Accumulator, int8Source,
+                        int8HalfScratch);
+                    AscendC::PipeBarrier<PIPE_ALL>();
+                    indexQueue_.FreeTensor(streamedIndex);
                 }
-                AscendC::LocalTensor<T> sourceLocal = CopySourceIn(
-                    outer, item, innerStart, validInner, rowPitch);
-                const uint32_t localRow =
-                    static_cast<uint32_t>(destination - axisStart);
-                AscendC::LocalTensor<T> destinationLocal =
-                    outputLocal[localRow * rowPitch];
-                if constexpr (AscendC::IsSameType<T, int8_t>::value) {
-                    AscendC::Cast(
-                        int8HalfScratch,
-                        sourceLocal,
-                        AscendC::RoundMode::CAST_NONE,
-                        rowPitch);
-                    AscendC::Cast(
-                        int8Source,
-                        int8HalfScratch,
-                        AscendC::RoundMode::CAST_RINT,
-                        rowPitch);
-                    AscendC::LocalTensor<int32_t> destinationAccumulator =
-                        int8Accumulator[localRow * rowPitch];
-                    AscendC::Add(
-                        destinationAccumulator,
-                        destinationAccumulator,
-                        int8Source,
-                        rowPitch);
-                } else if constexpr (
-                    AscendC::IsSameType<T, bfloat16_t>::value) {
-                    for (uint32_t inner = 0; inner < validInner; ++inner) {
-                        destinationLocal.SetValue(
-                            inner,
-                            AddValues(
-                                destinationLocal.GetValue(inner),
-                                sourceLocal.GetValue(inner)));
-                    }
-                } else {
-                    AscendC::Add(
-                        destinationLocal,
-                        destinationLocal,
-                        sourceLocal,
-                        rowPitch);
-                }
-                sourceQueue_.FreeTensor(sourceLocal);
+            } else {
+                AccumulateIndexRange(
+                    outer, axisStart, axisCount, innerStart, validInner,
+                    rowPitch, 0, tiling_.indexElements, indexLocal,
+                    outputLocal, int8Accumulator, int8Source,
+                    int8HalfScratch);
             }
         }
 
@@ -424,6 +411,72 @@ private:
             outer, axisStart, axisCount, innerStart,
             validInner, rowPitch, outputLocal);
         outputQueue_.FreeTensor(outputLocal);
+    }
+
+    __aicore__ inline void AccumulateIndexRange(
+        uint64_t outer,
+        uint64_t axisStart,
+        uint32_t axisCount,
+        uint64_t innerStart,
+        uint32_t validInner,
+        uint32_t rowPitch,
+        uint64_t itemStart,
+        uint64_t itemCount,
+        AscendC::LocalTensor<int32_t> indexLocal,
+        AscendC::LocalTensor<T> outputLocal,
+        AscendC::LocalTensor<int32_t> int8Accumulator,
+        AscendC::LocalTensor<int32_t> int8Source,
+        AscendC::LocalTensor<half> int8HalfScratch)
+    {
+        for (uint64_t localItem = 0; localItem < itemCount; ++localItem) {
+            const int32_t destination = indexLocal.GetValue(localItem);
+            if (destination < static_cast<int32_t>(axisStart) ||
+                destination >= static_cast<int32_t>(axisStart + axisCount)) {
+                continue;
+            }
+            const uint64_t item = itemStart + localItem;
+            AscendC::LocalTensor<T> sourceLocal = CopySourceIn(
+                outer, item, innerStart, validInner, rowPitch);
+            const uint32_t localRow =
+                static_cast<uint32_t>(destination - axisStart);
+            AscendC::LocalTensor<T> destinationLocal =
+                outputLocal[localRow * rowPitch];
+            if constexpr (AscendC::IsSameType<T, int8_t>::value) {
+                AscendC::Cast(
+                    int8HalfScratch,
+                    sourceLocal,
+                    AscendC::RoundMode::CAST_NONE,
+                    rowPitch);
+                AscendC::Cast(
+                    int8Source,
+                    int8HalfScratch,
+                    AscendC::RoundMode::CAST_RINT,
+                    rowPitch);
+                AscendC::LocalTensor<int32_t> destinationAccumulator =
+                    int8Accumulator[localRow * rowPitch];
+                AscendC::Add(
+                    destinationAccumulator,
+                    destinationAccumulator,
+                    int8Source,
+                    rowPitch);
+            } else if constexpr (
+                AscendC::IsSameType<T, bfloat16_t>::value) {
+                for (uint32_t inner = 0; inner < validInner; ++inner) {
+                    destinationLocal.SetValue(
+                        inner,
+                        AddValues(
+                            destinationLocal.GetValue(inner),
+                            sourceLocal.GetValue(inner)));
+                }
+            } else {
+                AscendC::Add(
+                    destinationLocal,
+                    destinationLocal,
+                    sourceLocal,
+                    rowPitch);
+            }
+            sourceQueue_.FreeTensor(sourceLocal);
+        }
     }
 
     __aicore__ inline AscendC::LocalTensor<T> CopySelfIn(
@@ -789,6 +842,14 @@ extern "C" __global__ __aicore__ void index_add(
         op.Init(self, index, source, output, workspace, tilingData);
         for (uint32_t repeat = 0;
              repeat < device::RouteRepeats<2>();
+             ++repeat) {
+            op.Process();
+        }
+    } else if (TILING_KEY_IS(3)) {
+        device::KernelIndexAddFast<DTYPE_SELF, true> op;
+        op.Init(self, index, source, output, tilingData);
+        for (uint32_t repeat = 0;
+             repeat < device::RouteRepeats<3>();
              ++repeat) {
             op.Process();
         }
