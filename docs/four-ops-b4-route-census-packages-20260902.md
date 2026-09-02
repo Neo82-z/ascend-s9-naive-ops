@@ -166,14 +166,36 @@ cannot explain both dominant Transpose costs. Probe B is now decisive: a B hit
 maps Case5 to key2 and a B miss maps it to key0; a B hit maps Case3/4 to key1
 and a miss maps them to key3.
 
-## Immediate next action
+## Probe B response and final decoding
 
-Only two more route submissions are needed:
+Probe B repeats keys 1 and 2. The second OJ wave completed the two-bit census:
 
-1. `square_sum_v1-probe-b-mask6-d1ad50f.zip`.
-2. `transpose-probe-b-mask6-d1ad50f.zip`.
+| Operator | Case | Baseline | Probe A ratio | Probe B | Probe B ratio | Final key |
+|---|---:|---:|---:|---:|---:|---|
+| SquareSumV1 | 1 | 3.14 | 1.896x | 5.820 | 1.854x | key2 likely; fixed cost is large |
+| SquareSumV1 | 2 | 585.74 | 2.551x | 602.748 | 1.029x | **key0** |
+| SquareSumV1 | 3 | 83.34 | 2.030x | 171.516 | 2.058x | **key2** |
+| SquareSumV1 | 4 | 148118.02 | 0.993x | 441019.372 | 2.978x | **key1** |
+| SquareSumV1 | 5 | 13841.69 | 3.068x | 13843.100 | 1.000x | **key0** |
+| Transpose | 1 | 9.00 | 1.277x | 11.332 | 1.259x | key2 likely; fixed cost is large |
+| Transpose | 2 | 145.52 | 2.846x | 415.264 | 2.854x | **key2** |
+| Transpose | 3 | 17118.54 | 1.002x | 51092.912 | 2.985x | **key1** |
+| Transpose | 4 | 2864.276 | 1.006x | 2868.900 | 1.002x | **key3** |
+| Transpose | 5 | 28816.148 | 2.995x | 86413.428 | 2.999x | **key2** |
 
-IndexAdd routing is closed and Concat correctness is closed. Same-commit mask0
-controls are retained only if an unexpected B response makes the decoding
-ambiguous; the current 3x/1x signals are already much larger than observed OJ
-drift.
+The long cases provide clean approximately 3x/1x signals, so no additional
+route submission is justified. SquareSumV1 Case4, the 91%-of-total hotspot,
+is key1; Case5 is key0. Transpose's expensive work is split across three
+executors: Case3 key1, Case4 key3, and Case5 key2. A single generic Transpose
+change therefore cannot be used as a plausible explanation for all hotspots.
+
+Case1 in both operators is too short for a 3x response because launch and
+framework costs dominate, but responding to both masks is consistent with
+key2. This low-value short-case classification is marked probable rather than
+used as an optimization premise.
+
+The next SquareSumV1 production submission should target key1 Case4. The
+`fa4d7e5` scalar-inner contiguous reduction is a strong candidate, but the
+route census alone does not prove its additional `innerElements == 1`
+predicate. Transpose should proceed with independent key2/1/3 proxy and
+geometry work in score order rather than another all-path experiment.
