@@ -197,7 +197,8 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
             context->GetAttrs(), tiling)) return ge::GRAPH_FAILED;
     const auto *selfDesc = context->GetInputDesc(0);
     if (selfDesc == nullptr) return ge::GRAPH_FAILED;
-    const uint32_t typeBytes = TypeSize(selfDesc->GetDataType());
+    const ge::DataType dataType = selfDesc->GetDataType();
+    const uint32_t typeBytes = TypeSize(dataType);
     if (typeBytes == 0) return ge::GRAPH_FAILED;
     auto platform = platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
     const uint32_t cores = std::max<uint32_t>(platform.GetCoreNumAiv(), 1U);
@@ -206,7 +207,20 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     uint32_t blockDim = 1;
     const bool useFastPath = ConfigureFastTiles(
         ubBytes, cores, typeBytes, tiling);
-    if (useFastPath && tiling.taskCount != 0) {
+    // Atomic source ownership changes floating-point accumulation order. It
+    // is bit-exact for integer addition and stays within the official FP32
+    // tolerance, but FP16/BF16 long-duplicate probes do not. Keep those types
+    // on the deterministic destination-owned executor. The long-index gate
+    // also protects the small public case from all-core barrier overhead.
+    const bool useSourceOwned = useFastPath &&
+        tiling.indexElements >= 1024U &&
+        (dataType == ge::DT_FLOAT ||
+         dataType == ge::DT_INT32 ||
+         dataType == ge::DT_INT8);
+    if (useSourceOwned) {
+        blockDim = cores;
+        tiling.fastBlockDim = blockDim;
+    } else if (useFastPath && tiling.taskCount != 0) {
         blockDim = static_cast<uint32_t>(
             std::min<uint64_t>(cores, tiling.taskCount));
         tiling.fastBlockDim = blockDim;
@@ -232,8 +246,10 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     }
     *context->GetTilingData<IndexAddTiling>() = tiling;
     context->SetBlockDim(blockDim);
-    context->SetTilingKey(useFastPath ? 1 : 0);
-    context->GetWorkspaceSizes(1)[0] = 0;
+    context->SetTilingKey(useSourceOwned ? 2 : (useFastPath ? 1 : 0));
+    context->GetWorkspaceSizes(1)[0] = useSourceOwned
+        ? static_cast<size_t>(cores) * 32U
+        : 0U;
     return ge::GRAPH_SUCCESS;
 }
 

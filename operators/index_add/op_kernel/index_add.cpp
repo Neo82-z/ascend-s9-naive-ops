@@ -576,6 +576,200 @@ private:
     AscendC::TBuf<AscendC::TPosition::VECCALC> int8WorkBuffer_;
 };
 
+// Source-owned executor for long-index key2 shapes.  The destination-owned
+// executor above is deterministic, but its work grows with
+// destinationTiles * indexElements.  Here every logical source row is read
+// exactly once: first all cores copy disjoint 32-byte output ownership units
+// from self, then a hardware all-AIV barrier makes that initialization visible,
+// and finally cores issue atomic UB-to-GM adds for disjoint source rows.
+template <typename T>
+class KernelIndexAddSourceOwned {
+public:
+    __aicore__ inline void Init(
+        GM_ADDR self,
+        GM_ADDR index,
+        GM_ADDR source,
+        GM_ADDR output,
+        GM_ADDR,
+        const IndexAddTiling &tiling)
+    {
+        tiling_ = tiling;
+        selfElements_ = tiling_.sliceCount * tiling_.innerElements;
+        const uint64_t sourceElements =
+            tiling_.outerElements * tiling_.indexElements * tiling_.innerElements;
+        self_.SetGlobalBuffer(reinterpret_cast<__gm__ T *>(self), selfElements_);
+        index_.SetGlobalBuffer(
+            reinterpret_cast<__gm__ int32_t *>(index), tiling_.indexElements);
+        source_.SetGlobalBuffer(
+            reinterpret_cast<__gm__ T *>(source), sourceElements);
+        output_.SetGlobalBuffer(reinterpret_cast<__gm__ T *>(output), selfElements_);
+        pipe_.InitBuffer(indexQueue_, 1, tiling_.indexBufferBytes);
+        pipe_.InitBuffer(
+            dataBuffer_,
+            tiling_.tileRowPitchElements * static_cast<uint32_t>(sizeof(T)));
+    }
+
+    __aicore__ inline void Process()
+    {
+        AscendC::LocalTensor<int32_t> indexLocal;
+        const bool hasIndex = tiling_.indexElements != 0;
+        if (hasIndex) {
+            indexLocal = LoadIndex();
+            AscendC::PipeBarrier<PIPE_ALL>();
+        }
+
+        CopyOwnedSelf();
+        // The atomic phase must not race any core's initialization write.
+        AscendC::SyncAll<true>();
+
+        if (hasIndex && tiling_.innerElements != 0) {
+            AscendC::SetAtomicAdd<T>();
+            AddOwnedSourceRows(indexLocal);
+            AscendC::PipeBarrier<PIPE_ALL>();
+            AscendC::SetAtomicNone();
+        }
+
+        if (hasIndex) {
+            AscendC::PipeBarrier<PIPE_ALL>();
+            indexQueue_.FreeTensor(indexLocal);
+        }
+    }
+
+private:
+    __aicore__ inline uint64_t MinU64(uint64_t lhs, uint64_t rhs) const
+    {
+        return lhs < rhs ? lhs : rhs;
+    }
+
+    __aicore__ inline uint64_t CeilDivU64(uint64_t value, uint64_t divisor) const
+    {
+        return value / divisor + static_cast<uint64_t>(value % divisor != 0);
+    }
+
+    __aicore__ inline AscendC::LocalTensor<int32_t> LoadIndex()
+    {
+        AscendC::LocalTensor<int32_t> local =
+            indexQueue_.AllocTensor<int32_t>();
+        const AscendC::DataCopyExtParams copyParams{
+            1,
+            static_cast<uint32_t>(tiling_.indexElements * sizeof(int32_t)),
+            0,
+            0,
+            0,
+        };
+        const uint32_t paddedElements = tiling_.indexBufferBytes / sizeof(int32_t);
+        const AscendC::DataCopyPadExtParams<int32_t> padParams{
+            true,
+            0,
+            static_cast<uint8_t>(paddedElements - tiling_.indexElements),
+            0,
+        };
+        AscendC::DataCopyPad(local, index_, copyParams, padParams);
+        indexQueue_.EnQue(local);
+        return indexQueue_.DeQue<int32_t>();
+    }
+
+    __aicore__ inline void CopyOwnedSelf()
+    {
+        const uint64_t block = AscendC::GetBlockIdx();
+        const uint64_t blockDim = tiling_.fastBlockDim;
+        const uint32_t alignmentElements = UB_ALIGN_BYTES / sizeof(T);
+        const uint64_t ownershipUnits =
+            CeilDivU64(selfElements_, alignmentElements);
+        const uint64_t unitStart = ownershipUnits * block / blockDim;
+        const uint64_t unitEnd = ownershipUnits * (block + 1U) / blockDim;
+        uint64_t element = unitStart * alignmentElements;
+        const uint64_t elementEnd = MinU64(
+            unitEnd * alignmentElements, selfElements_);
+        const uint32_t capacity = tiling_.tileRowPitchElements;
+        while (element < elementEnd) {
+            const uint32_t count = static_cast<uint32_t>(MinU64(
+                capacity, elementEnd - element));
+            TransferChunk(self_, element, output_, element, count);
+            element += count;
+        }
+    }
+
+    __aicore__ inline void AddOwnedSourceRows(
+        AscendC::LocalTensor<int32_t> indexLocal)
+    {
+        const uint64_t block = AscendC::GetBlockIdx();
+        const uint64_t blockDim = tiling_.fastBlockDim;
+        const uint64_t updateRows =
+            tiling_.outerElements * tiling_.indexElements;
+        const uint64_t updateStart = updateRows * block / blockDim;
+        const uint64_t updateEnd = updateRows * (block + 1U) / blockDim;
+        const uint32_t capacity = tiling_.tileRowPitchElements;
+
+        for (uint64_t update = updateStart; update < updateEnd; ++update) {
+            const uint64_t outer = update / tiling_.indexElements;
+            const uint64_t item = update - outer * tiling_.indexElements;
+            const int32_t destination = indexLocal.GetValue(item);
+            if (destination < 0 ||
+                static_cast<uint64_t>(destination) >= tiling_.axisElements) {
+                continue;
+            }
+            const uint64_t sourceBase = update * tiling_.innerElements;
+            const uint64_t outputBase =
+                (outer * tiling_.axisElements +
+                 static_cast<uint64_t>(destination)) * tiling_.innerElements;
+            for (uint64_t inner = 0;
+                 inner < tiling_.innerElements;
+                 inner += capacity) {
+                const uint32_t count = static_cast<uint32_t>(MinU64(
+                    capacity, tiling_.innerElements - inner));
+                TransferChunk(
+                    source_, sourceBase + inner,
+                    output_, outputBase + inner,
+                    count);
+            }
+        }
+    }
+
+    __aicore__ inline void TransferChunk(
+        AscendC::GlobalTensor<T> &source,
+        uint64_t sourceOffset,
+        AscendC::GlobalTensor<T> &destination,
+        uint64_t destinationOffset,
+        uint32_t count)
+    {
+        // This buffer is deliberately shared by MTE2 and MTE3. A VECIN TQue
+        // only owns the GM->UB dependency and cannot legally be freed after a
+        // direct UB->GM use. TBuf plus explicit PIPE_ALL barriers expresses
+        // both directions without assigning conflicting queue ownership.
+        AscendC::LocalTensor<T> local = dataBuffer_.Get<T>();
+        const uint32_t alignmentElements = UB_ALIGN_BYTES / sizeof(T);
+        const uint32_t paddedCount = AlignUpU32(count, alignmentElements);
+        const AscendC::DataCopyExtParams copyParams{
+            1,
+            count * static_cast<uint32_t>(sizeof(T)),
+            0,
+            0,
+            0,
+        };
+        const AscendC::DataCopyPadExtParams<T> padParams{
+            true,
+            0,
+            static_cast<uint8_t>(paddedCount - count),
+            static_cast<T>(0),
+        };
+        AscendC::DataCopyPad(local, source[sourceOffset], copyParams, padParams);
+        AscendC::PipeBarrier<PIPE_ALL>();
+        AscendC::DataCopyPad(destination[destinationOffset], local, copyParams);
+        AscendC::PipeBarrier<PIPE_ALL>();
+    }
+
+    IndexAddTiling tiling_{};
+    uint64_t selfElements_ = 0;
+    AscendC::GlobalTensor<T> self_;
+    AscendC::GlobalTensor<int32_t> index_;
+    AscendC::GlobalTensor<T> source_;
+    AscendC::GlobalTensor<T> output_;
+    AscendC::TPipe pipe_;
+    AscendC::TQue<AscendC::TPosition::VECIN, 1> indexQueue_;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> dataBuffer_;
+};
+
 }  // namespace device
 
 extern "C" __global__ __aicore__ void index_add(
@@ -589,7 +783,16 @@ extern "C" __global__ __aicore__ void index_add(
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
     REGISTER_TILING_DEFAULT(IndexAddTiling);
     GET_TILING_DATA(tilingData, tiling);
-    if (TILING_KEY_IS(1)) {
+    if (TILING_KEY_IS(2)) {
+        KERNEL_TASK_TYPE(2, KERNEL_TYPE_MIX_AIV_1_0);
+        device::KernelIndexAddSourceOwned<DTYPE_SELF> op;
+        op.Init(self, index, source, output, workspace, tilingData);
+        for (uint32_t repeat = 0;
+             repeat < device::RouteRepeats<2>();
+             ++repeat) {
+            op.Process();
+        }
+    } else if (TILING_KEY_IS(1)) {
         device::KernelIndexAddFast<DTYPE_SELF> op;
         op.Init(self, index, source, output, tilingData);
         for (uint32_t repeat = 0;
