@@ -76,6 +76,11 @@ def main():
         (33, (3, 5), 16, OUTPUT_ROW),
         # Empty slices remain legal and own no bytes.
         (7, (0, 32, 0), 8, ALIGNED_INPUT_SEGMENT),
+        # Hidden performance cases may split one large axis into hundreds of
+        # dynamic inputs. The physical ownership rule must not depend on the
+        # old 64-input metadata ceiling.
+        (1, (32,) * 256, 40, ALIGNED_INPUT_SEGMENT),
+        (1, (1,) * 256, 40, OUTPUT_ROW),
     ]
     for outer, segments, cores, expected_kind in cases:
         kind, row_bytes, block_dim, intervals = owned_intervals(

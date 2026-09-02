@@ -53,7 +53,8 @@ private:
             const uint64_t outerIndex = task / tiling_.inputCount;
             const uint32_t inputIndex = static_cast<uint32_t>(
                 task % tiling_.inputCount);
-            const uint64_t bytes = tiling_.inputRowBytes[inputIndex];
+            const uint64_t bytes = tiling_.outputPrefixBytes[inputIndex + 1] -
+                tiling_.outputPrefixBytes[inputIndex];
             if (bytes == 0) continue;
 
             AscendC::GlobalTensor<uint8_t> input;
@@ -78,7 +79,8 @@ private:
         for (uint32_t inputIndex = 0;
              inputIndex < tiling_.inputCount;
              ++inputIndex) {
-            const uint64_t bytes = tiling_.inputRowBytes[inputIndex];
+            const uint64_t bytes = tiling_.outputPrefixBytes[inputIndex + 1] -
+                tiling_.outputPrefixBytes[inputIndex];
             if (bytes == 0) continue;
 
             AscendC::GlobalTensor<uint8_t> input;

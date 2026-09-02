@@ -135,16 +135,21 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         uint64_t prefixBytes = 0;
         if (!CheckedMultiply(rowElements, typeBytes, rowBytes) ||
             !CheckedMultiply(prefixElements, typeBytes, prefixBytes) ||
+            prefixBytes > std::numeric_limits<uint32_t>::max() ||
             prefixElements > std::numeric_limits<uint64_t>::max() - rowElements) {
             return ge::GRAPH_FAILED;
         }
-        tiling.inputRowBytes[input] = rowBytes;
-        tiling.outputPrefixBytes[input] = prefixBytes;
+        tiling.outputPrefixBytes[input] = static_cast<uint32_t>(prefixBytes);
         prefixElements += rowElements;
     }
     if (!CheckedMultiply(prefixElements, typeBytes, tiling.outputRowBytes)) {
         return ge::GRAPH_FAILED;
     }
+    if (tiling.outputRowBytes > std::numeric_limits<uint32_t>::max()) {
+        return ge::GRAPH_FAILED;
+    }
+    tiling.outputPrefixBytes[inputCount] =
+        static_cast<uint32_t>(tiling.outputRowBytes);
     tiling.ubBytes = CONCAT_UB_BYTES;
     tiling.copyChunkBytes = CONCAT_COPY_CHUNK_BYTES;
 
@@ -155,7 +160,8 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     bool independentSegments = true;
     for (uint32_t input = 0; input < inputCount; ++input) {
         independentSegments = independentSegments &&
-            tiling.inputRowBytes[input] % DMA_ALIGN_BYTES == 0;
+            (tiling.outputPrefixBytes[input + 1] -
+                tiling.outputPrefixBytes[input]) % DMA_ALIGN_BYTES == 0;
     }
     if (independentSegments) {
         if (!CheckedMultiply(
