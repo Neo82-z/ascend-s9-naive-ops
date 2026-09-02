@@ -187,20 +187,23 @@ public:
             tiling_.taskCount * block / tiling_.fastBlockDim;
         const uint64_t taskEnd =
             tiling_.taskCount * (block + 1U) / tiling_.fastBlockDim;
-        for (uint64_t task = taskStart; task < taskEnd; ++task) {
-            uint64_t row = task * tiling_.taskRows;
-            const uint64_t rowEnd = MinU64(
-                row + tiling_.taskRows, tiling_.sliceCount);
-            while (row < rowEnd) {
-                const uint64_t outer = row / tiling_.axisElements;
-                const uint64_t axisStart = row % tiling_.axisElements;
-                const uint32_t axisCount = MinU32(
-                    tiling_.tileAxisElements,
-                    MinU64(rowEnd - row, tiling_.axisElements - axisStart));
-                ProcessAxisRows(
-                    outer, axisStart, axisCount, indexLocal, hasIndex);
-                row += axisCount;
-            }
+        // Host creates several fine ownership tasks per core to keep the
+        // final partial range balanced. They are contiguous for each block,
+        // so do not turn every artificial task boundary into a fresh scan of
+        // the complete resident index. Coalesce the owned interval here and
+        // split only at a real outer boundary or the physical UB axis tile.
+        uint64_t row = taskStart * tiling_.taskRows;
+        const uint64_t rowEnd = MinU64(
+            taskEnd * tiling_.taskRows, tiling_.sliceCount);
+        while (row < rowEnd) {
+            const uint64_t outer = row / tiling_.axisElements;
+            const uint64_t axisStart = row % tiling_.axisElements;
+            const uint32_t axisCount = MinU32(
+                tiling_.tileAxisElements,
+                MinU64(rowEnd - row, tiling_.axisElements - axisStart));
+            ProcessAxisRows(
+                outer, axisStart, axisCount, indexLocal, hasIndex);
+            row += axisCount;
         }
 
         if (hasIndex) {
