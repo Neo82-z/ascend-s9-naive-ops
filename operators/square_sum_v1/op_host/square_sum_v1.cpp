@@ -358,9 +358,19 @@ bool ConfigureTile(
     uint32_t tileInner = static_cast<uint32_t>(AlignUp(
         std::min<uint64_t>(logicalInner, TARGET_TILE_INNER_ELEMENTS),
         INPUT_ALIGN_ELEMENTS));
-    uint32_t tileReduce = static_cast<uint32_t>(std::min<uint64_t>(
-        std::max<uint64_t>(tiling.reduceElements, 1U),
-        TARGET_TILE_REDUCE_ELEMENTS));
+    // GENERAL_AXES with no surviving inner dimension is consumed by the
+    // Device as one contiguous AR reduction row. Give that path the largest
+    // reduction tile the UB model permits; keeping the old target of eight
+    // would preserve thousands of avoidable queue/Vector/Scalar iterations
+    // even after the physical rows have been flattened.
+    const uint64_t targetTileReduce =
+        key == SquareSumV1Key::GENERAL_AXES && tiling.innerElements == 1
+        ? std::min<uint64_t>(
+            std::max<uint64_t>(tiling.reduceElements, 1U), 65535U)
+        : std::min<uint64_t>(
+            std::max<uint64_t>(tiling.reduceElements, 1U),
+            TARGET_TILE_REDUCE_ELEMENTS);
+    uint32_t tileReduce = static_cast<uint32_t>(targetTileReduce);
 
     while (EstimateTileUbBytes(typeBytes, tileInner, tileReduce) > usableUbBytes) {
         if (tileInner > INPUT_ALIGN_ELEMENTS) {
