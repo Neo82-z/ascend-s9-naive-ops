@@ -10,7 +10,7 @@ namespace device {
 constexpr uint32_t ROUTE_PROBE_REPEATS = 3;
 
 template <uint32_t Key>
-constexpr uint32_t RouteRepeats()
+__aicore__ inline uint32_t RouteRepeats()
 {
     return (CONFIG_ROUTE_PROBE_MASK & (1U << Key)) != 0
         ? ROUTE_PROBE_REPEATS
