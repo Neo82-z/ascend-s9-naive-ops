@@ -184,7 +184,11 @@ class KernelTransposeMatrix {
 public:
     static constexpr uint32_t UB_ALIGN_BYTES = 32;
     static constexpr uint32_t ADDRESS_BUFFER_BYTES = 1024;
-    static constexpr uint32_t MAX_TILE_BYTES = 47U << 10;
+    // Two single-slot tensors plus the 1 KiB address table consume 189 KiB,
+    // leaving 3 KiB below the 192 KiB AIV UB ceiling.  The former 47 KiB
+    // slots left half of UB idle and doubled the number of low-axis tiles for
+    // common 1024-row matrices.
+    static constexpr uint32_t MAX_TILE_BYTES = 94U << 10;
     static constexpr uint32_t MAX_HIGH_TILE = 1024;
 
     __aicore__ inline void Init(
