@@ -4656,6 +4656,39 @@ public:
         AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(
             this->reusedVectorToMte2Event);
         this->reusedNeedsWait = true;
+        DrainKey10StaticTileEvents();
+    }
+
+    __aicore__ inline void DrainKey10StaticTileEvents()
+    {
+        // TQue drains its final FreeTensor events from TPipe::Destroy.  These
+        // static buffers do not register TBuf handles with that destructor,
+        // so close the same dependencies explicitly at the tile boundary.
+        // The full-batch steady loop remains overlapped; only work that the
+        // next tile must wait for in any case is consumed here.
+        if (this->reusedNeedsWait) {
+            AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(
+                this->reusedVectorToMte2Event);
+            pipe.ReleaseEventID<AscendC::HardEvent::V_MTE2>(
+                this->reusedVectorToMte2Event);
+            this->reusedNeedsWait = false;
+        }
+        for (uint32_t slot = 0; slot < DOUBLE_BUFFER; ++slot) {
+            if (this->changingNeedsWait[slot]) {
+                AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(
+                    this->changingVectorToMte2Event[slot]);
+                pipe.ReleaseEventID<AscendC::HardEvent::V_MTE2>(
+                    this->changingVectorToMte2Event[slot]);
+                this->changingNeedsWait[slot] = false;
+            }
+        }
+        if (this->outputNeedsWait) {
+            AscendC::WaitFlag<AscendC::HardEvent::MTE3_V>(
+                this->outputMte3ToVectorEvent);
+            pipe.ReleaseEventID<AscendC::HardEvent::MTE3_V>(
+                this->outputMte3ToVectorEvent);
+            this->outputNeedsWait = false;
+        }
     }
 #endif
 
