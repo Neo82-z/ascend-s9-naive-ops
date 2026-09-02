@@ -38,6 +38,29 @@ if ! command -v zip >/dev/null 2>&1; then
   exit 1
 fi
 
+# The organizer validates that the public kernel source and the source carried
+# by the .run package are identical. CANN can leave the latter stale when a
+# build directory is reused, even if the aggregate build returns success.
+# Make that condition a hard local packaging failure.
+audit_root="$(mktemp -d "${TMPDIR:-/tmp}/ascend-s9-run-source.XXXXXX")"
+cleanup_audit() {
+  rm -rf -- "${audit_root}"
+}
+trap cleanup_audit EXIT
+embedded_root="${audit_root}/extracted"
+"${run_file}" --noexec --extract="${embedded_root}" >/dev/null
+embedded_kernel="${embedded_root}/packages/vendors/customize/op_impl/ai_core/tbe/customize_impl/dynamic/${operator_name}.cpp"
+public_kernel="${operator_dir}/op_kernel/${operator_name}.cpp"
+if [[ ! -f "${embedded_kernel}" ]]; then
+  echo "run package does not carry expected kernel source: ${embedded_kernel}" >&2
+  exit 1
+fi
+if ! cmp -s "${public_kernel}" "${embedded_kernel}"; then
+  echo "run package kernel source does not match repository source: ${operator_name}.cpp" >&2
+  echo "rebuild ${operator_name} from an empty build directory before packaging" >&2
+  exit 1
+fi
+
 submission_root="${repo_root}/submissions"
 package_dir="${submission_root}/${operator_name}_zip"
 archive_path="${submission_root}/${operator_name}.zip"

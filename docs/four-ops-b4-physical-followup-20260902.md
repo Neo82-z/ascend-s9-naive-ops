@@ -35,3 +35,28 @@ The retained IndexAdd path packs eight modulo-narrowed INT8 values into one
 64-bit UB store and leaves the unaligned remainder on the original typed
 fallback. It does not alter broadcasting, index semantics, duplicate-index
 handling, accumulation width, tiling, or the public operator contract.
+
+## Packaging incident and permanent gate
+
+The first `53ebbb3` ZIP set was not source-consistent for Concat,
+SquareSumV1, or Transpose. The final source tree had reverted their rejected
+experiments, but the fixed `build/<operator>-910b` directories were reused.
+CANN refreshed the package and object timestamps while retaining the older
+kernel source under `customize_impl/dynamic`. The organizer's source audit
+correctly rejected all three archives. IndexAdd matched because its accepted
+kernel did not change between the two builds.
+
+This was reproduced locally by extracting every `.run` and comparing its
+embedded `dynamic/<operator>.cpp` byte-for-byte with the public
+`op_kernel/<operator>.cpp`. The production scripts now enforce two independent
+gates:
+
+1. `build.sh` removes only the resolved per-operator generated build directory
+   before configuring, and refuses a symlinked or unexpected target.
+2. `zip_op.sh` extracts the `.run` and refuses to create a ZIP unless the two
+   kernel sources are identical.
+
+The originally delivered three archives are invalid regardless of their B4
+correctness results. A coherent recovery set was created from the exact
+`e8b99bd` public sources paired with the already B4-tested runtime packages;
+all four recovery archives passed the new byte-for-byte identity audit.

@@ -40,6 +40,28 @@ if [[ -z "${cann_root}" ]]; then
 fi
 build_dir="${repo_root}/build/${operator_name}-910b"
 
+# CANN's generated package targets do not reliably refresh every copied
+# source when a kernel change is reverted. Reusing this directory can produce
+# a new .run whose objects have new timestamps while dynamic/<op>.cpp still
+# comes from the previous build. Always start production builds from an empty,
+# operator-specific directory. Reject symlinks before removing generated data
+# so the deletion target cannot escape the repository build tree.
+if [[ -L "${build_dir}" ]]; then
+  echo "refusing to replace symlinked build directory: ${build_dir}" >&2
+  exit 1
+fi
+if [[ -e "${build_dir}" ]]; then
+  case "${build_dir}" in
+    "${repo_root}"/build/*-910b)
+      rm -rf -- "${build_dir}"
+      ;;
+    *)
+      echo "refusing to replace unexpected build directory: ${build_dir}" >&2
+      exit 1
+      ;;
+  esac
+fi
+
 if command -v nproc >/dev/null 2>&1; then
   jobs="$(nproc)"
 else
