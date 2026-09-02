@@ -26,6 +26,16 @@ uint64_t AlignUp(uint64_t value, uint64_t alignment)
     return CeilDiv(value, alignment) * alignment;
 }
 
+uint64_t Gcd(uint64_t lhs, uint64_t rhs)
+{
+    while (rhs != 0) {
+        const uint64_t remainder = lhs % rhs;
+        lhs = rhs;
+        rhs = remainder;
+    }
+    return lhs;
+}
+
 uint32_t TypeSize(ge::DataType type)
 {
     switch (type) {
@@ -180,14 +190,26 @@ void ConfigureMatrixCuts(
         tiling.matrixRows, typeBytes, outputRowBytes) &&
         outputRowBytes % 32U == 0;
     if (!outputRowsAreIndependent) {
-        // DataCopyPad writes whole 32-byte GM blocks. If an output row is not
-        // block aligned, two AIVs owning adjacent logical rows could update
-        // the same physical block. Keep the vector transpose, but assign one
-        // complete matrix to one task. Different batches may still run in
-        // parallel when their batch boundaries are aligned (checked below).
+        // Adjacent transposed rows can share a 32-byte GM block, so assigning
+        // one logical row to each AIV is unsafe.  The smallest consecutive
+        // row group whose total byte length is block aligned is safe, though:
+        // only the same core writes every partial block inside that group and
+        // group boundaries never share a physical block.  Preserve complete
+        // matrixRows ownership (no row cuts), but expose those aligned output
+        // row groups as independent column tasks.
+        const uint64_t ownershipColumns =
+            32U / Gcd(32U, std::max<uint64_t>(outputRowBytes, 1U));
+        const uint64_t columnGroups = CeilDiv(
+            tiling.matrixColumns, ownershipColumns);
+        const uint32_t batchParallelism = static_cast<uint32_t>(
+            std::min<uint64_t>(tiling.matrixBatches, cores));
+        const uint32_t coresPerBatch = std::max<uint32_t>(
+            cores / std::max<uint32_t>(batchParallelism, 1U), 1U);
         tiling.matrixRowCuts = 1;
-        tiling.matrixColumnCuts = 1;
-        tiling.matrixTaskCount = tiling.matrixBatches;
+        tiling.matrixColumnCuts = static_cast<uint32_t>(
+            std::min<uint64_t>(columnGroups, coresPerBatch));
+        tiling.matrixTaskCount =
+            tiling.matrixBatches * tiling.matrixColumnCuts;
         tiling.matrixBlockDim = static_cast<uint32_t>(
             std::min<uint64_t>(cores, tiling.matrixTaskCount));
         return;

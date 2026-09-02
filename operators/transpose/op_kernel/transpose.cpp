@@ -230,14 +230,20 @@ public:
                 rowBlocks * (rowPart + 1U) /
                     tiling_.matrixRowCuts * rowUnit,
                 tiling_.matrixRows);
+            const uint64_t outputRowBytes =
+                tiling_.matrixRows * static_cast<uint64_t>(sizeof(T));
+            const uint64_t columnUnit = outputRowBytes % UB_ALIGN_BYTES == 0
+                ? dataBlockElements
+                : UB_ALIGN_BYTES /
+                    GcdU64(UB_ALIGN_BYTES, outputRowBytes);
             const uint64_t columnBlocks =
-                CeilDivU64(tiling_.matrixColumns, dataBlockElements);
+                CeilDivU64(tiling_.matrixColumns, columnUnit);
             const uint64_t columnStart =
                 columnBlocks * columnPart / tiling_.matrixColumnCuts *
-                dataBlockElements;
+                columnUnit;
             const uint64_t columnEnd = MinU64(
                 columnBlocks * (columnPart + 1U) /
-                    tiling_.matrixColumnCuts * dataBlockElements,
+                    tiling_.matrixColumnCuts * columnUnit,
                 tiling_.matrixColumns);
 
             for (uint64_t batchOffset = 0;
@@ -278,6 +284,16 @@ private:
         uint64_t value, uint64_t divisor) const
     {
         return value / divisor + static_cast<uint64_t>(value % divisor != 0);
+    }
+
+    __aicore__ inline uint64_t GcdU64(uint64_t lhs, uint64_t rhs) const
+    {
+        while (rhs != 0) {
+            const uint64_t remainder = lhs % rhs;
+            lhs = rhs;
+            rhs = remainder;
+        }
+        return lhs;
     }
 
     __aicore__ inline uint32_t AlignUpU32(
