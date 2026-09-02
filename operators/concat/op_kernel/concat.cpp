@@ -107,6 +107,7 @@ private:
         uint64_t rowCount,
         uint64_t segmentBytes)
     {
+        constexpr uint32_t DMA_ALIGN_BYTES = 32;
         for (uint64_t segmentOffset = 0;
              segmentOffset < segmentBytes;
              segmentOffset += tiling_.copyChunkBytes) {
@@ -138,9 +139,9 @@ private:
                     destinationBase + rowOffset * destinationRowBytes +
                     segmentOffset;
                 const bool flatAlignedCopy =
-                    batchRows == 1 && (chunkBytes % UB_ALIGN_BYTES) == 0 &&
-                    (inputOffset % UB_ALIGN_BYTES) == 0 &&
-                    (outputOffset % UB_ALIGN_BYTES) == 0;
+                    batchRows == 1 && (chunkBytes % DMA_ALIGN_BYTES) == 0 &&
+                    (inputOffset % DMA_ALIGN_BYTES) == 0 &&
+                    (outputOffset % DMA_ALIGN_BYTES) == 0;
                 const AscendC::DataCopyExtParams inputParams{
                     static_cast<uint16_t>(batchRows),
                     chunkBytes,
