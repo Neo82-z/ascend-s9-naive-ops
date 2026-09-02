@@ -1,0 +1,21 @@
+operator,case,status,task_us,profile_sum_us,submitted_source,notes
+concat,1,pass,13.11,,e8b99bd,coherent recovery package
+concat,2,pass,120.15,,e8b99bd,coherent recovery package
+concat,3,pass,200.76,,e8b99bd,coherent recovery package
+concat,4,pass,106.48,,e8b99bd,coherent recovery package
+concat,5,run_failed,,,e8b99bd,first correctness blocker
+index_add,1,pass,9.84,92811.75,53ebbb3,source-consistent package
+index_add,2,pass,40691.47,92811.75,53ebbb3,43.843 percent of total
+index_add,3,pass,1384.34,92811.75,53ebbb3,1.492 percent of total
+index_add,4,pass,599.75,92811.75,53ebbb3,0.646 percent of total
+index_add,5,pass,50126.35,92811.75,53ebbb3,54.009 percent of total
+transpose,1,pass,9.0,48953.484,e8b99bd,coherent recovery package
+transpose,2,pass,145.52,48953.484,e8b99bd,0.297 percent of total
+transpose,3,pass,17118.54,48953.484,e8b99bd,34.969 percent of total
+transpose,4,pass,2864.276,48953.484,e8b99bd,5.851 percent of total
+transpose,5,pass,28816.148,48953.484,e8b99bd,58.864 percent of total
+square_sum_v1,1,pass,3.14,162631.93,e8b99bd,coherent recovery package
+square_sum_v1,2,pass,585.74,162631.93,e8b99bd,0.360 percent of total
+square_sum_v1,3,pass,83.34,162631.93,e8b99bd,0.051 percent of total
+square_sum_v1,4,pass,148118.02,162631.93,e8b99bd,91.076 percent of total
+square_sum_v1,5,pass,13841.69,162631.93,e8b99bd,8.511 percent of total
