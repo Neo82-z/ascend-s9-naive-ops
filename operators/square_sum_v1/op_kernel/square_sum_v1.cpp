@@ -182,7 +182,12 @@ private:
             accumulatorBuffer_.Get<float>();
         bool hasPartial = false;
 
-        AccumulateRun(inputOffset, segmentLength, accumulator, hasPartial);
+        AccumulateRun(
+            inputOffset,
+            segmentLength,
+            accumulator,
+            hasPartial,
+            false);
 
         if (!hasPartial) {
             // Sum over an empty reduced dimension is zero.
@@ -205,6 +210,14 @@ private:
             outputOffset % tiling_.innerElements;
         uint64_t prefixInputOffset = DecodeGroupedOutputBase(
             prefixOutputIndex);
+        // With no surviving inner dimension, the complete reduction run is a
+        // physically contiguous GM row. Consume it as one AR row instead of
+        // reduceLength one-element RA rows, each padded to 32 bytes. RA still
+        // needs its physical inner-row pitch for innerElements > 1, so that
+        // regime deliberately stays on the row-pitched path.
+        const bool flatReductionRun =
+            innerOffset == 0 && segmentLength == 1 &&
+            tiling_.innerElements == 1;
 
         for (uint64_t prefixReduceIndex = 0;
              prefixReduceIndex < tiling_.prefixReduceElements;
@@ -213,7 +226,8 @@ private:
                 prefixInputOffset + innerOffset,
                 segmentLength,
                 accumulator,
-                hasPartial);
+                hasPartial,
+                flatReductionRun);
             AdvanceGroupedReduction(
                 prefixCoordinates,
                 prefixInputOffset);
@@ -229,7 +243,8 @@ private:
         uint64_t inputOffset,
         uint32_t segmentLength,
         AscendC::LocalTensor<float> accumulator,
-        bool &hasPartial)
+        bool &hasPartial,
+        bool flatReductionRun)
     {
 
         for (uint64_t reduceOffset = 0;
@@ -238,9 +253,23 @@ private:
             const uint32_t reduceLength = MinU32(
                 tiling_.reduceElements - reduceOffset,
                 tiling_.tileReduceElements);
-            const uint32_t paddedInner = AlignUpU32(
-                segmentLength, INPUT_ALIGN_ELEMENTS);
-            CopyIn(inputOffset, reduceOffset, reduceLength, segmentLength, paddedInner);
+            const uint32_t paddedInner = flatReductionRun
+                ? 1U
+                : AlignUpU32(segmentLength, INPUT_ALIGN_ELEMENTS);
+            if (flatReductionRun) {
+                CopyInFlat(
+                    inputOffset,
+                    reduceOffset,
+                    reduceLength,
+                    segmentLength);
+            } else {
+                CopyIn(
+                    inputOffset,
+                    reduceOffset,
+                    reduceLength,
+                    segmentLength,
+                    paddedInner);
+            }
             AscendC::LocalTensor<T> inputLocal = inputQueue_.DeQue<T>();
             AscendC::LocalTensor<float> fp32Tile = PrepareFp32Tile(
                 inputLocal, reduceLength * paddedInner);
@@ -251,11 +280,19 @@ private:
                 fp32Tile,
                 reduceLength * paddedInner);
             AscendC::LocalTensor<float> partial = partialBuffer_.Get<float>();
-            uint32_t reduceShape[2] = {reduceLength, paddedInner};
-            AscendC::ReduceSum<
-                float,
-                AscendC::Pattern::Reduce::RA,
-                true>(partial, fp32Tile, reduceShape, true);
+            if (flatReductionRun) {
+                uint32_t reduceShape[2] = {1, reduceLength};
+                AscendC::ReduceSum<
+                    float,
+                    AscendC::Pattern::Reduce::AR,
+                    true>(partial, fp32Tile, reduceShape, true);
+            } else {
+                uint32_t reduceShape[2] = {reduceLength, paddedInner};
+                AscendC::ReduceSum<
+                    float,
+                    AscendC::Pattern::Reduce::RA,
+                    true>(partial, fp32Tile, reduceShape, true);
+            }
 
             if (!hasPartial) {
                 AscendC::Adds(accumulator, partial, 0.0f, segmentLength);
@@ -382,6 +419,31 @@ private:
                     padParams);
             }
         }
+        inputQueue_.EnQue(inputLocal);
+    }
+
+    __aicore__ inline void CopyInFlat(
+        uint64_t inputOffset,
+        uint64_t reduceOffset,
+        uint32_t reduceLength,
+        uint32_t innerLength)
+    {
+        AscendC::LocalTensor<T> inputLocal = inputQueue_.AllocTensor<T>();
+        const uint64_t gmOffset =
+            inputOffset + reduceOffset * tiling_.innerElements;
+        const AscendC::DataCopyExtParams copyParams{
+            1,
+            reduceLength * innerLength * static_cast<uint32_t>(sizeof(T)),
+            0,
+            0,
+            0,
+        };
+        const AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
+        AscendC::DataCopyPad(
+            inputLocal,
+            inputGm_[gmOffset],
+            copyParams,
+            padParams);
         inputQueue_.EnQue(inputLocal);
     }
 
