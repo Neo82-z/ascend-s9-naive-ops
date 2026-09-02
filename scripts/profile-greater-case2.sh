@@ -20,7 +20,7 @@ profile_protocol="greater-msprof-single-launch-v2"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--suite smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|narrow-cross-outer-multiperiod|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|materialized-period|cross-scalar-period]" \
+  echo "usage: $0 --case-dir PATH [--suite smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|narrow-cross-outer-multiperiod|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|key10-arch|materialized-period|cross-scalar-period]" \
     >&2
 }
 
@@ -69,7 +69,7 @@ if [[ -z "${expected_physical_soc}" ]]; then
   exit 2
 fi
 case "${profile_suite}" in
-  smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|narrow-cross-outer-multiperiod|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|materialized-period|cross-scalar-period) ;;
+  smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|narrow-cross-outer-multiperiod|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|key10-arch|materialized-period|cross-scalar-period) ;;
   *)
     usage
     exit 2
@@ -656,6 +656,19 @@ elif [[ "${profile_suite}" == "int32-joint-tile-batch" ]]; then
   specs=(
     "int32-joint-reuse-other|int32-joint-reuse-other-40x30x4097|int32"
     "int32-joint-reuse-self|int32-joint-reuse-self-40x30x4097|int32"
+  )
+elif [[ "${profile_suite}" == "key10-arch" ]]; then
+  # A/B/C architecture-tax matrix.  All key10 probes retain the production
+  # Host plan and physical schedule.  key11 and the full-period key10 leaf are
+  # negative controls and must remain byte-for-byte/runtime invariant.
+  specs=(
+    "key10-direct-short|int32-full-tile-reuse-self-run1024|int32"
+    "key10-direct-long|int32-key10-direct-long-1280x30x1024|int32"
+    "key10-materialized-short|int32-key10-materialized-short-80x30x3000|int32"
+    "key10-materialized-long|int32-key10-materialized-long-400x30x3000|int32"
+    "key10-multisegment|int32-key10-multisegment-80x30x13000|int32"
+    "key11-mirror|int32-key11-direct-mirror-80x30x1024|int32"
+    "key10-full-period-control|int32-key10-full-period-control-80x30x256|int32"
   )
 elif [[ "${profile_suite}" == "materialized-period" ]]; then
   # The first pair has a 32B-aligned compact repeat and must switch from

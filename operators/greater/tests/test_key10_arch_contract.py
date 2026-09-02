@@ -90,7 +90,7 @@ class Key10ArchitectureContractTest(unittest.TestCase):
 
     def test_fixed_variant_targets_only_exact_int32_key10_multi(self) -> None:
         source = KERNEL.read_text(encoding="utf-8")
-        start = source.index("KEY10_ARCH_VARIANT == KEY10_ARCH_FIXED_CONTROL")
+        start = source.index("#if CONFIG_KEY10_ARCH_VARIANT == 1")
         end = source.index("ProcessKey10MultiFixedControl(tile, reusedLocal);", start)
         guard = source[start:end]
         for predicate in (

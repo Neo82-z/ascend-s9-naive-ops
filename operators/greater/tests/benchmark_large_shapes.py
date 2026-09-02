@@ -381,6 +381,47 @@ CASES = {
             (80, 30, 1024),
             "inner-run(int32,reuse-self;full-tile-16-phases)",
         ),
+        # Architecture-tax controls for physical key10.  The long cases keep
+        # the same period and per-batch geometry as their short counterparts;
+        # only the number of complete outer periods increases.  run3000 makes
+        # the row stride too wide for the direct repeat-stride leaf, while
+        # run13000 exercises the same key10 executor over multiple segments.
+        BenchmarkCase(
+            "int32-key10-direct-long-1280x30x1024",
+            (1280, 1, 1024),
+            (1280, 30, 1024),
+            "inner-run(int32,reuse-self;key10-direct-long-steady)",
+        ),
+        BenchmarkCase(
+            "int32-key10-materialized-short-80x30x3000",
+            (80, 1, 3000),
+            (80, 30, 3000),
+            "inner-run(int32,reuse-self;key10-materialized-short)",
+        ),
+        BenchmarkCase(
+            "int32-key10-materialized-long-400x30x3000",
+            (400, 1, 3000),
+            (400, 30, 3000),
+            "inner-run(int32,reuse-self;key10-materialized-long-steady)",
+        ),
+        BenchmarkCase(
+            "int32-key10-multisegment-80x30x13000",
+            (80, 1, 13000),
+            (80, 30, 13000),
+            "inner-run(int32,reuse-self;key10-multisegment)",
+        ),
+        BenchmarkCase(
+            "int32-key11-direct-mirror-80x30x1024",
+            (80, 30, 1024),
+            (80, 1, 1024),
+            "inner-run(int32,reuse-other;key11-mirror-control)",
+        ),
+        BenchmarkCase(
+            "int32-key10-full-period-control-80x30x256",
+            (80, 1, 256),
+            (80, 30, 256),
+            "inner-run(int32,reuse-self;key10-full-period-control)",
+        ),
         BenchmarkCase(
             "int32-key10-cross-outer-reuse-self-run256",
             (2024, 1, 1, 256),
