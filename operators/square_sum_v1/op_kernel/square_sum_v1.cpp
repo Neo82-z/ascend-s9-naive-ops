@@ -469,23 +469,14 @@ private:
         }
         outputQueue_.EnQue(outputLocal);
         outputLocal = outputQueue_.DeQue<T>();
-        const uint32_t outputBytes =
-            segmentLength * static_cast<uint32_t>(sizeof(T));
-        if ((outputOffset * sizeof(T)) % UB_ALIGN_BYTES == 0 &&
-            outputBytes % UB_ALIGN_BYTES == 0) {
-            AscendC::DataCopy(
-                outputGm_[outputOffset], outputLocal, segmentLength);
-        } else {
-            const AscendC::DataCopyExtParams copyParams{
-                1,
-                outputBytes,
-                0,
-                0,
-                0,
-            };
-            AscendC::DataCopyPad(
-                outputGm_[outputOffset], outputLocal, copyParams);
-        }
+        const AscendC::DataCopyExtParams copyParams{
+            1,
+            segmentLength * static_cast<uint32_t>(sizeof(T)),
+            0,
+            0,
+            0,
+        };
+        AscendC::DataCopyPad(outputGm_[outputOffset], outputLocal, copyParams);
         outputQueue_.FreeTensor(outputLocal);
     }
 
