@@ -93,3 +93,87 @@ geometry/leaf census if its answer selects between genuinely different
 executor designs. Then build a matched long-running B1/B4 proxy and replace
 the dominant execution graph directly. Small changes that cannot plausibly
 remove at least 10% of the dominant hidden case remain out of scope.
+
+## First OJ response
+
+The first submission wave used the Concat production candidate, IndexAdd key1
+probe, SquareSumV1 Probe A, and Transpose Probe A. Raw values and baseline
+ratios are mirrored in
+`docs/data/four-ops-route-census-oj-20260902.csv`.
+
+### Concat correctness closure
+
+| Case1 | Case2 | Case3 | Case4 | Case5 | Sum |
+|---:|---:|---:|---:|---:|---:|
+| 14.06 | 120.21 | 200.11 | 106.97 | **450.70** | **892.05** |
+
+Case5 passes for the first time. Cases1--4 remain consistent with the previous
+13.11/120.15/200.76/106.48 baseline, so expanding the input descriptor did not
+introduce an observable performance regression. Concat now has a complete
+production baseline; the 64-input repository cap was a real correctness
+blocker, not a performance hypothesis.
+
+### IndexAdd: every hidden case is key1
+
+The key1-only package produced the following ratios against the first coherent
+baseline:
+
+| Case | Baseline | Probe | Ratio |
+|---|---:|---:|---:|
+| 1 | 9.84 | 19.33 | 1.964x |
+| 2 | 40691.47 | 123233.17 | 3.029x |
+| 3 | 1384.34 | 4223.86 | 3.051x |
+| 4 | 599.75 | 1600.74 | 2.669x |
+| 5 | 50126.35 | 150751.85 | 3.007x |
+
+All five cases respond far beyond OJ drift. Cases2, 3, and 5 are effectively
+the expected 3x executor cost. Therefore all five hidden cases select physical
+key1. Key0 work is frozen. The only worthwhile IndexAdd design target is the
+key1 tiled executor, especially the destination-tile multiplication of the
+full index scan that can amplify work in Cases2 and 5.
+
+### SquareSumV1: dominant Case4 is key1
+
+Probe A repeats keys 0 and 2. Its ratios are:
+
+| Case | Baseline | Probe A | Ratio | Current conclusion |
+|---|---:|---:|---:|---|
+| 1 | 3.14 | 5.952 | 1.896x | key0 or key2; short fixed costs dilute the ratio |
+| 2 | 585.74 | 1494.388 | 2.551x | key0 or key2 |
+| 3 | 83.34 | 169.20 | 2.030x | key0 or key2; short fixed costs dilute the ratio |
+| 4 | 148118.02 | 147016.064 | 0.993x | **key1** |
+| 5 | 13841.69 | 42469.224 | 3.068x | **key0 or key2** |
+
+Case4 is a high-confidence A miss: its 1.102 ms reduction is noise relative to
+148 ms and has the wrong sign. Since the complete route space is 0--2, the
+91%-of-total hotspot selects key1. Probe B remains useful: it should repeat
+Case4 and will distinguish Case5 key0 from key2.
+
+### Transpose: the two dominant cases are in different route groups
+
+Probe A repeats keys 0 and 2:
+
+| Case | Baseline | Probe A | Ratio | Current conclusion |
+|---|---:|---:|---:|---|
+| 1 | 9.00 | 11.496 | 1.277x | too short to classify safely |
+| 2 | 145.52 | 414.108 | 2.846x | key0 or key2 |
+| 3 | 17118.54 | 17153.076 | 1.002x | key1 or key3 |
+| 4 | 2864.276 | 2881.244 | 1.006x | key1 or key3 |
+| 5 | 28816.148 | 86314.944 | 2.995x | key0 or key2 |
+
+Case5 is a clean A hit while Case3 is a clean A miss. Thus a single executor
+cannot explain both dominant Transpose costs. Probe B is now decisive: a B hit
+maps Case5 to key2 and a B miss maps it to key0; a B hit maps Case3/4 to key1
+and a miss maps them to key3.
+
+## Immediate next action
+
+Only two more route submissions are needed:
+
+1. `square_sum_v1-probe-b-mask6-d1ad50f.zip`.
+2. `transpose-probe-b-mask6-d1ad50f.zip`.
+
+IndexAdd routing is closed and Concat correctness is closed. Same-commit mask0
+controls are retained only if an unexpected B response makes the decoding
+ambiguous; the current 3x/1x signals are already much larger than observed OJ
+drift.
