@@ -13,6 +13,9 @@
 #ifndef CONFIG_INT32_KEY10_FULL_PERIOD_PROBE
 #define CONFIG_INT32_KEY10_FULL_PERIOD_PROBE 0
 #endif
+#ifndef CONFIG_KEY10_ARCH_VARIANT
+#define CONFIG_KEY10_ARCH_VARIANT 0
+#endif
 namespace device {
 
 // 普通路径保持单 buffer。Host 只把满足复用、行数和 UB 门槛的流水
@@ -29,10 +32,17 @@ constexpr bool USE_INT32_UB_BROADCAST = CONFIG_INT32_UB_BROADCAST != 0;
 constexpr uint64_t INT32_ROUTE_PROBE_MASK = CONFIG_INT32_ROUTE_PROBE_MASK;
 constexpr bool PROBE_INT32_KEY10_FULL_PERIOD =
     CONFIG_INT32_KEY10_FULL_PERIOD_PROBE != 0;
+constexpr uint32_t KEY10_ARCH_CURRENT = 0;
+constexpr uint32_t KEY10_ARCH_FIXED_CONTROL = 1;
+constexpr uint32_t KEY10_ARCH_VARIANT = CONFIG_KEY10_ARCH_VARIANT;
 static_assert(
     CONFIG_INT32_KEY10_FULL_PERIOD_PROBE == 0 ||
     CONFIG_INT32_KEY10_FULL_PERIOD_PROBE == 1,
     "key10 full-period probe must be 0 or 1");
+static_assert(
+    KEY10_ARCH_VARIANT == KEY10_ARCH_CURRENT ||
+    KEY10_ARCH_VARIANT == KEY10_ARCH_FIXED_CONTROL,
+    "key10 architecture variant must be CURRENT or FIXED_CONTROL");
 static_assert(
     INT32_ROUTE_PROBE_MASK == 0 ||
     INT32_ROUTE_PROBE_MASK == 1024 ||
@@ -896,6 +906,37 @@ public:
         outputQueue.FreeTensor(outputLocal);
     }
 
+    __aicore__ inline AscendC::DataCopyExtParams BuildStridedRowsParams(
+        uint32_t rowCount,
+        uint32_t validLength,
+        uint32_t sourceRowPitch,
+        uint64_t destinationRowPitch)
+    {
+        const uint32_t paddedRowBytes =
+            AlignUp(validLength, UB_ALIGN_BYTES);
+        const uint32_t sourceGapBlocks =
+            (sourceRowPitch - paddedRowBytes) / UB_ALIGN_BYTES;
+        const uint32_t destinationGapBytes =
+            static_cast<uint32_t>(destinationRowPitch - validLength);
+        return AscendC::DataCopyExtParams{
+            static_cast<uint16_t>(rowCount),
+            validLength,
+            sourceGapBlocks,
+            destinationGapBytes,
+            0,
+        };
+    }
+
+    __aicore__ inline void CopyStridedRowsWithParams(
+        uint64_t offset,
+        const AscendC::DataCopyExtParams &copyParams)
+    {
+        AscendC::LocalTensor<uint8_t> outputLocal =
+            outputQueue.template DeQue<uint8_t>();
+        AscendC::DataCopyPad(outputGm[offset], outputLocal, copyParams);
+        outputQueue.FreeTensor(outputLocal);
+    }
+
     __aicore__ inline void CopyAligned(uint64_t offset, uint32_t length)
     {
         AscendC::LocalTensor<uint8_t> outputLocal =
@@ -1306,6 +1347,46 @@ public:
         };
         AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
         AscendC::DataCopyPad(local, Global<Side>()[runBase + segmentOffset], copyParams, padParams);
+        return local;
+    }
+
+    __aicore__ inline AscendC::DataCopyExtParams BuildInnerRunRowsParams(
+        uint32_t rowCount,
+        uint64_t rowStep,
+        uint32_t validLength)
+    {
+        const uint32_t blockBytes =
+            validLength * static_cast<uint32_t>(sizeof(T));
+        const uint32_t paddedBlockBytes =
+            AlignUp(blockBytes, UB_ALIGN_BYTES);
+        const uint32_t rowPitchBytes =
+            tileElements * static_cast<uint32_t>(sizeof(T));
+        const uint32_t sourceGapBytes = static_cast<uint32_t>(
+            (rowStep - validLength) * static_cast<uint64_t>(sizeof(T)));
+        const uint32_t destinationGapBlocks =
+            (rowPitchBytes - paddedBlockBytes) / UB_ALIGN_BYTES;
+        return AscendC::DataCopyExtParams{
+            static_cast<uint16_t>(rowCount),
+            blockBytes,
+            sourceGapBytes,
+            destinationGapBlocks,
+            0,
+        };
+    }
+
+    template <OperandSide Side>
+    __aicore__ inline AscendC::LocalTensor<T> AllocInnerRunRowsWithParams(
+        uint64_t runBase,
+        uint64_t segmentOffset,
+        const AscendC::DataCopyExtParams &copyParams,
+        const AscendC::DataCopyPadExtParams<T> &padParams)
+    {
+        AscendC::LocalTensor<T> local = Alloc<Side>();
+        AscendC::DataCopyPad(
+            local,
+            Global<Side>()[runBase + segmentOffset],
+            copyParams,
+            padParams);
         return local;
     }
 
@@ -4082,11 +4163,220 @@ public:
         inputTransport.template Free<ReusedSide>(reusedLocal);
     }
 
+    __aicore__ inline void IssueKey10ChangingBatch(
+        uint64_t changingBase,
+        uint64_t segmentOffset,
+        const AscendC::DataCopyExtParams &inputCopyParams,
+        const AscendC::DataCopyPadExtParams<T> &inputPadParams)
+    {
+        AscendC::LocalTensor<T> changingProduced =
+            inputTransport.template AllocInnerRunRowsWithParams<
+                OperandSide::OTHER>(
+                    changingBase,
+                    segmentOffset,
+                    inputCopyParams,
+                    inputPadParams);
+        inputTransport.template EnQue<OperandSide::OTHER>(changingProduced);
+    }
+
+    __aicore__ inline void ConsumeKey10Batch(
+        AscendC::LocalTensor<T> reusedLocal,
+        uint32_t currentRows,
+        uint64_t outputOffset,
+        uint32_t computeLength,
+        uint32_t rowStrideBlocks,
+        const AscendC::DataCopyExtParams &outputCopyParams)
+    {
+        AscendC::LocalTensor<T> changingLocal =
+            inputTransport.template DeQue<OperandSide::OTHER>();
+        AscendC::LocalTensor<uint8_t> outputLocal =
+            outputTransport.Alloc();
+        if (currentRows == 1) {
+            ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
+                reusedLocal,
+                changingLocal,
+                outputLocal,
+                computeLength);
+        } else if (
+            tileElements % INT32_MAX_REPEAT_ELEMENTS == 0 &&
+            rowStrideBlocks <= MAX_BINARY_REPEAT_STRIDE_BLOCKS) {
+            compute.template CompareReusedRows<OperandSide::SELF>(
+                reusedLocal,
+                changingLocal,
+                outputLocal,
+                currentRows,
+                tileElements);
+        } else {
+            AscendC::LocalTensor<T> materializedReused =
+                materializer.BroadcastRows(
+                    reusedLocal, currentRows, tileElements);
+            ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
+                materializedReused,
+                changingLocal,
+                outputLocal,
+                currentRows * tileElements);
+        }
+        inputTransport.template Free<OperandSide::OTHER>(changingLocal);
+        outputTransport.EnQue(outputLocal);
+        outputTransport.CopyStridedRowsWithParams(
+            outputOffset, outputCopyParams);
+    }
+
+    __aicore__ inline void ProcessKey10MultiFixedControl(
+        const InnerRunTileWork &tile,
+        AscendC::LocalTensor<T> reusedLocal)
+    {
+        // This is deliberately a lowering experiment, not a new schedule.
+        // The queue topology, MTE geometry, exact compute leaf, output/scratch
+        // alias and prefetch-before-consume order are identical to CURRENT.
+        // Only full-batch invariants and copy descriptors leave the steady
+        // loop, whose state machine is split into prologue/interior/tail.
+        const uint32_t batchRows = innerRunMetadata.batchRows;
+        const uint64_t fullBatchCount = tile.rowCount / batchRows;
+        const uint32_t tailRows = static_cast<uint32_t>(
+            tile.rowCount % batchRows);
+        const uint64_t changingRowStep =
+            innerRunMetadata.template RowStep<OperandSide::OTHER>();
+        const uint64_t fullChangingAdvance =
+            static_cast<uint64_t>(batchRows) * changingRowStep;
+        const uint64_t fullOutputAdvance =
+            static_cast<uint64_t>(batchRows) *
+            innerRunMetadata.runElements;
+        const uint32_t computeLength =
+            AlignUp(tile.validLength, ComputeAlignmentElements<T>());
+        const uint32_t rowStrideBlocks =
+            tileElements * static_cast<uint32_t>(sizeof(int32_t)) /
+            UB_ALIGN_BYTES;
+        AscendC::DataCopyPadExtParams<T> inputPadParams{
+            false, 0, 0, 0};
+        uint64_t changingBase = tile.otherBase;
+        uint64_t currentOutputOffset = tile.outputOffset;
+
+        if (fullBatchCount == 0) {
+            const AscendC::DataCopyExtParams tailInputParams =
+                inputTransport.BuildInnerRunRowsParams(
+                    tailRows, changingRowStep, tile.validLength);
+            const AscendC::DataCopyExtParams tailOutputParams =
+                outputTransport.BuildStridedRowsParams(
+                    tailRows,
+                    tile.validLength,
+                    tileElements,
+                    innerRunMetadata.runElements);
+            IssueKey10ChangingBatch(
+                changingBase,
+                tile.segmentOffset,
+                tailInputParams,
+                inputPadParams);
+            ConsumeKey10Batch(
+                reusedLocal,
+                tailRows,
+                currentOutputOffset,
+                computeLength,
+                rowStrideBlocks,
+                tailOutputParams);
+            return;
+        }
+
+        const AscendC::DataCopyExtParams fullInputParams =
+            inputTransport.BuildInnerRunRowsParams(
+                batchRows, changingRowStep, tile.validLength);
+        const AscendC::DataCopyExtParams fullOutputParams =
+            outputTransport.BuildStridedRowsParams(
+                batchRows,
+                tile.validLength,
+                tileElements,
+                innerRunMetadata.runElements);
+        IssueKey10ChangingBatch(
+            changingBase,
+            tile.segmentOffset,
+            fullInputParams,
+            inputPadParams);
+        uint64_t nextChangingBase =
+            changingBase + fullChangingAdvance;
+
+        for (uint64_t batch = 0;
+             batch + 1 < fullBatchCount;
+             ++batch) {
+            IssueKey10ChangingBatch(
+                nextChangingBase,
+                tile.segmentOffset,
+                fullInputParams,
+                inputPadParams);
+            ConsumeKey10Batch(
+                reusedLocal,
+                batchRows,
+                currentOutputOffset,
+                computeLength,
+                rowStrideBlocks,
+                fullOutputParams);
+            nextChangingBase += fullChangingAdvance;
+            currentOutputOffset += fullOutputAdvance;
+        }
+
+        if (tailRows != 0) {
+            const AscendC::DataCopyExtParams tailInputParams =
+                inputTransport.BuildInnerRunRowsParams(
+                    tailRows, changingRowStep, tile.validLength);
+            const AscendC::DataCopyExtParams tailOutputParams =
+                outputTransport.BuildStridedRowsParams(
+                    tailRows,
+                    tile.validLength,
+                    tileElements,
+                    innerRunMetadata.runElements);
+            IssueKey10ChangingBatch(
+                nextChangingBase,
+                tile.segmentOffset,
+                tailInputParams,
+                inputPadParams);
+            ConsumeKey10Batch(
+                reusedLocal,
+                batchRows,
+                currentOutputOffset,
+                computeLength,
+                rowStrideBlocks,
+                fullOutputParams);
+            currentOutputOffset += fullOutputAdvance;
+            ConsumeKey10Batch(
+                reusedLocal,
+                tailRows,
+                currentOutputOffset,
+                computeLength,
+                rowStrideBlocks,
+                tailOutputParams);
+        } else {
+            ConsumeKey10Batch(
+                reusedLocal,
+                batchRows,
+                currentOutputOffset,
+                computeLength,
+                rowStrideBlocks,
+                fullOutputParams);
+        }
+    }
+
     template <OperandSide ReusedSide>
     __aicore__ inline void ProcessPipelinedReusedInnerRunTilesWithLocal(
         const InnerRunTileWork &tile,
         AscendC::LocalTensor<T> reusedLocal)
     {
+        if constexpr (
+            KEY10_ARCH_VARIANT == KEY10_ARCH_FIXED_CONTROL &&
+            ReusedSide == OperandSide::SELF &&
+            Policy::PIPELINE == PipelineKind::REUSED_SELF &&
+            !Policy::IS_COMPACT_GATHER &&
+            !Policy::IS_RESIDENT_REUSE &&
+            !Policy::IS_CROSS_OUTER_REUSE &&
+            ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+            USE_INT32_UB_BROADCAST) {
+            static_assert(
+                Queues::OTHER_DEPTH == DOUBLE_BUFFER &&
+                OUTPUT_QUEUE_DEPTH == SINGLE_BUFFER &&
+                USE_INT32_OUTPUT_SCRATCH_ALIAS,
+                "fixed-control must preserve key10 queue and alias topology");
+            ProcessKey10MultiFixedControl(tile, reusedLocal);
+            return;
+        }
+
         // 这是 key 10/11 唯一的 INNER_RUN executor。一个 tile 包含
         // 当前 period chunk 内最多 batchRows 个
         // logical row。变化输入由一条二维 MTE2 搬进带 tileElements pitch

@@ -1,0 +1,152 @@
+import unittest
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+KERNEL = REPO_ROOT / "operators/greater/op_kernel/greater.cpp"
+CMAKE = REPO_ROOT / "CMakeLists.txt"
+BUILD_SCRIPT = REPO_ROOT / "scripts/build-greater-experiment.sh"
+PACKAGER = REPO_ROOT / "scripts/package-greater-submission.sh"
+
+
+def current_schedule(row_count: int, batch_rows: int, row_step: int, run: int):
+    events = []
+    completed = 0
+    current_rows = min(row_count, batch_rows)
+    changing = 0
+    events.append(("issue", changing, current_rows))
+    changing += current_rows * row_step
+    while completed < row_count:
+        rows_after = row_count - completed - current_rows
+        next_rows = min(rows_after, batch_rows)
+        if rows_after:
+            events.append(("issue", changing, next_rows))
+            changing += next_rows * row_step
+        events.append(("consume", completed * run, current_rows))
+        completed += current_rows
+        current_rows = next_rows
+    return events
+
+
+def fixed_schedule(row_count: int, batch_rows: int, row_step: int, run: int):
+    events = []
+    full_count, tail = divmod(row_count, batch_rows)
+    full_changing_advance = batch_rows * row_step
+    full_output_advance = batch_rows * run
+    changing = 0
+    output = 0
+    if full_count == 0:
+        events.append(("issue", changing, tail))
+        events.append(("consume", output, tail))
+        return events
+
+    events.append(("issue", changing, batch_rows))
+    next_changing = changing + full_changing_advance
+    for _ in range(full_count - 1):
+        events.append(("issue", next_changing, batch_rows))
+        events.append(("consume", output, batch_rows))
+        next_changing += full_changing_advance
+        output += full_output_advance
+    if tail:
+        events.append(("issue", next_changing, tail))
+        events.append(("consume", output, batch_rows))
+        output += full_output_advance
+        events.append(("consume", output, tail))
+    else:
+        events.append(("consume", output, batch_rows))
+    return events
+
+
+class Key10ArchitectureContractTest(unittest.TestCase):
+    def test_fixed_state_machine_matches_current_order_and_addresses(self) -> None:
+        for batch_rows in (1, 4, 8):
+            for row_count in range(1, 65):
+                for row_step in (17, 1024, 9001):
+                    with self.subTest(
+                        batch_rows=batch_rows,
+                        row_count=row_count,
+                        row_step=row_step,
+                    ):
+                        self.assertEqual(
+                            fixed_schedule(row_count, batch_rows, row_step, 9001),
+                            current_schedule(row_count, batch_rows, row_step, 9001),
+                        )
+
+    def test_variant_is_compile_time_and_probe_exclusive(self) -> None:
+        cmake = CMAKE.read_text(encoding="utf-8")
+        for value in ("CURRENT", "FIXED_CONTROL"):
+            self.assertIn(value, cmake)
+        self.assertIn(
+            "key10 architecture variants require route-probe mask 0", cmake
+        )
+        self.assertIn(
+            "key10 architecture variants do not combine with the full-period probe",
+            cmake,
+        )
+        kernel_cmake = (
+            REPO_ROOT / "operators/greater/op_kernel/CMakeLists.txt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("CONFIG_KEY10_ARCH_VARIANT", kernel_cmake)
+
+    def test_fixed_variant_targets_only_exact_int32_key10_multi(self) -> None:
+        source = KERNEL.read_text(encoding="utf-8")
+        start = source.index("KEY10_ARCH_VARIANT == KEY10_ARCH_FIXED_CONTROL")
+        end = source.index("ProcessKey10MultiFixedControl(tile, reusedLocal);", start)
+        guard = source[start:end]
+        for predicate in (
+            "ReusedSide == OperandSide::SELF",
+            "Policy::PIPELINE == PipelineKind::REUSED_SELF",
+            "!Policy::IS_COMPACT_GATHER",
+            "!Policy::IS_RESIDENT_REUSE",
+            "!Policy::IS_CROSS_OUTER_REUSE",
+            "ComparePolicy<T>::USE_EXACT_INT32_VECTOR",
+            "USE_INT32_UB_BROADCAST",
+        ):
+            self.assertIn(predicate, guard)
+        self.assertIn("OUTPUT_QUEUE_DEPTH == SINGLE_BUFFER", guard)
+        self.assertIn("USE_INT32_OUTPUT_SCRATCH_ALIAS", guard)
+
+    def test_fixed_control_keeps_compute_and_queue_lifecycle(self) -> None:
+        source = KERNEL.read_text(encoding="utf-8")
+        start = source.index("__aicore__ inline void ConsumeKey10Batch(")
+        end = source.index(
+            "__aicore__ inline void ProcessKey10MultiFixedControl(", start
+        )
+        consume = source[start:end]
+        for operation in (
+            "DeQue<OperandSide::OTHER>",
+            "outputTransport.Alloc()",
+            "CompareReusedRows<OperandSide::SELF>",
+            "materializer.BroadcastRows",
+            "ComputeLoadedInputsOrderedTo<OperandSide::SELF>",
+            "Free<OperandSide::OTHER>",
+            "outputTransport.EnQue(outputLocal)",
+            "CopyStridedRowsWithParams",
+        ):
+            self.assertIn(operation, consume)
+
+    def test_copy_params_are_built_outside_the_full_batch_loop(self) -> None:
+        source = KERNEL.read_text(encoding="utf-8")
+        start = source.index("__aicore__ inline void ProcessKey10MultiFixedControl(")
+        end = source.index(
+            "template <OperandSide ReusedSide>\n"
+            "    __aicore__ inline void ProcessPipelinedReusedInnerRunTilesWithLocal",
+            start,
+        )
+        fixed = source[start:end]
+        loop = fixed[fixed.index("for (uint64_t batch = 0;") :]
+        self.assertIn("fullInputParams", loop)
+        self.assertIn("fullOutputParams", loop)
+        self.assertNotIn("BuildInnerRunRowsParams", loop.split("if (tailRows", 1)[0])
+        self.assertNotIn("BuildStridedRowsParams", loop.split("if (tailRows", 1)[0])
+
+    def test_scripts_record_variant_identity(self) -> None:
+        for path in (BUILD_SCRIPT, PACKAGER):
+            source = path.read_text(encoding="utf-8")
+            self.assertIn("ASCEND_S9_GREATER_KEY10_ARCH", source)
+            self.assertIn("key10_arch=", source)
+        self.assertIn("--key10-arch", PACKAGER.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()
