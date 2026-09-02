@@ -375,7 +375,23 @@ private:
                     int8Accumulator[row * rowPitch];
                 AscendC::LocalTensor<int8_t> outputRow =
                     outputLocal[row * rowPitch];
-                for (uint32_t inner = 0; inner < validInner; ++inner) {
+                AscendC::LocalTensor<uint64_t> outputWords =
+                    outputRow.ReinterpretCast<uint64_t>();
+                uint32_t inner = 0;
+                // Store eight exact modulo-256 results with one Scalar UB
+                // transaction.  This preserves signed INT8 bit patterns and
+                // leaves the unaligned tail on the typed fallback.
+                for (; inner + 8U <= validInner; inner += 8U) {
+                    uint64_t packed = 0;
+#pragma unroll
+                    for (uint32_t lane = 0; lane < 8U; ++lane) {
+                        const uint8_t bits = static_cast<uint8_t>(
+                            accumulatorRow.GetValue(inner + lane));
+                        packed |= static_cast<uint64_t>(bits) << (lane * 8U);
+                    }
+                    outputWords.SetValue(inner / 8U, packed);
+                }
+                for (; inner < validInner; ++inner) {
                     outputRow.SetValue(
                         inner,
                         static_cast<int8_t>(accumulatorRow.GetValue(inner)));
