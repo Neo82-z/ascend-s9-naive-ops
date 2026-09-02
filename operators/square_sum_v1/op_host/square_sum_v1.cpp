@@ -383,6 +383,21 @@ bool ConfigureTile(
             return false;
         }
     }
+    // The contiguous-axes executor pays one queue lifetime, one RA reduction
+    // and one accumulator update per reduction tile.  The old fixed target of
+    // eight rows left most of the 192 KiB UB unused (about 44 KiB for FP32 at
+    // tileInner=1024).  Once the full-width inner tile is legal, consume the
+    // remaining UB with a taller reduction rectangle so long reductions issue
+    // fewer physical MTE/Vector groups without changing output ownership.
+    if (key == SquareSumV1Key::CONTIGUOUS_AXES) {
+        const uint32_t maxReduce = static_cast<uint32_t>(
+            std::min<uint64_t>(tiling.reduceElements, 65535U));
+        while (tileReduce < maxReduce &&
+               EstimateTileUbBytes(
+                   typeBytes, tileInner, tileReduce + 1U) <= usableUbBytes) {
+            ++tileReduce;
+        }
+    }
     tiling.tileInnerElements = tileInner;
     tiling.tileReduceElements = tileReduce;
     tiling.tileRows = 1;

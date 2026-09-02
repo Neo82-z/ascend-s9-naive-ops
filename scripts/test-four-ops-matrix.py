@@ -158,6 +158,11 @@ def run_square_sum(module) -> int:
     cases = (
         ((123, 31), (-1,), True),
         ((2, 3, 4), (1,), False),
+        # CONTIGUOUS_AXES multi-tile reductions.  These make the key-0 UB
+        # planner cross both reduction-tile and surviving-inner boundaries.
+        ((2, 257, 1024), (1,), False),
+        ((1, 10000, 257), (1,), False),
+        ((3, 65, 4097), (1,), False),
         ((2, 3, 4), (0, 2), True),
         # GENERAL_AXES with a surviving inner run.
         ((2, 3, 4, 5), (0, 2), False),
