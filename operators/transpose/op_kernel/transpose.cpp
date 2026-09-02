@@ -207,6 +207,10 @@ public:
         constexpr uint32_t dataBlockElements = UB_ALIGN_BYTES / sizeof(T);
         constexpr uint32_t rowUnit = sizeof(T) == 1 ? 32U : 16U;
         const uint32_t block = AscendC::GetBlockIdx();
+        if (tiling_.matrixRowCuts == 0) {
+            ProcessFlatOutputRowGroups(block, rowUnit, dataBlockElements);
+            return;
+        }
         const uint32_t partsPerBatch =
             tiling_.matrixRowCuts * tiling_.matrixColumnCuts;
         for (uint64_t task = block;
@@ -300,6 +304,63 @@ private:
         uint32_t value, uint32_t alignment) const
     {
         return (value + alignment - 1U) / alignment * alignment;
+    }
+
+    __aicore__ inline void ProcessFlatOutputRowGroups(
+        uint32_t block,
+        uint32_t rowUnit,
+        uint32_t dataBlockElements)
+    {
+        const uint64_t outputRowBytes =
+            tiling_.matrixRows * static_cast<uint64_t>(sizeof(T));
+        const uint64_t ownershipRows =
+            UB_ALIGN_BYTES / GcdU64(UB_ALIGN_BYTES, outputRowBytes);
+        const uint64_t flatOutputRows =
+            tiling_.matrixBatches * tiling_.matrixColumns;
+        for (uint64_t task = block;
+             task < tiling_.matrixTaskCount;
+             task += tiling_.matrixBlockDim) {
+            uint64_t flatRow = task * ownershipRows;
+            const uint64_t flatRowEnd = MinU64(
+                flatRow + ownershipRows, flatOutputRows);
+            while (flatRow < flatRowEnd) {
+                const uint64_t batch = flatRow / tiling_.matrixColumns;
+                const uint64_t columnStart =
+                    flatRow % tiling_.matrixColumns;
+                const uint64_t columnEnd = columnStart + MinU64(
+                    flatRowEnd - flatRow,
+                    tiling_.matrixColumns - columnStart);
+                for (uint64_t highStart = 0;
+                     highStart < tiling_.matrixRows;
+                     highStart += MAX_HIGH_TILE) {
+                    const uint32_t highLength = static_cast<uint32_t>(MinU64(
+                        MAX_HIGH_TILE,
+                        tiling_.matrixRows - highStart));
+                    const uint32_t roundHigh = AlignUpU32(
+                        highLength, rowUnit);
+                    uint32_t maxLow =
+                        (MAX_TILE_BYTES / sizeof(T)) /
+                        (roundHigh * dataBlockElements) *
+                        dataBlockElements;
+                    if (maxLow == 0) maxLow = dataBlockElements;
+                    for (uint64_t lowStart = columnStart;
+                         lowStart < columnEnd;
+                         lowStart += maxLow) {
+                        const uint32_t lowLength =
+                            static_cast<uint32_t>(MinU64(
+                                maxLow, columnEnd - lowStart));
+                        TransposeTile(
+                            batch,
+                            highStart,
+                            lowStart,
+                            highLength,
+                            lowLength,
+                            roundHigh);
+                    }
+                }
+                flatRow += columnEnd - columnStart;
+            }
+        }
     }
 
     __aicore__ inline void TransposeTile(

@@ -280,13 +280,28 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     if (groupedSwap && tiling.totalElements != 0) {
         ConfigureMatrixCuts(cores, typeBytes, tiling);
         if (serializeMatrixBatches) {
-            // Adjacent matrices share a 32-byte GM block. Preserve the
-            // TransData fast path, but let one AIV own every batch so the
-            // read-modify-write tail blocks cannot race.
-            tiling.matrixRowCuts = 1;
+            // A matrix boundary can bisect one 32-byte output block. Flatten
+            // [batch, output-row] ownership and cut only after the minimum
+            // number of rows whose combined byte length is block aligned.
+            // A sentinel rowCuts=0 selects that ownership mode on Device;
+            // one task may cross a matrix boundary, but the same AIV writes
+            // both sides of the shared physical block.
+            const uint64_t outputRowBytes = tiling.matrixRows * typeBytes;
+            const uint64_t ownershipRows =
+                32U / Gcd(32U, outputRowBytes);
+            uint64_t flatOutputRows = 0;
+            if (!CheckedMultiply(
+                    tiling.matrixBatches,
+                    tiling.matrixColumns,
+                    flatOutputRows)) {
+                return ge::GRAPH_FAILED;
+            }
+            tiling.matrixRowCuts = 0;
             tiling.matrixColumnCuts = 1;
-            tiling.matrixTaskCount = 1;
-            tiling.matrixBlockDim = 1;
+            tiling.matrixTaskCount = CeilDiv(
+                flatOutputRows, ownershipRows);
+            tiling.matrixBlockDim = static_cast<uint32_t>(
+                std::min<uint64_t>(cores, tiling.matrixTaskCount));
         }
         blockDim = tiling.matrixBlockDim;
     } else if (tiling.totalElements != 0) {
