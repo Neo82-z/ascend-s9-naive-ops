@@ -179,6 +179,172 @@ private:
     AscendC::TQue<AscendC::TPosition::VECIN, 1> queue_;
 };
 
+// Key 1 has no input-contiguous output suffix.  Its final output axis still
+// follows one constant input stride, so materialize that row with one 2-D
+// MTE2 descriptor, compact the 32-byte-padded blocks in UB, and write one
+// contiguous output segment.  This replaces one Scalar GM read per element.
+template <typename T>
+class KernelTransposeStridedRows {
+public:
+    static constexpr uint32_t UB_ALIGN_BYTES = 32;
+    static constexpr uint32_t MAX_GATHER_ELEMENTS = 4096;
+    static constexpr uint32_t PADDED_INPUT_BYTES =
+        MAX_GATHER_ELEMENTS * UB_ALIGN_BYTES;
+    static constexpr uint32_t OUTPUT_BYTES =
+        MAX_GATHER_ELEMENTS * sizeof(T);
+    static constexpr uint32_t OFFSET_BYTES =
+        MAX_GATHER_ELEMENTS * sizeof(uint32_t);
+
+    __aicore__ inline void Init(
+        GM_ADDR input,
+        GM_ADDR output,
+        const TransposeTiling &tiling)
+    {
+        tiling_ = tiling;
+        input_.SetGlobalBuffer(
+            reinterpret_cast<__gm__ T *>(input), tiling_.totalElements);
+        output_.SetGlobalBuffer(
+            reinterpret_cast<__gm__ T *>(output), tiling_.totalElements);
+        pipe_.InitBuffer(inputQueue_, 1, PADDED_INPUT_BYTES);
+        pipe_.InitBuffer(outputQueue_, 1, OUTPUT_BYTES);
+        pipe_.InitBuffer(offsetBuffer_, OFFSET_BYTES);
+    }
+
+    __aicore__ inline void Process()
+    {
+        AscendC::LocalTensor<int32_t> signedOffsets =
+            offsetBuffer_.Get<int32_t>();
+        AscendC::CreateVecIndex(
+            signedOffsets, static_cast<int32_t>(0), MAX_GATHER_ELEMENTS);
+        AscendC::Muls(
+            signedOffsets,
+            signedOffsets,
+            static_cast<int32_t>(UB_ALIGN_BYTES),
+            MAX_GATHER_ELEMENTS);
+        AscendC::LocalTensor<uint32_t> offsets =
+            signedOffsets.ReinterpretCast<uint32_t>();
+
+        const uint64_t start =
+            static_cast<uint64_t>(AscendC::GetBlockIdx()) *
+            tiling_.blockElements;
+        const uint64_t end = MinU64(
+            start + tiling_.blockElements, tiling_.totalElements);
+        const uint64_t outputRowElements =
+            tiling_.outputShape[tiling_.rank - 1U];
+        const uint64_t inputStride =
+            tiling_.inputStrideForOutputAxis[tiling_.rank - 1U];
+        uint64_t outputOffset = start;
+        while (outputOffset < end) {
+            const uint64_t positionInRow =
+                outputOffset % outputRowElements;
+            const uint32_t length = static_cast<uint32_t>(MinU64(
+                MAX_GATHER_ELEMENTS,
+                MinU64(
+                    end - outputOffset,
+                    outputRowElements - positionInRow)));
+            const uint64_t inputOffset = DecodeOutputOffset(outputOffset);
+            GatherRow(
+                inputOffset,
+                inputStride,
+                outputOffset,
+                length,
+                offsets);
+            outputOffset += length;
+        }
+    }
+
+private:
+    __aicore__ inline uint64_t MinU64(uint64_t lhs, uint64_t rhs) const
+    {
+        return lhs < rhs ? lhs : rhs;
+    }
+
+    __aicore__ inline uint64_t DecodeOutputOffset(
+        uint64_t outputOffset) const
+    {
+        uint64_t inputOffset = 0;
+        for (int32_t axis = static_cast<int32_t>(tiling_.rank) - 1;
+             axis >= 0;
+             --axis) {
+            const uint64_t extent = tiling_.outputShape[axis];
+            const uint64_t coordinate = outputOffset % extent;
+            outputOffset /= extent;
+            inputOffset += coordinate *
+                tiling_.inputStrideForOutputAxis[axis];
+        }
+        return inputOffset;
+    }
+
+    __aicore__ inline void GatherRow(
+        uint64_t inputOffset,
+        uint64_t inputStride,
+        uint64_t outputOffset,
+        uint32_t length,
+        AscendC::LocalTensor<uint32_t> offsets)
+    {
+        AscendC::LocalTensor<T> padded = inputQueue_.AllocTensor<T>();
+        const uint64_t sourceGapBytes =
+            (inputStride - 1U) * sizeof(T);
+        const AscendC::DataCopyPadExtParams<T> padParams{
+            true,
+            0,
+            static_cast<uint8_t>(UB_ALIGN_BYTES / sizeof(T) - 1U),
+            static_cast<T>(0),
+        };
+        if (sourceGapBytes <= 0xffffffffULL) {
+            const AscendC::DataCopyExtParams copyParams{
+                static_cast<uint16_t>(length),
+                static_cast<uint32_t>(sizeof(T)),
+                static_cast<uint32_t>(sourceGapBytes),
+                0,
+                0,
+            };
+            AscendC::DataCopyPad(
+                padded, input_[inputOffset], copyParams, padParams);
+        } else {
+            const AscendC::DataCopyExtParams oneElement{
+                1,
+                static_cast<uint32_t>(sizeof(T)),
+                0,
+                0,
+                0,
+            };
+            for (uint32_t element = 0; element < length; ++element) {
+                AscendC::DataCopyPad(
+                    padded[element * (UB_ALIGN_BYTES / sizeof(T))],
+                    input_[inputOffset +
+                        static_cast<uint64_t>(element) * inputStride],
+                    oneElement,
+                    padParams);
+            }
+        }
+        inputQueue_.EnQue(padded);
+        padded = inputQueue_.DeQue<T>();
+        AscendC::LocalTensor<T> packed = outputQueue_.AllocTensor<T>();
+        AscendC::Gather(packed, padded, offsets, 0U, length);
+        inputQueue_.FreeTensor(padded);
+        outputQueue_.EnQue(packed);
+        packed = outputQueue_.DeQue<T>();
+        const AscendC::DataCopyExtParams outputCopy{
+            1,
+            length * static_cast<uint32_t>(sizeof(T)),
+            0,
+            0,
+            0,
+        };
+        AscendC::DataCopyPad(output_[outputOffset], packed, outputCopy);
+        outputQueue_.FreeTensor(packed);
+    }
+
+    TransposeTiling tiling_{};
+    AscendC::GlobalTensor<T> input_;
+    AscendC::GlobalTensor<T> output_;
+    AscendC::TPipe pipe_;
+    AscendC::TQue<AscendC::TPosition::VECIN, 1> inputQueue_;
+    AscendC::TQue<AscendC::TPosition::VECOUT, 1> outputQueue_;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> offsetBuffer_;
+};
+
 template <typename T>
 class KernelTransposeMatrix {
 public:
@@ -690,6 +856,24 @@ extern "C" __global__ __aicore__ void transpose(
              ++repeat) {
             op.Process();
         }
+    } else if (TILING_KEY_IS(1)) {
+        if constexpr (sizeof(DTYPE_INPUT) == 1) {
+            device::KernelTranspose<DTYPE_INPUT> op;
+            op.Init(input, output, tilingData);
+            for (uint32_t repeat = 0;
+                 repeat < device::RouteRepeats<1>();
+                 ++repeat) {
+                op.ProcessGeneric();
+            }
+        } else {
+            device::KernelTransposeStridedRows<DTYPE_INPUT> op;
+            op.Init(input, output, tilingData);
+            for (uint32_t repeat = 0;
+                 repeat < device::RouteRepeats<1>();
+                 ++repeat) {
+                op.Process();
+            }
+        }
     } else {
         device::KernelTranspose<DTYPE_INPUT> op;
         op.Init(input, output, tilingData);
@@ -698,12 +882,6 @@ extern "C" __global__ __aicore__ void transpose(
                  repeat < device::RouteRepeats<0>();
                  ++repeat) {
                 op.ProcessIdentity();
-            }
-        } else if (TILING_KEY_IS(1)) {
-            for (uint32_t repeat = 0;
-                 repeat < device::RouteRepeats<1>();
-                 ++repeat) {
-                op.ProcessGeneric();
             }
         } else if (TILING_KEY_IS(3)) {
             for (uint32_t repeat = 0;
