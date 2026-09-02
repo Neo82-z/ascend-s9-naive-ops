@@ -366,6 +366,8 @@ private:
         AscendC::LocalTensor<int32_t> srcBackup = dstList[96];
         AscendC::LocalTensor<int64_t> srcBackupI64 =
             srcBackup.ReinterpretCast<int64_t>();
+        AscendC::LocalTensor<int32_t> srcTemplate = dstList[128];
+        AscendC::LocalTensor<int32_t> dstTemplate = dstList[160];
         const AscendC::CopyRepeatParams copyParams{1, 1, 8, 8};
 
         if constexpr (sizeof(T) == 1) {
@@ -424,10 +426,34 @@ private:
                 params.srcHighHalf = false;
             }
         } else if constexpr (sizeof(T) == 2) {
-            BuildAddressLists(
-                inputLocal, outputLocal, roundHigh, roundLow,
-                srcList, srcBackup, srcBackupI64,
-                dstList, dstBackup, dstBackupI64, copyParams);
+            const uint32_t inputAddress =
+                static_cast<uint32_t>(inputLocal.GetPhyAddr());
+            const uint32_t outputAddress =
+                static_cast<uint32_t>(outputLocal.GetPhyAddr());
+            if (!addressTemplateValid_ || cachedRoundHigh_ != roundHigh ||
+                cachedRoundLow_ != roundLow ||
+                cachedInputAddress_ != inputAddress ||
+                cachedOutputAddress_ != outputAddress) {
+                BuildAddressLists(
+                    inputLocal, outputLocal, roundHigh, roundLow,
+                    srcList, srcBackup, srcBackupI64,
+                    dstList, dstBackup, dstBackupI64, copyParams);
+                AscendC::Copy(srcTemplate, srcBackup, 32, 1, copyParams);
+                AscendC::Copy(dstTemplate, dstBackup, 32, 1, copyParams);
+                cachedRoundHigh_ = roundHigh;
+                cachedRoundLow_ = roundLow;
+                cachedInputAddress_ = inputAddress;
+                cachedOutputAddress_ = outputAddress;
+                addressTemplateValid_ = true;
+            } else {
+                // Queue depth one keeps the UB addresses stable. Restore the
+                // immutable base lists instead of rebuilding index/multiply/
+                // cast chains for every same-geometry matrix tile.
+                AscendC::Copy(srcBackup, srcTemplate, 32, 1, copyParams);
+                AscendC::Copy(dstBackup, dstTemplate, 32, 1, copyParams);
+                AscendC::Copy(srcList, srcBackup, 32, 1, copyParams);
+                AscendC::Copy(dstList, dstBackup, 32, 1, copyParams);
+            }
             AscendC::TransDataTo5HDParams params;
             if (roundHigh > 16) {
                 params.repeatTimes = roundHigh / 16;
@@ -568,6 +594,11 @@ private:
     }
 
     TransposeTiling tiling_{};
+    bool addressTemplateValid_ = false;
+    uint32_t cachedRoundHigh_ = 0;
+    uint32_t cachedRoundLow_ = 0;
+    uint32_t cachedInputAddress_ = 0;
+    uint32_t cachedOutputAddress_ = 0;
     AscendC::GlobalTensor<T> input_;
     AscendC::GlobalTensor<T> output_;
     AscendC::TPipe pipe_;
