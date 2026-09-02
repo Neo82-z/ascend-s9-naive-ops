@@ -211,30 +211,46 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     uint32_t blockDim = 1;
     // A full long index can consume almost the entire UB, forcing every AIV
     // to own only a tiny destination-axis tile and rescan thousands of index
-    // entries for each tile.  FP16/BF16 cannot use source-owned atomics
-    // without changing ordered low-precision rounding, so stream the index
-    // through a bounded slot and spend the released UB on destination rows.
-    const bool useStreamedIndex =
-        (dataType == ge::DT_FLOAT16 || dataType == ge::DT_BF16) &&
-        tiling.indexElements * sizeof(int32_t) > STREAM_INDEX_TILE_BYTES;
-    const bool useFastPath = ConfigureFastTiles(
+    // entries for each tile. Stream it through a bounded slot and spend the
+    // released UB on destination rows. This keeps destination ownership and
+    // original item order for every dtype, unlike the source-owned atomic
+    // executor whose collision cost is strongly workload- and stepping-
+    // dependent.
+    IndexAddTiling residentTiling = tiling;
+    IndexAddTiling streamedTiling = tiling;
+    const bool residentFastPath = ConfigureFastTiles(
         ubBytes,
         cores,
         typeBytes,
-        useStreamedIndex
-            ? STREAM_INDEX_TILE_BYTES
-            : std::numeric_limits<uint64_t>::max(),
-        tiling);
-    // Atomic source ownership changes floating-point accumulation order. It
-    // is bit-exact for integer addition and stays within the official FP32
-    // tolerance, but FP16/BF16 long-duplicate probes do not. Keep those types
-    // on the deterministic destination-owned executor. The long-index gate
-    // also protects the small public case from all-core barrier overhead.
-    const bool useSourceOwned = useFastPath &&
-        tiling.indexElements >= 1024U &&
-        (dataType == ge::DT_FLOAT ||
-         dataType == ge::DT_INT32 ||
-         dataType == ge::DT_INT8);
+        std::numeric_limits<uint64_t>::max(),
+        residentTiling);
+    const bool streamedFastPath =
+        tiling.indexElements * sizeof(int32_t) > STREAM_INDEX_TILE_BYTES &&
+        ConfigureFastTiles(
+            ubBytes,
+            cores,
+            typeBytes,
+            STREAM_INDEX_TILE_BYTES,
+            streamedTiling);
+    // Streaming an index adds one MTE2/queue cycle per index chunk and per
+    // destination tile. Pay that cost only when the released UB actually
+    // increases the destination rectangle, or when a resident index cannot
+    // be represented by the fast executor at all.
+    const bool useStreamedIndex = streamedFastPath &&
+        (!residentFastPath ||
+         streamedTiling.tileAxisElements > residentTiling.tileAxisElements ||
+         streamedTiling.tileInnerElements > residentTiling.tileInnerElements);
+    const bool useFastPath = useStreamedIndex
+        ? streamedFastPath
+        : residentFastPath;
+    if (useFastPath) {
+        tiling = useStreamedIndex ? streamedTiling : residentTiling;
+    }
+    // Keep the source-owned implementation compiled as an isolated research
+    // executor, but do not select it in production. B4 hidden Case5 more than
+    // doubled when its unknown duplicate distribution contended on atomic GM
+    // updates, while B1 made the same proxy appear artificially cheap.
+    const bool useSourceOwned = false;
     if (useSourceOwned) {
         blockDim = cores;
         tiling.fastBlockDim = blockDim;
