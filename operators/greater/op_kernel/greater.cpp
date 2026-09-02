@@ -2506,12 +2506,10 @@ struct Key10StaticEventResources<T, true> {
     AscendC::GlobalTensor<T> selfGm;
     AscendC::GlobalTensor<T> otherGm;
     AscendC::GlobalTensor<uint8_t> outputGm;
-    int32_t reusedMte2ToVectorEvent = 0;
-    int32_t reusedVectorToMte2Event = 0;
-    int32_t changingMte2ToVectorEvent[DOUBLE_BUFFER] = {0, 0};
-    int32_t changingVectorToMte2Event[DOUBLE_BUFFER] = {0, 0};
-    int32_t outputVectorToMte3Event = 0;
-    int32_t outputMte3ToVectorEvent = 0;
+    int32_t reusedVectorToMte2Event = -1;
+    int32_t changingMte2ToVectorEvent[DOUBLE_BUFFER] = {-1, -1};
+    int32_t changingVectorToMte2Event[DOUBLE_BUFFER] = {-1, -1};
+    int32_t outputMte3ToVectorEvent = -1;
     bool reusedNeedsWait = false;
     bool changingNeedsWait[DOUBLE_BUFFER] = {false, false};
     bool outputNeedsWait = false;
@@ -2745,22 +2743,6 @@ public:
             this->outputBuffer,
             outputBytes * resourcePlan.outputBatchRows);
 
-        this->reusedMte2ToVectorEvent = static_cast<int32_t>(
-            pipe.AllocEventID<AscendC::HardEvent::MTE2_V>());
-        this->reusedVectorToMte2Event = static_cast<int32_t>(
-            pipe.AllocEventID<AscendC::HardEvent::V_MTE2>());
-        for (uint32_t slot = 0; slot < DOUBLE_BUFFER; ++slot) {
-            this->changingMte2ToVectorEvent[slot] =
-                static_cast<int32_t>(
-                    pipe.AllocEventID<AscendC::HardEvent::MTE2_V>());
-            this->changingVectorToMte2Event[slot] =
-                static_cast<int32_t>(
-                    pipe.AllocEventID<AscendC::HardEvent::V_MTE2>());
-        }
-        this->outputVectorToMte3Event = static_cast<int32_t>(
-            pipe.AllocEventID<AscendC::HardEvent::V_MTE3>());
-        this->outputMte3ToVectorEvent = static_cast<int32_t>(
-            pipe.AllocEventID<AscendC::HardEvent::MTE3_V>());
     }
 #endif
 
@@ -4396,6 +4378,8 @@ public:
         if (this->reusedNeedsWait) {
             AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(
                 this->reusedVectorToMte2Event);
+            pipe.ReleaseEventID<AscendC::HardEvent::V_MTE2>(
+                this->reusedVectorToMte2Event);
             this->reusedNeedsWait = false;
         }
         AscendC::LocalTensor<T> reusedLocal =
@@ -4413,10 +4397,14 @@ public:
             this->selfGm[tile.selfBase + tile.segmentOffset],
             copyParams,
             padParams);
+        const int32_t mte2ToVectorEvent = static_cast<int32_t>(
+            pipe.AllocEventID<AscendC::HardEvent::MTE2_V>());
         AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(
-            this->reusedMte2ToVectorEvent);
+            mte2ToVectorEvent);
         AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(
-            this->reusedMte2ToVectorEvent);
+            mte2ToVectorEvent);
+        pipe.ReleaseEventID<AscendC::HardEvent::MTE2_V>(
+            mte2ToVectorEvent);
         return reusedLocal;
     }
 
@@ -4430,6 +4418,8 @@ public:
         if (this->changingNeedsWait[slot]) {
             AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(
                 this->changingVectorToMte2Event[slot]);
+            pipe.ReleaseEventID<AscendC::HardEvent::V_MTE2>(
+                this->changingVectorToMte2Event[slot]);
             this->changingNeedsWait[slot] = false;
         }
         AscendC::LocalTensor<T> changingLocal =
@@ -4440,6 +4430,9 @@ public:
             this->otherGm[changingBase + segmentOffset],
             copyParams,
             padParams);
+        this->changingMte2ToVectorEvent[slot] =
+            static_cast<int32_t>(
+                pipe.AllocEventID<AscendC::HardEvent::MTE2_V>());
         AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(
             this->changingMte2ToVectorEvent[slot]);
     }
@@ -4455,8 +4448,12 @@ public:
     {
         AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(
             this->changingMte2ToVectorEvent[slot]);
+        pipe.ReleaseEventID<AscendC::HardEvent::MTE2_V>(
+            this->changingMte2ToVectorEvent[slot]);
         if (this->outputNeedsWait) {
             AscendC::WaitFlag<AscendC::HardEvent::MTE3_V>(
+                this->outputMte3ToVectorEvent);
+            pipe.ReleaseEventID<AscendC::HardEvent::MTE3_V>(
                 this->outputMte3ToVectorEvent);
             this->outputNeedsWait = false;
         }
@@ -4492,17 +4489,26 @@ public:
                 currentRows * tileElements);
         }
 
+        this->changingVectorToMte2Event[slot] =
+            static_cast<int32_t>(
+                pipe.AllocEventID<AscendC::HardEvent::V_MTE2>());
         AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(
             this->changingVectorToMte2Event[slot]);
         this->changingNeedsWait[slot] = true;
+        const int32_t vectorToMte3Event = static_cast<int32_t>(
+            pipe.AllocEventID<AscendC::HardEvent::V_MTE3>());
         AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(
-            this->outputVectorToMte3Event);
+            vectorToMte3Event);
         AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(
-            this->outputVectorToMte3Event);
+            vectorToMte3Event);
+        pipe.ReleaseEventID<AscendC::HardEvent::V_MTE3>(
+            vectorToMte3Event);
         AscendC::DataCopyPad(
             this->outputGm[outputOffset],
             outputLocal,
             outputCopyParams);
+        this->outputMte3ToVectorEvent = static_cast<int32_t>(
+            pipe.AllocEventID<AscendC::HardEvent::MTE3_V>());
         AscendC::SetFlag<AscendC::HardEvent::MTE3_V>(
             this->outputMte3ToVectorEvent);
         this->outputNeedsWait = true;
@@ -4645,6 +4651,8 @@ public:
             }
         }
 
+        this->reusedVectorToMte2Event = static_cast<int32_t>(
+            pipe.AllocEventID<AscendC::HardEvent::V_MTE2>());
         AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(
             this->reusedVectorToMte2Event);
         this->reusedNeedsWait = true;
