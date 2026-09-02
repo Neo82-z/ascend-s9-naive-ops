@@ -34,6 +34,7 @@ constexpr bool PROBE_INT32_KEY10_FULL_PERIOD =
     CONFIG_INT32_KEY10_FULL_PERIOD_PROBE != 0;
 constexpr uint32_t KEY10_ARCH_CURRENT = 0;
 constexpr uint32_t KEY10_ARCH_FIXED_CONTROL = 1;
+constexpr uint32_t KEY10_ARCH_STATIC_EVENTS = 2;
 constexpr uint32_t KEY10_ARCH_VARIANT = CONFIG_KEY10_ARCH_VARIANT;
 static_assert(
     CONFIG_INT32_KEY10_FULL_PERIOD_PROBE == 0 ||
@@ -41,8 +42,9 @@ static_assert(
     "key10 full-period probe must be 0 or 1");
 static_assert(
     KEY10_ARCH_VARIANT == KEY10_ARCH_CURRENT ||
-    KEY10_ARCH_VARIANT == KEY10_ARCH_FIXED_CONTROL,
-    "key10 architecture variant must be CURRENT or FIXED_CONTROL");
+    KEY10_ARCH_VARIANT == KEY10_ARCH_FIXED_CONTROL ||
+    KEY10_ARCH_VARIANT == KEY10_ARCH_STATIC_EVENTS,
+    "key10 architecture variant must be CURRENT, FIXED_CONTROL, or STATIC_EVENTS");
 static_assert(
     INT32_ROUTE_PROBE_MASK == 0 ||
     INT32_ROUTE_PROBE_MASK == 1024 ||
@@ -2493,13 +2495,44 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
     return plan;
 }
 
+template <typename T, bool Enabled>
+struct Key10StaticEventResources {};
+
+template <typename T>
+struct Key10StaticEventResources<T, true> {
+    AscendC::TBuf<AscendC::TPosition::VECCALC> selfInputBuffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> changingInputBuffer;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> outputBuffer;
+    AscendC::GlobalTensor<T> selfGm;
+    AscendC::GlobalTensor<T> otherGm;
+    AscendC::GlobalTensor<uint8_t> outputGm;
+    int32_t reusedMte2ToVectorEvent = 0;
+    int32_t reusedVectorToMte2Event = 0;
+    int32_t changingMte2ToVectorEvent[DOUBLE_BUFFER] = {0, 0};
+    int32_t changingVectorToMte2Event[DOUBLE_BUFFER] = {0, 0};
+    int32_t outputVectorToMte3Event = 0;
+    int32_t outputMte3ToVectorEvent = 0;
+    bool reusedNeedsWait = false;
+    bool changingNeedsWait[DOUBLE_BUFFER] = {false, false};
+    bool outputNeedsWait = false;
+    bool enabled = false;
+    uint32_t changingSlotElements = 0;
+};
+
 // CUTLASS-style single-file composition required by the submission format:
 // KernelPolicy -> InputTileIterator/InnerRunWorkIterator -> Run mainloop ->
 // OutputEpilogue. Kernel owns the resources but does not own key
 // classification or raw metadata decoding rules.
 template <typename T,
           typename Policy = KernelPolicy<BroadcastKey::CONTIGUOUS>>
-class Kernel {
+class Kernel : private Key10StaticEventResources<T,
+    KEY10_ARCH_VARIANT == KEY10_ARCH_STATIC_EVENTS &&
+    Policy::PIPELINE == PipelineKind::REUSED_SELF &&
+    !Policy::IS_COMPACT_GATHER &&
+    !Policy::IS_RESIDENT_REUSE &&
+    !Policy::IS_CROSS_OUTER_REUSE &&
+    ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+    USE_INT32_UB_BROADCAST> {
     using Queues = QueueConfiguration<Policy::PIPELINE>;
     static constexpr bool USE_INPUT_MATERIALIZER =
         Policy::IS_COMPACT_GATHER ||
@@ -2518,6 +2551,16 @@ class Kernel {
         !Policy::IS_COMPACT_GATHER &&
         (Policy::IS_REUSED_SELF_SINGLE_BUFFER ||
          Policy::PIPELINE == PipelineKind::REUSED_SELF);
+    static constexpr bool IS_EXACT_INT32_KEY10 =
+        Policy::PIPELINE == PipelineKind::REUSED_SELF &&
+        !Policy::IS_COMPACT_GATHER &&
+        !Policy::IS_RESIDENT_REUSE &&
+        !Policy::IS_CROSS_OUTER_REUSE &&
+        ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+        USE_INT32_UB_BROADCAST;
+    static constexpr bool USE_KEY10_STATIC_EVENTS =
+        KEY10_ARCH_VARIANT == KEY10_ARCH_STATIC_EVENTS &&
+        IS_EXACT_INT32_KEY10;
 
 
 public:
@@ -2546,6 +2589,23 @@ public:
         // ResourcePlan 是 policy 和 tiling 的唯一交界；资源类只
         // 执行计划，不再识别 tiling key。InitBuffer 顺序保持
         // self -> other -> output -> Vector scratch。
+#if CONFIG_KEY10_ARCH_VARIANT == 2
+        if constexpr (USE_KEY10_STATIC_EVENTS) {
+            this->enabled = !(
+                tiling.segmentCount == 1 &&
+                tiling.batchRows == tiling.periodRows);
+            if (this->enabled) {
+                InitKey10StaticEventResources(
+                    pipe, self, other, output, tiling, resourcePlan);
+            } else {
+                InitCurrentTransportResources(
+                    pipe, self, other, output, tiling, resourcePlan);
+            }
+        } else {
+            InitCurrentTransportResources(
+                pipe, self, other, output, tiling, resourcePlan);
+        }
+#else
         inputTransport.Init(pipe, self, other, tiling, resourcePlan);
         if constexpr (USE_INT32_OUTPUT_SCRATCH_ALIAS) {
             if (tiling.tileElements >= 4096U) {
@@ -2564,6 +2624,7 @@ public:
             }
         }
         outputTransport.Init(pipe, output, tiling, resourcePlan);
+#endif
 
         // Vector 临时区由不依赖 pipeline queue depth 的组件统一管理；
         // InitBuffer 调用顺序仍在三条 queue 之后。
@@ -2591,6 +2652,117 @@ public:
             materializedPeriodMetadata.Load(tiling);
         }
     }
+
+#if CONFIG_KEY10_ARCH_VARIANT == 2
+    __aicore__ inline void InitCurrentTransportResources(
+        AscendC::TPipe &pipe,
+        GM_ADDR self,
+        GM_ADDR other,
+        GM_ADDR output,
+        const BroadcastTiling &tiling,
+        const ResourcePlan &resourcePlan)
+    {
+        inputTransport.Init(pipe, self, other, tiling, resourcePlan);
+        if constexpr (USE_INT32_OUTPUT_SCRATCH_ALIAS) {
+            if (tiling.tileElements >= 4096U) {
+                constexpr uint32_t UB_BANK_CYCLE_BYTES = 48U * UB_ALIGN_BYTES;
+                const uint32_t legacyOutputBytes =
+                    AlignUp(tiling.tileElements, UB_ALIGN_BYTES) *
+                    resourcePlan.outputBatchRows;
+                const uint32_t legacyMaskBytes = AlignUp(
+                    (resourcePlan.computeElements + 7U) / 8U,
+                    UB_ALIGN_BYTES);
+                const uint32_t legacyScratchPhase =
+                    (legacyOutputBytes + legacyMaskBytes) % UB_BANK_CYCLE_BYTES;
+                if (legacyScratchPhase != 0U) {
+                    pipe.InitBuffer(outputPhaseSpacer, legacyScratchPhase);
+                }
+            }
+        }
+        outputTransport.Init(pipe, output, tiling, resourcePlan);
+    }
+
+    __aicore__ inline void InitKey10StaticEventResources(
+        AscendC::TPipe &pipe,
+        GM_ADDR self,
+        GM_ADDR other,
+        GM_ADDR output,
+        const BroadcastTiling &tiling,
+        const ResourcePlan &resourcePlan)
+    {
+        static_assert(
+            USE_KEY10_STATIC_EVENTS &&
+            Queues::SELF_DEPTH == SINGLE_BUFFER &&
+            Queues::OTHER_DEPTH == DOUBLE_BUFFER &&
+            OUTPUT_QUEUE_DEPTH == SINGLE_BUFFER &&
+            USE_INT32_OUTPUT_SCRATCH_ALIAS,
+            "static-event C must preserve key10 resource topology");
+        this->selfGm.SetGlobalBuffer(
+            (__gm__ T *)self, tiling.selfElements);
+        this->otherGm.SetGlobalBuffer(
+            (__gm__ T *)other, tiling.otherElements);
+        this->outputGm.SetGlobalBuffer(
+            (__gm__ uint8_t *)output, tiling.totalElements);
+
+        const uint32_t inputBytes =
+            tiling.tileElements * static_cast<uint32_t>(sizeof(T));
+        pipe.InitBuffer(
+            this->selfInputBuffer,
+            inputBytes * resourcePlan.selfBatchRows +
+                resourcePlan.selfGuardElements *
+                    static_cast<uint32_t>(sizeof(T)));
+        this->changingSlotElements =
+            tiling.tileElements * resourcePlan.otherBatchRows +
+            resourcePlan.otherGuardElements;
+        pipe.InitBuffer(
+            this->changingInputBuffer,
+            DOUBLE_BUFFER * this->changingSlotElements *
+                static_cast<uint32_t>(sizeof(T)));
+
+        if constexpr (USE_INT32_OUTPUT_SCRATCH_ALIAS) {
+            if (tiling.tileElements >= 4096U) {
+                constexpr uint32_t UB_BANK_CYCLE_BYTES =
+                    48U * UB_ALIGN_BYTES;
+                const uint32_t legacyOutputBytes =
+                    AlignUp(tiling.tileElements, UB_ALIGN_BYTES) *
+                    resourcePlan.outputBatchRows;
+                const uint32_t legacyMaskBytes = AlignUp(
+                    (resourcePlan.computeElements + 7U) / 8U,
+                    UB_ALIGN_BYTES);
+                const uint32_t legacyScratchPhase =
+                    (legacyOutputBytes + legacyMaskBytes) %
+                    UB_BANK_CYCLE_BYTES;
+                if (legacyScratchPhase != 0U) {
+                    pipe.InitBuffer(
+                        outputPhaseSpacer, legacyScratchPhase);
+                }
+            }
+        }
+        const uint32_t outputBytes = AlignUp(
+            tiling.tileElements * static_cast<uint32_t>(sizeof(int32_t)),
+            UB_ALIGN_BYTES);
+        pipe.InitBuffer(
+            this->outputBuffer,
+            outputBytes * resourcePlan.outputBatchRows);
+
+        this->reusedMte2ToVectorEvent = static_cast<int32_t>(
+            pipe.AllocEventID<AscendC::HardEvent::MTE2_V>());
+        this->reusedVectorToMte2Event = static_cast<int32_t>(
+            pipe.AllocEventID<AscendC::HardEvent::V_MTE2>());
+        for (uint32_t slot = 0; slot < DOUBLE_BUFFER; ++slot) {
+            this->changingMte2ToVectorEvent[slot] =
+                static_cast<int32_t>(
+                    pipe.AllocEventID<AscendC::HardEvent::MTE2_V>());
+            this->changingVectorToMte2Event[slot] =
+                static_cast<int32_t>(
+                    pipe.AllocEventID<AscendC::HardEvent::V_MTE2>());
+        }
+        this->outputVectorToMte3Event = static_cast<int32_t>(
+            pipe.AllocEventID<AscendC::HardEvent::V_MTE3>());
+        this->outputMte3ToVectorEvent = static_cast<int32_t>(
+            pipe.AllocEventID<AscendC::HardEvent::MTE3_V>());
+    }
+#endif
 
     __aicore__ inline void Run()
     {
@@ -4147,6 +4319,14 @@ public:
     template <OperandSide ReusedSide>
     __aicore__ inline void ProcessPipelinedReusedInnerRunTiles(const InnerRunTileWork &tile)
     {
+#if CONFIG_KEY10_ARCH_VARIANT == 2
+        if constexpr (
+            USE_KEY10_STATIC_EVENTS &&
+            ReusedSide == OperandSide::SELF) {
+            ProcessKey10MultiStaticEvents(tile);
+            return;
+        }
+#endif
         const uint64_t reusedBase = SelectOperandValue<ReusedSide>(
             tile.selfBase, tile.otherBase);
         AscendC::LocalTensor<T> reusedProduced =
@@ -4162,6 +4342,314 @@ public:
             tile, reusedLocal);
         inputTransport.template Free<ReusedSide>(reusedLocal);
     }
+
+#if CONFIG_KEY10_ARCH_VARIANT == 2
+    __aicore__ inline AscendC::DataCopyExtParams
+    BuildKey10StaticInputRowsParams(
+        uint32_t rowCount,
+        uint64_t rowStep,
+        uint32_t validLength)
+    {
+        const uint32_t blockBytes =
+            validLength * static_cast<uint32_t>(sizeof(T));
+        const uint32_t paddedBlockBytes =
+            AlignUp(blockBytes, UB_ALIGN_BYTES);
+        const uint32_t rowPitchBytes =
+            tileElements * static_cast<uint32_t>(sizeof(T));
+        const uint32_t sourceGapBytes = static_cast<uint32_t>(
+            (rowStep - validLength) *
+            static_cast<uint64_t>(sizeof(T)));
+        const uint32_t destinationGapBlocks =
+            (rowPitchBytes - paddedBlockBytes) / UB_ALIGN_BYTES;
+        return AscendC::DataCopyExtParams{
+            static_cast<uint16_t>(rowCount),
+            blockBytes,
+            sourceGapBytes,
+            destinationGapBlocks,
+            0,
+        };
+    }
+
+    __aicore__ inline AscendC::DataCopyExtParams
+    BuildKey10StaticOutputRowsParams(
+        uint32_t rowCount,
+        uint32_t validLength)
+    {
+        const uint32_t paddedRowBytes =
+            AlignUp(validLength, UB_ALIGN_BYTES);
+        const uint32_t sourceGapBlocks =
+            (tileElements - paddedRowBytes) / UB_ALIGN_BYTES;
+        const uint32_t destinationGapBytes = static_cast<uint32_t>(
+            innerRunMetadata.runElements - validLength);
+        return AscendC::DataCopyExtParams{
+            static_cast<uint16_t>(rowCount),
+            validLength,
+            sourceGapBlocks,
+            destinationGapBytes,
+            0,
+        };
+    }
+
+    __aicore__ inline AscendC::LocalTensor<T>
+    LoadKey10StaticReused(const InnerRunTileWork &tile)
+    {
+        if (this->reusedNeedsWait) {
+            AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(
+                this->reusedVectorToMte2Event);
+            this->reusedNeedsWait = false;
+        }
+        AscendC::LocalTensor<T> reusedLocal =
+            this->selfInputBuffer.template Get<T>();
+        const AscendC::DataCopyExtParams copyParams{
+            1,
+            tile.validLength * static_cast<uint32_t>(sizeof(T)),
+            0,
+            0,
+            0,
+        };
+        AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
+        AscendC::DataCopyPad(
+            reusedLocal,
+            this->selfGm[tile.selfBase + tile.segmentOffset],
+            copyParams,
+            padParams);
+        AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(
+            this->reusedMte2ToVectorEvent);
+        AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(
+            this->reusedMte2ToVectorEvent);
+        return reusedLocal;
+    }
+
+    __aicore__ inline void IssueKey10StaticChangingBatch(
+        uint32_t slot,
+        uint64_t changingBase,
+        uint64_t segmentOffset,
+        const AscendC::DataCopyExtParams &copyParams,
+        const AscendC::DataCopyPadExtParams<T> &padParams)
+    {
+        if (this->changingNeedsWait[slot]) {
+            AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(
+                this->changingVectorToMte2Event[slot]);
+            this->changingNeedsWait[slot] = false;
+        }
+        AscendC::LocalTensor<T> changingLocal =
+            this->changingInputBuffer.template Get<T>()[
+                slot * this->changingSlotElements];
+        AscendC::DataCopyPad(
+            changingLocal,
+            this->otherGm[changingBase + segmentOffset],
+            copyParams,
+            padParams);
+        AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(
+            this->changingMte2ToVectorEvent[slot]);
+    }
+
+    __aicore__ inline void ConsumeKey10StaticBatch(
+        AscendC::LocalTensor<T> reusedLocal,
+        uint32_t slot,
+        uint32_t currentRows,
+        uint64_t outputOffset,
+        uint32_t computeLength,
+        uint32_t rowStrideBlocks,
+        const AscendC::DataCopyExtParams &outputCopyParams)
+    {
+        AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(
+            this->changingMte2ToVectorEvent[slot]);
+        if (this->outputNeedsWait) {
+            AscendC::WaitFlag<AscendC::HardEvent::MTE3_V>(
+                this->outputMte3ToVectorEvent);
+            this->outputNeedsWait = false;
+        }
+
+        AscendC::LocalTensor<T> changingLocal =
+            this->changingInputBuffer.template Get<T>()[
+                slot * this->changingSlotElements];
+        AscendC::LocalTensor<uint8_t> outputLocal =
+            this->outputBuffer.template Get<uint8_t>();
+        if (currentRows == 1) {
+            ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
+                reusedLocal,
+                changingLocal,
+                outputLocal,
+                computeLength);
+        } else if (
+            tileElements % INT32_MAX_REPEAT_ELEMENTS == 0 &&
+            rowStrideBlocks <= MAX_BINARY_REPEAT_STRIDE_BLOCKS) {
+            compute.template CompareReusedRows<OperandSide::SELF>(
+                reusedLocal,
+                changingLocal,
+                outputLocal,
+                currentRows,
+                tileElements);
+        } else {
+            AscendC::LocalTensor<T> materializedReused =
+                materializer.BroadcastRows(
+                    reusedLocal, currentRows, tileElements);
+            ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
+                materializedReused,
+                changingLocal,
+                outputLocal,
+                currentRows * tileElements);
+        }
+
+        AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(
+            this->changingVectorToMte2Event[slot]);
+        this->changingNeedsWait[slot] = true;
+        AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(
+            this->outputVectorToMte3Event);
+        AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(
+            this->outputVectorToMte3Event);
+        AscendC::DataCopyPad(
+            this->outputGm[outputOffset],
+            outputLocal,
+            outputCopyParams);
+        AscendC::SetFlag<AscendC::HardEvent::MTE3_V>(
+            this->outputMte3ToVectorEvent);
+        this->outputNeedsWait = true;
+    }
+
+    __aicore__ inline void ProcessKey10MultiStaticEvents(
+        const InnerRunTileWork &tile)
+    {
+        static_assert(
+            USE_KEY10_STATIC_EVENTS &&
+            Queues::OTHER_DEPTH == DOUBLE_BUFFER &&
+            OUTPUT_QUEUE_DEPTH == SINGLE_BUFFER &&
+            USE_INT32_OUTPUT_SCRATCH_ALIAS,
+            "static-event C must preserve key10 schedule and aliasing");
+
+        AscendC::LocalTensor<T> reusedLocal =
+            LoadKey10StaticReused(tile);
+        const uint32_t batchRows = innerRunMetadata.batchRows;
+        const uint64_t fullBatchCount = tile.rowCount / batchRows;
+        const uint32_t tailRows = static_cast<uint32_t>(
+            tile.rowCount % batchRows);
+        const uint64_t changingRowStep =
+            innerRunMetadata.template RowStep<OperandSide::OTHER>();
+        const uint64_t fullChangingAdvance =
+            static_cast<uint64_t>(batchRows) * changingRowStep;
+        const uint64_t fullOutputAdvance =
+            static_cast<uint64_t>(batchRows) *
+            innerRunMetadata.runElements;
+        const uint32_t computeLength =
+            AlignUp(tile.validLength, ComputeAlignmentElements<T>());
+        const uint32_t rowStrideBlocks =
+            tileElements * static_cast<uint32_t>(sizeof(int32_t)) /
+            UB_ALIGN_BYTES;
+        AscendC::DataCopyPadExtParams<T> inputPadParams{
+            false, 0, 0, 0};
+        uint64_t changingBase = tile.otherBase;
+        uint64_t currentOutputOffset = tile.outputOffset;
+        uint32_t currentSlot = 0;
+
+        if (fullBatchCount == 0) {
+            const AscendC::DataCopyExtParams tailInputParams =
+                BuildKey10StaticInputRowsParams(
+                    tailRows, changingRowStep, tile.validLength);
+            const AscendC::DataCopyExtParams tailOutputParams =
+                BuildKey10StaticOutputRowsParams(
+                    tailRows, tile.validLength);
+            IssueKey10StaticChangingBatch(
+                currentSlot,
+                changingBase,
+                tile.segmentOffset,
+                tailInputParams,
+                inputPadParams);
+            ConsumeKey10StaticBatch(
+                reusedLocal,
+                currentSlot,
+                tailRows,
+                currentOutputOffset,
+                computeLength,
+                rowStrideBlocks,
+                tailOutputParams);
+        } else {
+            const AscendC::DataCopyExtParams fullInputParams =
+                BuildKey10StaticInputRowsParams(
+                    batchRows, changingRowStep, tile.validLength);
+            const AscendC::DataCopyExtParams fullOutputParams =
+                BuildKey10StaticOutputRowsParams(
+                    batchRows, tile.validLength);
+            IssueKey10StaticChangingBatch(
+                currentSlot,
+                changingBase,
+                tile.segmentOffset,
+                fullInputParams,
+                inputPadParams);
+            uint64_t nextChangingBase =
+                changingBase + fullChangingAdvance;
+
+            for (uint64_t batch = 0;
+                 batch + 1 < fullBatchCount;
+                 ++batch) {
+                const uint32_t nextSlot = currentSlot ^ 1U;
+                IssueKey10StaticChangingBatch(
+                    nextSlot,
+                    nextChangingBase,
+                    tile.segmentOffset,
+                    fullInputParams,
+                    inputPadParams);
+                ConsumeKey10StaticBatch(
+                    reusedLocal,
+                    currentSlot,
+                    batchRows,
+                    currentOutputOffset,
+                    computeLength,
+                    rowStrideBlocks,
+                    fullOutputParams);
+                currentSlot = nextSlot;
+                nextChangingBase += fullChangingAdvance;
+                currentOutputOffset += fullOutputAdvance;
+            }
+
+            if (tailRows != 0) {
+                const AscendC::DataCopyExtParams tailInputParams =
+                    BuildKey10StaticInputRowsParams(
+                        tailRows, changingRowStep, tile.validLength);
+                const AscendC::DataCopyExtParams tailOutputParams =
+                    BuildKey10StaticOutputRowsParams(
+                        tailRows, tile.validLength);
+                const uint32_t tailSlot = currentSlot ^ 1U;
+                IssueKey10StaticChangingBatch(
+                    tailSlot,
+                    nextChangingBase,
+                    tile.segmentOffset,
+                    tailInputParams,
+                    inputPadParams);
+                ConsumeKey10StaticBatch(
+                    reusedLocal,
+                    currentSlot,
+                    batchRows,
+                    currentOutputOffset,
+                    computeLength,
+                    rowStrideBlocks,
+                    fullOutputParams);
+                currentOutputOffset += fullOutputAdvance;
+                ConsumeKey10StaticBatch(
+                    reusedLocal,
+                    tailSlot,
+                    tailRows,
+                    currentOutputOffset,
+                    computeLength,
+                    rowStrideBlocks,
+                    tailOutputParams);
+            } else {
+                ConsumeKey10StaticBatch(
+                    reusedLocal,
+                    currentSlot,
+                    batchRows,
+                    currentOutputOffset,
+                    computeLength,
+                    rowStrideBlocks,
+                    fullOutputParams);
+            }
+        }
+
+        AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(
+            this->reusedVectorToMte2Event);
+        this->reusedNeedsWait = true;
+    }
+#endif
 
     __aicore__ inline void IssueKey10ChangingBatch(
         uint64_t changingBase,

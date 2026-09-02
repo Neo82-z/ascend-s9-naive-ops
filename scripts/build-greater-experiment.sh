@@ -92,8 +92,9 @@ if [[ "${int32_key10_full_period_probe}" == "ON" && \
   exit 2
 fi
 if [[ "${key10_arch}" != "CURRENT" && \
-      "${key10_arch}" != "FIXED_CONTROL" ]]; then
-  echo "ASCEND_S9_GREATER_KEY10_ARCH must be CURRENT or FIXED_CONTROL" >&2
+      "${key10_arch}" != "FIXED_CONTROL" && \
+      "${key10_arch}" != "STATIC_EVENTS" ]]; then
+  echo "ASCEND_S9_GREATER_KEY10_ARCH must be CURRENT, FIXED_CONTROL, or STATIC_EVENTS" >&2
   exit 2
 fi
 if [[ "${key10_arch}" != "CURRENT" && \
@@ -106,12 +107,12 @@ if [[ "${key10_arch}" != "CURRENT" && \
   echo "key10 architecture variants do not combine with the full-period probe" >&2
   exit 2
 fi
-if [[ "${key10_arch}" == "FIXED_CONTROL" && \
+if [[ "${key10_arch}" != "CURRENT" && \
       ( "${inner_run_double_buffer}" != "ON" || \
         "${int32_reused_row_batch}" != "ON" || \
         "${int32_max_eq_compare}" != "ON" || \
         "${int32_ub_broadcast_flat}" != "ON" ) ]]; then
-  echo "FIXED_CONTROL requires the audited exact INT32 key10 pipeline configuration" >&2
+  echo "key10 architecture variants require the audited exact INT32 pipeline configuration" >&2
   exit 2
 fi
 if [[ "${fp32_dense_tile_elements}" != "4096" && \
@@ -228,6 +229,8 @@ if [[ "${int32_key10_full_period_probe}" == "ON" ]]; then
 fi
 if [[ "${key10_arch}" == "FIXED_CONTROL" ]]; then
   config_label+="-k10arch-fixed"
+elif [[ "${key10_arch}" == "STATIC_EVENTS" ]]; then
+  config_label+="-k10arch-static-events"
 fi
 if [[ "${fp32_dense_tile_elements}" != "4096" ]]; then
   config_label+="-f32tile${fp32_dense_tile_elements}"

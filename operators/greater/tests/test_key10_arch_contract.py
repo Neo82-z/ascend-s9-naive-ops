@@ -74,7 +74,7 @@ class Key10ArchitectureContractTest(unittest.TestCase):
 
     def test_variant_is_compile_time_and_probe_exclusive(self) -> None:
         cmake = CMAKE.read_text(encoding="utf-8")
-        for value in ("CURRENT", "FIXED_CONTROL"):
+        for value in ("CURRENT", "FIXED_CONTROL", "STATIC_EVENTS"):
             self.assertIn(value, cmake)
         self.assertIn(
             "key10 architecture variants require route-probe mask 0", cmake
@@ -139,6 +139,66 @@ class Key10ArchitectureContractTest(unittest.TestCase):
         self.assertIn("fullOutputParams", loop)
         self.assertNotIn("BuildInnerRunRowsParams", loop.split("if (tailRows", 1)[0])
         self.assertNotIn("BuildStridedRowsParams", loop.split("if (tailRows", 1)[0])
+
+    def test_static_events_target_only_key10_multi_and_keep_geometry(self) -> None:
+        source = KERNEL.read_text(encoding="utf-8")
+        resources_start = source.index(
+            "struct Key10StaticEventResources<T, true>"
+        )
+        resources_end = source.index(
+            "// CUTLASS-style single-file composition", resources_start
+        )
+        resources = source[resources_start:resources_end]
+        for token in (
+            "selfInputBuffer",
+            "changingInputBuffer",
+            "outputBuffer",
+            "changingMte2ToVectorEvent[DOUBLE_BUFFER]",
+            "changingVectorToMte2Event[DOUBLE_BUFFER]",
+        ):
+            self.assertIn(token, resources)
+
+        static_start = source.index(
+            "__aicore__ inline void ProcessKey10MultiStaticEvents("
+        )
+        static_end = source.index(
+            "__aicore__ inline void IssueKey10ChangingBatch(", static_start
+        )
+        static_loop = source[static_start:static_end]
+        for token in (
+            "BuildKey10StaticInputRowsParams",
+            "BuildKey10StaticOutputRowsParams",
+            "IssueKey10StaticChangingBatch",
+            "ConsumeKey10StaticBatch",
+            "fullBatchCount",
+            "tailRows",
+        ):
+            self.assertIn(token, static_loop)
+
+        init_start = source.index("if constexpr (USE_KEY10_STATIC_EVENTS)")
+        init_end = source.index("// Vector", init_start)
+        init_gate = source[init_start:init_end]
+        self.assertIn("tiling.segmentCount == 1", init_gate)
+        self.assertIn("tiling.batchRows == tiling.periodRows", init_gate)
+        self.assertIn("InitCurrentTransportResources", init_gate)
+
+    def test_static_events_spell_out_queue_dependencies(self) -> None:
+        source = KERNEL.read_text(encoding="utf-8")
+        start = source.index("LoadKey10StaticReused(")
+        end = source.index(
+            "__aicore__ inline void IssueKey10ChangingBatch(", start
+        )
+        static = source[start:end]
+        for event in (
+            "HardEvent::MTE2_V",
+            "HardEvent::V_MTE2",
+            "HardEvent::V_MTE3",
+            "HardEvent::MTE3_V",
+        ):
+            self.assertIn(event, static)
+        self.assertIn("DataCopyPad", static)
+        self.assertIn("CompareReusedRows<OperandSide::SELF>", static)
+        self.assertIn("materializer.BroadcastRows", static)
 
     def test_scripts_record_variant_identity(self) -> None:
         for path in (BUILD_SCRIPT, PACKAGER):

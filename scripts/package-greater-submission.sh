@@ -80,7 +80,8 @@ Options:
                      Probe E: repeat only key10's full-period leaf; requires
                      route-probe mask 0
   --key10-arch VARIANT
-                     key10 architecture A/B: CURRENT or FIXED_CONTROL
+                     key10 architecture A/B/C: CURRENT, FIXED_CONTROL, or
+                     STATIC_EVENTS
   --keep-worktree    preserve the isolated worktree after success
   -h, --help         show this help
 EOF
@@ -230,8 +231,9 @@ if [[ "${submission_int32_key10_full_period_probe}" == "ON" && \
   exit 2
 fi
 if [[ "${submission_key10_arch}" != "CURRENT" && \
-      "${submission_key10_arch}" != "FIXED_CONTROL" ]]; then
-  echo "key10 architecture must be CURRENT or FIXED_CONTROL" >&2
+      "${submission_key10_arch}" != "FIXED_CONTROL" && \
+      "${submission_key10_arch}" != "STATIC_EVENTS" ]]; then
+  echo "key10 architecture must be CURRENT, FIXED_CONTROL, or STATIC_EVENTS" >&2
   exit 2
 fi
 if [[ "${submission_key10_arch}" != "CURRENT" && \
@@ -244,11 +246,11 @@ if [[ "${submission_key10_arch}" != "CURRENT" && \
   echo "key10 architecture variants do not combine with the full-period probe" >&2
   exit 2
 fi
-if [[ "${submission_key10_arch}" == "FIXED_CONTROL" && \
+if [[ "${submission_key10_arch}" != "CURRENT" && \
       ( "${submission_int32_reused_row_batch}" != "ON" || \
         "${submission_int32_max_eq_compare}" != "ON" || \
         "${submission_int32_ub_broadcast_flat}" != "ON" ) ]]; then
-  echo "FIXED_CONTROL requires the audited exact INT32 key10 pipeline configuration" >&2
+  echo "key10 architecture variants require the audited exact INT32 pipeline configuration" >&2
   exit 2
 fi
 case_dir="$(realpath "${case_dir}")"
@@ -351,6 +353,8 @@ if [[ "${submission_int32_key10_full_period_probe}" == "ON" ]]; then
 fi
 if [[ "${submission_key10_arch}" == "FIXED_CONTROL" ]]; then
   submission_configuration+="-k10arch-fixed"
+elif [[ "${submission_key10_arch}" == "STATIC_EVENTS" ]]; then
+  submission_configuration+="-k10arch-static-events"
 fi
 if [[ "${submission_fp32_dense_tile}" != "4096" ]]; then
   submission_configuration+="-f32tile${submission_fp32_dense_tile}"
