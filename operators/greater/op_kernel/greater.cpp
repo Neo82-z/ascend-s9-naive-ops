@@ -4359,8 +4359,8 @@ public:
         const InnerRunTileWork &tile,
         AscendC::LocalTensor<T> reusedLocal)
     {
+#if CONFIG_KEY10_ARCH_VARIANT == 1
         if constexpr (
-            KEY10_ARCH_VARIANT == KEY10_ARCH_FIXED_CONTROL &&
             ReusedSide == OperandSide::SELF &&
             Policy::PIPELINE == PipelineKind::REUSED_SELF &&
             !Policy::IS_COMPACT_GATHER &&
@@ -4374,8 +4374,9 @@ public:
                 USE_INT32_OUTPUT_SCRATCH_ALIAS,
                 "fixed-control must preserve key10 queue and alias topology");
             ProcessKey10MultiFixedControl(tile, reusedLocal);
-            return;
-        }
+        } else
+#endif
+        {
 
         // 这是 key 10/11 唯一的 INNER_RUN executor。一个 tile 包含
         // 当前 period chunk 内最多 batchRows 个
@@ -4484,6 +4485,7 @@ public:
 
             completedRows += currentRows;
             currentRows = nextRows;
+        }
         }
     }
 
