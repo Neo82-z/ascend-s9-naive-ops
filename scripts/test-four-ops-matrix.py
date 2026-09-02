@@ -166,6 +166,9 @@ def run_square_sum(module) -> int:
         ((2, 3, 4), (0, 2), True),
         # GENERAL_AXES with a surviving inner run.
         ((2, 3, 4, 5), (0, 2), False),
+        # Scalar-inner GENERAL_AXES with a reduction run larger than one
+        # UB-filled tile for every supported dtype.
+        ((2, 129, 50000), (0, 2), False),
         # Two reduced prefix axes around a surviving prefix dimension.
         ((2, 3, 4, 5), (0, 1, 3), True),
         # The aclnn IntArray bridge rejects a zero-length attribute even

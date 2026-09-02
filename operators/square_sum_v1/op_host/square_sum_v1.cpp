@@ -355,16 +355,25 @@ bool ConfigureTile(
     }
 
     const uint64_t logicalInner = std::max<uint64_t>(tiling.innerElements, 1U);
-    uint32_t tileInner = static_cast<uint32_t>(AlignUp(
-        std::min<uint64_t>(logicalInner, TARGET_TILE_INNER_ELEMENTS),
-        INPUT_ALIGN_ELEMENTS));
+    const bool flatGeneralReduction =
+        key == SquareSumV1Key::GENERAL_AXES && tiling.innerElements == 1;
+    // The flat GENERAL_AXES leaf consumes one physically contiguous AR row;
+    // it does not instantiate the 16-element RA inner pitch.  Keeping the
+    // generic alignment here made the Host reserve 16 times the input/cast
+    // storage that Device actually addresses and capped long reductions far
+    // below the 192 KiB UB capacity.
+    uint32_t tileInner = flatGeneralReduction
+        ? 1U
+        : static_cast<uint32_t>(AlignUp(
+            std::min<uint64_t>(logicalInner, TARGET_TILE_INNER_ELEMENTS),
+            INPUT_ALIGN_ELEMENTS));
     // GENERAL_AXES with no surviving inner dimension is consumed by the
     // Device as one contiguous AR reduction row. Give that path the largest
     // reduction tile the UB model permits; keeping the old target of eight
     // would preserve thousands of avoidable queue/Vector/Scalar iterations
     // even after the physical rows have been flattened.
     const uint64_t targetTileReduce =
-        key == SquareSumV1Key::GENERAL_AXES && tiling.innerElements == 1
+        flatGeneralReduction
         ? std::min<uint64_t>(
             std::max<uint64_t>(tiling.reduceElements, 1U), 65535U)
         : std::min<uint64_t>(
