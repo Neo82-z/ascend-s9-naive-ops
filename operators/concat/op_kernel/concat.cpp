@@ -132,6 +132,15 @@ private:
 
                 AscendC::LocalTensor<uint8_t> local =
                     inputQueue_.AllocTensor<uint8_t>();
+                const uint64_t inputOffset =
+                    sourceBase + rowOffset * sourceRowBytes + segmentOffset;
+                const uint64_t outputOffset =
+                    destinationBase + rowOffset * destinationRowBytes +
+                    segmentOffset;
+                const bool flatAlignedCopy =
+                    batchRows == 1 && (chunkBytes % UB_ALIGN_BYTES) == 0 &&
+                    (inputOffset % UB_ALIGN_BYTES) == 0 &&
+                    (outputOffset % UB_ALIGN_BYTES) == 0;
                 const AscendC::DataCopyExtParams inputParams{
                     static_cast<uint16_t>(batchRows),
                     chunkBytes,
@@ -141,12 +150,12 @@ private:
                 };
                 const AscendC::DataCopyPadExtParams<uint8_t> pad{
                     false, 0, 0, 0};
-                AscendC::DataCopyPad(
-                    local,
-                    input[sourceBase + rowOffset * sourceRowBytes +
-                        segmentOffset],
-                    inputParams,
-                    pad);
+                if (flatAlignedCopy) {
+                    AscendC::DataCopy(local, input[inputOffset], chunkBytes);
+                } else {
+                    AscendC::DataCopyPad(
+                        local, input[inputOffset], inputParams, pad);
+                }
                 inputQueue_.EnQue(local);
                 local = inputQueue_.DeQue<uint8_t>();
                 // This queue is VECIN but the consumer is MTE3 directly.
@@ -165,11 +174,12 @@ private:
                         : static_cast<uint32_t>(destinationGap),
                     0,
                 };
-                AscendC::DataCopyPad(
-                    output_[destinationBase +
-                        rowOffset * destinationRowBytes + segmentOffset],
-                    local,
-                    outputParams);
+                if (flatAlignedCopy) {
+                    AscendC::DataCopy(output_[outputOffset], local, chunkBytes);
+                } else {
+                    AscendC::DataCopyPad(
+                        output_[outputOffset], local, outputParams);
+                }
                 AscendC::PipeBarrier<PIPE_ALL>();
                 inputQueue_.FreeTensor(local);
             }
