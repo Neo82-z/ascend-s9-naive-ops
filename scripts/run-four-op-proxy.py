@@ -7,8 +7,10 @@ operator rows from op_summary; wall-clock time is not the kernel measurement.
 """
 
 import argparse
+import ctypes
 import importlib
 import sys
+import time
 
 import torch
 import torch_npu
@@ -50,6 +52,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("operator", choices=("square_sum_v1", "index_add"))
     parser.add_argument("--extension-dir", required=True)
+    parser.add_argument("--opapi")
     parser.add_argument("--dtype", choices=DTYPES, required=True)
     parser.add_argument("--shape", help="SquareSum input shape, comma-separated")
     parser.add_argument("--axes", default="0", help="SquareSum axes, comma-separated")
@@ -58,8 +61,12 @@ def main():
     parser.add_argument("--axis-elements", type=int, default=1)
     parser.add_argument("--inner", type=int, default=1)
     parser.add_argument("--index-elements", type=int, default=1)
+    parser.add_argument("--warmup", type=int, default=0)
+    parser.add_argument("--iterations", type=int, default=1)
     args = parser.parse_args()
 
+    if args.opapi:
+        ctypes.CDLL(args.opapi, mode=ctypes.RTLD_GLOBAL)
     bridge = load_bridge(args.extension_dir)
     dtype = DTYPES[args.dtype]
     if args.operator == "square_sum_v1":
@@ -69,7 +76,8 @@ def main():
         axes = parse_ints(args.axes)
         output_shape = square_output_shape(shape, axes, args.keep_dims)
         input_tensor = make_tensor(shape, dtype)
-        result = bridge.custom_op(input_tensor, axes, args.keep_dims, output_shape)
+        launch = lambda: bridge.custom_op(
+            input_tensor, axes, args.keep_dims, output_shape)
     else:
         self_shape = (args.outer, args.axis_elements, args.inner)
         source_shape = (args.outer, args.index_elements, args.inner)
@@ -77,9 +85,18 @@ def main():
         source_tensor = make_tensor(source_shape, dtype)
         index = torch.arange(args.index_elements, dtype=torch.int32)
         index = (index * 17 + 3).remainder(args.axis_elements).npu()
-        result = bridge.custom_op(self_tensor, index, source_tensor, 1)
+        launch = lambda: bridge.custom_op(self_tensor, index, source_tensor, 1)
+    result = None
+    for _ in range(args.warmup):
+        result = launch()
     torch.npu.synchronize()
-    print(tuple(result.shape), result.dtype)
+    started = time.perf_counter()
+    for _ in range(args.iterations):
+        result = launch()
+    torch.npu.synchronize()
+    elapsed_us = (time.perf_counter() - started) * 1e6 / args.iterations
+    assert result is not None
+    print(tuple(result.shape), result.dtype, f"mean_us={elapsed_us:.3f}")
 
 
 if __name__ == "__main__":
