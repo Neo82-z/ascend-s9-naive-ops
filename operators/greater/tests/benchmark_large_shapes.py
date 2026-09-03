@@ -103,6 +103,12 @@ CASES = {
             "fp32-contiguous-key0-large-tail",
         ),
         BenchmarkCase(
+            "fp32-dense-key0-l2-capacity",
+            (16384, 1024),
+            (16384, 1024),
+            "fp32-contiguous-key0-two-inputs-exceed-b4-l2",
+        ),
+        BenchmarkCase(
             "row-aligned-2024x3008",
             (2024, 3008),
             (3008,),

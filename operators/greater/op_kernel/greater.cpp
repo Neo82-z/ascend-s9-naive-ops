@@ -25,6 +25,9 @@
 #ifndef CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP
 #define CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP 1
 #endif
+#ifndef CONFIG_FP32_DENSE_L2_BYPASS_MASK
+#define CONFIG_FP32_DENSE_L2_BYPASS_MASK 0
+#endif
 namespace device {
 
 // 普通路径保持单 buffer。Host 只把满足复用、行数和 UB 门槛的流水
@@ -51,6 +54,8 @@ constexpr bool INT32_PIPELINE_CONTIGUOUS_CHANGING =
     CONFIG_INT32_PIPELINE_CONTIGUOUS_CHANGING != 0;
 constexpr uint32_t INT32_CROSS_OUTER_OUTPUT_GROUP =
     CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP;
+constexpr uint32_t FP32_DENSE_L2_BYPASS_MASK =
+    CONFIG_FP32_DENSE_L2_BYPASS_MASK;
 static_assert(
     CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS == 0 ||
     CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS == 1,
@@ -68,6 +73,9 @@ static_assert(
         INT32_CROSS_OUTER_OUTPUT_GROUP == 2 ||
         INT32_CROSS_OUTER_OUTPUT_GROUP == 4,
     "INT32 cross-outer output group must be 1, 2, or 4");
+static_assert(
+    FP32_DENSE_L2_BYPASS_MASK <= 3,
+    "FP32 dense L2 bypass mask must be 0, 1, 2, or 3");
 static_assert(
     CONFIG_INT32_KEY10_FULL_PERIOD_PROBE == 0 ||
     CONFIG_INT32_KEY10_FULL_PERIOD_PROBE == 1,
@@ -2721,6 +2729,20 @@ public:
         }
 #else
         inputTransport.Init(pipe, self, other, tiling, resourcePlan);
+        if constexpr (
+            AscendC::IsSameType<T, float>::value &&
+            Policy::METADATA == MetadataKind::BASIC &&
+            Policy::MAINLOOP == MainloopKind::DENSE_TILES &&
+            Policy::LOADER == LoaderKind::CONTIGUOUS) {
+            if constexpr ((FP32_DENSE_L2_BYPASS_MASK & 1U) != 0U) {
+                inputTransport.template SetL2CacheHint<OperandSide::SELF>(
+                    AscendC::CacheMode::CACHE_MODE_DISABLE);
+            }
+            if constexpr ((FP32_DENSE_L2_BYPASS_MASK & 2U) != 0U) {
+                inputTransport.template SetL2CacheHint<OperandSide::OTHER>(
+                    AscendC::CacheMode::CACHE_MODE_DISABLE);
+            }
+        }
         if constexpr (
             INT32_PIPELINE_CHANGING_L2_BYPASS &&
             (IS_EXACT_INT32_KEY10 || IS_EXACT_INT32_KEY11)) {
