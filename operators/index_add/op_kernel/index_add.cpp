@@ -1170,12 +1170,21 @@ extern "C" __global__ __aicore__ void index_add(
     REGISTER_TILING_DEFAULT(IndexAddTiling);
     GET_TILING_DATA(tilingData, tiling);
     if (TILING_KEY_IS(4)) {
-        device::KernelIndexAddInnerOwned<DTYPE_SELF> op;
-        op.Init(self, index, source, output, tilingData);
-        for (uint32_t repeat = 0;
-             repeat < device::RouteRepeats<4>();
-             ++repeat) {
-            op.Process();
+        // Host tiling never selects key4 for INT8/BF16.  Keep that legality
+        // visible to the device compiler as well: CANN instantiates every
+        // dispatch arm for every registered dtype even when a tiling key is
+        // unreachable at runtime, and those dtypes do not support the vector
+        // Adds/Add sequence used by this executor.
+        if constexpr (
+            !AscendC::IsSameType<DTYPE_SELF, int8_t>::value &&
+            !AscendC::IsSameType<DTYPE_SELF, bfloat16_t>::value) {
+            device::KernelIndexAddInnerOwned<DTYPE_SELF> op;
+            op.Init(self, index, source, output, tilingData);
+            for (uint32_t repeat = 0;
+                 repeat < device::RouteRepeats<4>();
+                 ++repeat) {
+                op.Process();
+            }
         }
     } else if (TILING_KEY_IS(2)) {
         KERNEL_TASK_TYPE(2, KERNEL_TYPE_MIX_AIV_1_0);
