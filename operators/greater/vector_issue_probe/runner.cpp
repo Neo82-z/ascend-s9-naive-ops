@@ -225,7 +225,10 @@ bool IsKey10RooflineVariant(const std::string &variant)
         variant == "key10_rect_duplex" ||
         variant == "key10_contig_duplex" ||
         variant == "key10_rect_duplex_independent" ||
-        variant == "key10_contig_duplex_independent";
+        variant == "key10_contig_duplex_independent" ||
+        variant == "key10_rect_duplex_input_bypass" ||
+        variant == "key10_rect_duplex_output_bypass" ||
+        variant == "key10_rect_duplex_both_bypass";
 }
 
 bool IsWindowVariant(const std::string &variant)

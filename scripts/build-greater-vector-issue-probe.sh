@@ -85,6 +85,9 @@ variants=(
   key10_contig_duplex
   key10_rect_duplex_independent
   key10_contig_duplex_independent
+  key10_rect_duplex_input_bypass
+  key10_rect_duplex_output_bypass
+  key10_rect_duplex_both_bypass
   window_quotient40
   window_bidirectional40
   window_round_robin40
