@@ -2433,7 +2433,8 @@ class Kernel {
 public:
     __aicore__ inline void Init(
         GM_ADDR self, GM_ADDR other, GM_ADDR output, GM_ADDR tilingGm,
-        const BroadcastTiling &tiling)
+        const BroadcastTiling &tiling,
+        AscendC::TPipe &pipe)
     {
         this->tileElements = tiling.tileElements;
         this->compactGatherIndexCount = tiling.gatherIndexCount;
@@ -4408,7 +4409,6 @@ private:
 private:
     // Kernel 只保留 metadata 与执行编排；MTE2、Vector、MTE3
     // 分别由三个拥有自身资源的组件管理。
-    AscendC::TPipe pipe;
     InputTileIterator<T, Queues::SELF_DEPTH, Queues::OTHER_DEPTH,
         Policy::SIDE == OperandSide::OTHER &&
         !Policy::IS_COMPACT_GATHER &&
@@ -4477,8 +4477,12 @@ __aicore__ inline void RunKey(
         (Policy::PIPELINE != PipelineKind::NONE &&
          ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
          USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST)) {
+        // Keep TPipe outside the executor object.  CANN documents the member
+        // form as an alias-analysis barrier that can inhibit Scalar constant
+        // propagation across all of Kernel's metadata and cursor fields.
+        AscendC::TPipe pipe;
         Kernel<T, Policy> op;
-        op.Init(self, other, output, tilingGm, tilingData);
+        op.Init(self, other, output, tilingGm, tilingData, pipe);
         op.Run();
         if constexpr (
             ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
