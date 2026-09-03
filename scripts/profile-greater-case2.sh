@@ -502,6 +502,7 @@ elif [[ "${profile_suite}" == "fp32-dense" ]]; then
     "fp32-dense-key0-160tiles|fp32-dense-key0-160tiles|float32"
     "fp32-dense-key0-large|same-2024x3000|float32"
     "fp32-dense-key0-large-tail|fp32-dense-key0-large-tail|float32"
+    "fp32-dense-key0-capacity|fp32-dense-key0-l2-capacity|float32"
   )
 elif [[ "${profile_suite}" == "inner-run" ]]; then
   specs=(
