@@ -379,10 +379,19 @@ bool ConfigureTile(
     // generic alignment here made the Host reserve 16 times the input/cast
     // storage that Device actually addresses and capped long reductions far
     // below the 192 KiB UB capacity.
+    // CONTIGUOUS_AXES never consumes more surviving-inner elements than one
+    // core owns.  Sizing UB from the old 1024-element logical cap can reserve
+    // storage that Device never addresses (for example, only 208 outputs per
+    // core) and correspondingly shorten the reduction tile.  Prefer one
+    // physical inner segment per core and then fill the rest of UB vertically.
+    const uint64_t targetInner = key == SquareSumV1Key::CONTIGUOUS_AXES
+        ? std::min<uint64_t>(
+            logicalInner, std::max<uint64_t>(tiling.blockElements, 1U))
+        : TARGET_TILE_INNER_ELEMENTS;
     uint32_t tileInner = flatGeneralReduction
         ? 1U
         : static_cast<uint32_t>(AlignUp(
-            std::min<uint64_t>(logicalInner, TARGET_TILE_INNER_ELEMENTS),
+            std::min<uint64_t>(logicalInner, targetInner),
             INPUT_ALIGN_ELEMENTS));
     // GENERAL_AXES with no surviving inner dimension is consumed by the
     // Device as one contiguous AR reduction row. Give that path the largest
@@ -396,7 +405,9 @@ bool ConfigureTile(
         : std::min<uint64_t>(
             std::max<uint64_t>(tiling.reduceElements, 1U),
             TARGET_TILE_REDUCE_ELEMENTS);
-    uint32_t tileReduce = static_cast<uint32_t>(targetTileReduce);
+    uint32_t tileReduce = key == SquareSumV1Key::CONTIGUOUS_AXES
+        ? 1U
+        : static_cast<uint32_t>(targetTileReduce);
 
     while (EstimateTileUbBytes(typeBytes, tileInner, tileReduce) > usableUbBytes) {
         if (tileInner > INPUT_ALIGN_ELEMENTS) {
@@ -469,13 +480,6 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
     uint64_t ubBytes = 0;
     platform.GetCoreMemSize(platform_ascendc::CoreMemType::UB, ubBytes);
-    if (!ConfigureTile(
-            ubBytes,
-            context->GetInputDesc(0)->GetDataType(),
-            layout.key,
-            tiling)) {
-        return ge::GRAPH_FAILED;
-    }
 
     uint32_t blockDim = FALLBACK_BLOCK_DIM;
     if (tiling.outputElements != 0) {
@@ -498,6 +502,16 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
             std::min<uint64_t>(
                 blockDim,
                 CeilDiv(tiling.outputElements, tiling.blockElements)));
+    }
+    // The contiguous reduction tile must be sized from the physical output
+    // segment owned by one AIV, so finalize blockElements before allocating
+    // the [reduce, inner] UB rectangle.
+    if (!ConfigureTile(
+            ubBytes,
+            context->GetInputDesc(0)->GetDataType(),
+            layout.key,
+            tiling)) {
+        return ge::GRAPH_FAILED;
     }
 
     *context->GetTilingData<SquareSumV1Tiling>() = tiling;
