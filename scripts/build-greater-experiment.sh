@@ -23,7 +23,7 @@ int32_max_tile_elements="${ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS:-0}"
 int32_route_probe_mask="${ASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK:-0}"
 int32_key10_full_period_probe="${ASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE:-OFF}"
 key10_arch="${ASCEND_S9_GREATER_KEY10_ARCH:-CURRENT}"
-key10_changing_l2_bypass="${ASCEND_S9_GREATER_KEY10_CHANGING_L2_BYPASS:-OFF}"
+int32_pipeline_changing_l2_bypass="${ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS:-OFF}"
 fp32_dense_tile_elements="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
 save_kernel_temps="${ASCEND_S9_SAVE_KERNEL_TEMPS:-ON}"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
@@ -98,9 +98,9 @@ if [[ "${key10_arch}" != "CURRENT" && \
   echo "ASCEND_S9_GREATER_KEY10_ARCH must be CURRENT, FIXED_CONTROL, or STATIC_EVENTS" >&2
   exit 2
 fi
-if [[ "${key10_changing_l2_bypass}" != "ON" && \
-      "${key10_changing_l2_bypass}" != "OFF" ]]; then
-  echo "ASCEND_S9_GREATER_KEY10_CHANGING_L2_BYPASS must be ON or OFF" >&2
+if [[ "${int32_pipeline_changing_l2_bypass}" != "ON" && \
+      "${int32_pipeline_changing_l2_bypass}" != "OFF" ]]; then
+  echo "ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS must be ON or OFF" >&2
   exit 2
 fi
 if [[ "${key10_arch}" != "CURRENT" && \
@@ -238,8 +238,8 @@ if [[ "${key10_arch}" == "FIXED_CONTROL" ]]; then
 elif [[ "${key10_arch}" == "STATIC_EVENTS" ]]; then
   config_label+="-k10arch-static-events"
 fi
-if [[ "${key10_changing_l2_bypass}" == "ON" ]]; then
-  config_label+="-k10l2bypass"
+if [[ "${int32_pipeline_changing_l2_bypass}" == "ON" ]]; then
+  config_label+="-i32pipel2bypass"
 fi
 if [[ "${fp32_dense_tile_elements}" != "4096" ]]; then
   config_label+="-f32tile${fp32_dense_tile_elements}"
@@ -304,7 +304,7 @@ fi
   echo "  -DASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK=${int32_route_probe_mask}"
   echo "  -DASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE=${int32_key10_full_period_probe}"
   echo "  -DASCEND_S9_GREATER_KEY10_ARCH=${key10_arch}"
-  echo "  -DASCEND_S9_GREATER_KEY10_CHANGING_L2_BYPASS=${key10_changing_l2_bypass}"
+  echo "  -DASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS=${int32_pipeline_changing_l2_bypass}"
   echo "  -DASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS=${fp32_dense_tile_elements}"
   echo "  -DASCEND_S9_GREATER_MATERIALIZED_PERIOD=${materialized_period}"
   echo "  -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD=${cross_scalar_period}"
@@ -326,7 +326,7 @@ fi
     -DASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK="${int32_route_probe_mask}" \
     -DASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE="${int32_key10_full_period_probe}" \
     -DASCEND_S9_GREATER_KEY10_ARCH="${key10_arch}" \
-    -DASCEND_S9_GREATER_KEY10_CHANGING_L2_BYPASS="${key10_changing_l2_bypass}" \
+    -DASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS="${int32_pipeline_changing_l2_bypass}" \
     -DASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS="${fp32_dense_tile_elements}" \
     -DASCEND_S9_GREATER_MATERIALIZED_PERIOD="${materialized_period}" \
     -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD="${cross_scalar_period}" \
@@ -443,7 +443,7 @@ fi
   echo "int32_route_probe_mask=${int32_route_probe_mask}"
   echo "int32_key10_full_period_probe=${int32_key10_full_period_probe}"
   echo "key10_arch=${key10_arch}"
-  echo "key10_changing_l2_bypass=${key10_changing_l2_bypass}"
+  echo "int32_pipeline_changing_l2_bypass=${int32_pipeline_changing_l2_bypass}"
   echo "fp32_dense_tile_elements=${fp32_dense_tile_elements}"
   echo "materialized_period=${materialized_period}"
   echo "cross_scalar_period=${cross_scalar_period}"

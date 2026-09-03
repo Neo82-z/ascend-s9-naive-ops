@@ -16,8 +16,8 @@
 #ifndef CONFIG_KEY10_ARCH_VARIANT
 #define CONFIG_KEY10_ARCH_VARIANT 0
 #endif
-#ifndef CONFIG_KEY10_CHANGING_L2_BYPASS
-#define CONFIG_KEY10_CHANGING_L2_BYPASS 0
+#ifndef CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS
+#define CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS 0
 #endif
 namespace device {
 
@@ -39,12 +39,12 @@ constexpr uint32_t KEY10_ARCH_CURRENT = 0;
 constexpr uint32_t KEY10_ARCH_FIXED_CONTROL = 1;
 constexpr uint32_t KEY10_ARCH_STATIC_EVENTS = 2;
 constexpr uint32_t KEY10_ARCH_VARIANT = CONFIG_KEY10_ARCH_VARIANT;
-constexpr bool KEY10_CHANGING_L2_BYPASS =
-    CONFIG_KEY10_CHANGING_L2_BYPASS != 0;
+constexpr bool INT32_PIPELINE_CHANGING_L2_BYPASS =
+    CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS != 0;
 static_assert(
-    CONFIG_KEY10_CHANGING_L2_BYPASS == 0 ||
-    CONFIG_KEY10_CHANGING_L2_BYPASS == 1,
-    "key10 changing-input L2 bypass must be 0 or 1");
+    CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS == 0 ||
+    CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS == 1,
+    "INT32 pipeline changing-input L2 bypass must be 0 or 1");
 static_assert(
     CONFIG_INT32_KEY10_FULL_PERIOD_PROBE == 0 ||
     CONFIG_INT32_KEY10_FULL_PERIOD_PROBE == 1,
@@ -2571,6 +2571,13 @@ class Kernel : private Key10StaticEventResources<T,
         !Policy::IS_CROSS_OUTER_REUSE &&
         ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
         USE_INT32_UB_BROADCAST;
+    static constexpr bool IS_EXACT_INT32_KEY11 =
+        Policy::PIPELINE == PipelineKind::REUSED_OTHER &&
+        !Policy::IS_COMPACT_GATHER &&
+        !Policy::IS_RESIDENT_REUSE &&
+        !Policy::IS_CROSS_OUTER_REUSE &&
+        ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+        USE_INT32_UB_BROADCAST;
     static constexpr bool USE_KEY10_STATIC_EVENTS =
         KEY10_ARCH_VARIANT == KEY10_ARCH_STATIC_EVENTS &&
         IS_EXACT_INT32_KEY10;
@@ -2621,12 +2628,13 @@ public:
 #else
         inputTransport.Init(pipe, self, other, tiling, resourcePlan);
         if constexpr (
-            KEY10_CHANGING_L2_BYPASS && IS_EXACT_INT32_KEY10) {
-            // key10's OTHER operand is the changing stream.  Preserve normal
-            // caching for the reused SELF row and for the output: B4's
-            // transport roofline shows that only bypassing this no-reuse
-            // input avoids L2 read/write allocation contention.
-            inputTransport.template SetL2CacheHint<OperandSide::OTHER>(
+            INT32_PIPELINE_CHANGING_L2_BYPASS &&
+            (IS_EXACT_INT32_KEY10 || IS_EXACT_INT32_KEY11)) {
+            // Preserve normal caching for the reused row and output.  The
+            // opposite operand is a no-reuse stream inside this executor;
+            // selecting it through Policy::SIDE keeps key10/key11 symmetric.
+            inputTransport.template SetL2CacheHint<
+                OPPOSITE_SIDE<Policy::SIDE>>(
                 AscendC::CacheMode::CACHE_MODE_DISABLE);
         }
         if constexpr (USE_INT32_OUTPUT_SCRATCH_ALIAS) {

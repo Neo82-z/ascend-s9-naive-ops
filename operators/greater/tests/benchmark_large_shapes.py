@@ -417,6 +417,12 @@ CASES = {
             "inner-run(int32,reuse-other;key11-mirror-control)",
         ),
         BenchmarkCase(
+            "int32-key11-direct-long-1280x30x1024",
+            (1280, 30, 1024),
+            (1280, 1, 1024),
+            "inner-run(int32,reuse-other;key11-mirror-long-steady)",
+        ),
+        BenchmarkCase(
             "int32-key10-full-period-control-80x30x256",
             (80, 1, 256),
             (80, 30, 256),
