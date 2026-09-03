@@ -61,6 +61,32 @@ requested bytes and Vector work remain equal, and long direct key10 improves
 by at least 10% in both A/B orders. A smaller result is useful attribution but
 cannot materially advance the 200 us target.
 
+### B1 result: rejected
+
+The same-commit A/B was built on physical Ascend 910B1 with CANN/OPS 8.5.0.
+Host libraries and four non-INT32 kernel objects were byte-identical; only the
+INT32 kernel object differed. The candidate passed the base INT32 correctness
+matrix, 67/67. Strict msprof runs used the official `Mul -> Greater` wrapper,
+selected only the Greater kernel, and reported the fixed 1850 MHz AIV clock.
+
+| Order sample | A: 2-D zero-gap MTE2 (us) | B: contiguous MTE2 (us) |
+| --- | ---: | ---: |
+| first medians | 119.740 | 118.740 |
+| reverse-order medians | 118.420 | 119.520 |
+
+The first pairing was only -0.84%; the reverse pairing made B +0.93% slower.
+Vector active time was identical at 46.108 us in the first pairing. MTE2 active
+time moved from 89.293 to 87.301 us there, but the change did not survive the
+reversed order (A 88.670 us, B 88.537 us). A zero-gap 2-D `DataCopyPad`
+therefore already lowers close to the useful transaction shape on B1; changing
+only the API expression does not remove enough physical work.
+
+This exact candidate is closed and must not be promoted to B4 or OJ. Its
+implementation remains behind an OFF-by-default experiment flag so the
+negative result is reproducible. The next experiment must reduce transfer
+count or reuse distance across batches/outers, not merely re-encode an equal
+byte range.
+
 ## Experiment 2: generalized cross-outer multi-batch residency
 
 Physical key10 proves the current router did not select the narrow key27

@@ -80,6 +80,40 @@ memory read volume. The precise conclusion is that the cache-disabled access
 mode improved this key10 changing-stream geometry, not that every stream larger
 than L2 should bypass the cache.
 
+## Schedule-level memory roles
+
+The result changes the cost model, rather than merely selecting a better
+`CacheMode` constant. Cache allocation is a property of the data object's role
+in the selected schedule:
+
+| Schedule object | Observed role in key10/key11 | Supported policy |
+| --- | --- | --- |
+| reused operand | small, consumed repeatedly | normal |
+| changing operand | large, forward stream, consumed once | disable for the audited long pipeline |
+| output | forward stream sharing the lower write path | normal |
+
+The planner should eventually represent these as `REUSED`, `STREAMING_READ`
+and `STREAMING_WRITE`, then lower the roles into a `CachePlan` only after loop
+order has been chosen. The decision inputs must include reuse count and
+distance, bytes per core, transaction geometry and MTE2/MTE3 contention.
+Tensor size by itself is insufficient, as the SquareSumV1 cache-disable
+counterexample demonstrates.
+
+This also sharpens the bidirectional-broadcast result. key10 and key11 gain
+symmetrically because the implementation selects the changing side as the
+opposite of `Policy::SIDE`. The policy is not tied to the spelling `self` or
+`other`; swapping operand direction preserves the semantic memory roles.
+
+Three earlier negative experiments must not be conflated with this result:
+
+- 216 MiB intentional pollution tested whether state survives across launches;
+- combined changing-input plus output bypass tested two roles at once;
+- forward/reverse Greater-only traversal tested warm boundary reuse under a
+  different launch sequence.
+
+None isolated whether the single-launch, one-consumer changing stream should
+allocate in L2. They close their exact variants, not role-based input bypass.
+
 ## OJ / Ascend 910B1 result
 
 The exact packaged commit was
