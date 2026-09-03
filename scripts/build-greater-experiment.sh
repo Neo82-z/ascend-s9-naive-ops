@@ -510,6 +510,7 @@ fi
   echo "key10_arch=${key10_arch}"
   echo "int32_pipeline_changing_l2_bypass=${int32_pipeline_changing_l2_bypass}"
   echo "int32_pipeline_contiguous_changing=${int32_pipeline_contiguous_changing}"
+  echo "int32_cross_outer_output_group=${int32_cross_outer_output_group}"
   echo "fp32_dense_tile_elements=${fp32_dense_tile_elements}"
   echo "materialized_period=${materialized_period}"
   echo "cross_scalar_period=${cross_scalar_period}"

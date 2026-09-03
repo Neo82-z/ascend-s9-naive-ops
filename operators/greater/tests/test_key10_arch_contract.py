@@ -287,6 +287,10 @@ class Key10ArchitectureContractTest(unittest.TestCase):
             self.assertIn(option, source)
         self.assertIn("--int32-cross-outer-output-group", packager)
         self.assertIn("int32_cross_outer_output_group=", packager)
+        self.assertIn(
+            'echo "int32_cross_outer_output_group=${int32_cross_outer_output_group}"',
+            build_script,
+        )
         for source in (kernel_cmake, host_cmake):
             self.assertIn("CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP", source)
         self.assertIn(
