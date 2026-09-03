@@ -701,7 +701,10 @@ public:
             tiling_.tileAxisElements * rowBytes;
         pipe_.InitBuffer(indexQueue_, 1, tiling_.indexBufferBytes);
         pipe_.InitBuffer(destinationQueue_, 1, rectangleBytes);
-        pipe_.InitBuffer(sourceQueue_, 1, rowBytes);
+        pipe_.InitBuffer(
+            sourceQueue_,
+            1,
+            tiling_.sourceBatchRows * rowBytes);
         pipe_.InitBuffer(outputQueue_, 1, rectangleBytes);
     }
 
@@ -893,6 +896,22 @@ private:
         AscendC::LocalTensor<int32_t> indexLocal)
     {
         const uint32_t rowPitch = tiling_.tileRowPitchElements;
+        const bool ownsCompleteAxis =
+            axisStart == 0 && axisCount == tiling_.axisElements;
+        const bool ownsCompleteInner =
+            innerStart == 0 && validInner == tiling_.innerElements;
+        if (tiling_.sourceBatchRows > 1U &&
+            ownsCompleteAxis && ownsCompleteInner) {
+            AccumulatePackedSourceBatches(
+                outer,
+                axisStart,
+                axisCount,
+                innerStart,
+                validInner,
+                rowPitch,
+                indexLocal);
+            return;
+        }
         for (uint64_t item = 0; item < tiling_.indexElements; ++item) {
             const int32_t destination = indexLocal.GetValue(item);
             if (destination < static_cast<int32_t>(axisStart) ||
@@ -922,6 +941,103 @@ private:
             StoreRow(output_, destinationOffset, validInner, outputLocal);
             outputQueue_.FreeTensor(outputLocal);
         }
+    }
+
+    __aicore__ inline void AccumulatePackedSourceBatches(
+        uint64_t outer,
+        uint64_t axisStart,
+        uint32_t axisCount,
+        uint64_t innerStart,
+        uint32_t validInner,
+        uint32_t rowPitch,
+        AscendC::LocalTensor<int32_t> indexLocal)
+    {
+        for (uint64_t itemStart = 0;
+             itemStart < tiling_.indexElements;
+             itemStart += tiling_.sourceBatchRows) {
+            const uint32_t rows = static_cast<uint32_t>(MinU64(
+                tiling_.sourceBatchRows,
+                tiling_.indexElements - itemStart));
+            AscendC::LocalTensor<T> sourceLocal = LoadPackedSourceRows(
+                outer,
+                itemStart,
+                rows,
+                innerStart,
+                validInner,
+                rowPitch);
+
+            for (uint32_t localItem = 0; localItem < rows; ++localItem) {
+                const int32_t destination =
+                    indexLocal.GetValue(itemStart + localItem);
+                if (destination < static_cast<int32_t>(axisStart) ||
+                    destination >=
+                        static_cast<int32_t>(axisStart + axisCount)) {
+                    continue;
+                }
+                const uint64_t destinationOffset =
+                    ((outer * tiling_.axisElements +
+                      static_cast<uint64_t>(destination)) *
+                     tiling_.innerElements) + innerStart;
+                AscendC::LocalTensor<T> destinationLocal = LoadRow(
+                    destinationQueue_,
+                    output_,
+                    destinationOffset,
+                    validInner,
+                    rowPitch);
+                AscendC::LocalTensor<T> outputLocal =
+                    outputQueue_.AllocTensor<T>();
+                AscendC::Add(
+                    outputLocal,
+                    destinationLocal,
+                    sourceLocal[localItem * rowPitch],
+                    rowPitch);
+                destinationQueue_.FreeTensor(destinationLocal);
+                outputQueue_.EnQue(outputLocal);
+                outputLocal = outputQueue_.DeQue<T>();
+                StoreRow(
+                    output_, destinationOffset, validInner, outputLocal);
+                outputQueue_.FreeTensor(outputLocal);
+            }
+            sourceQueue_.FreeTensor(sourceLocal);
+        }
+    }
+
+    __aicore__ inline AscendC::LocalTensor<T> LoadPackedSourceRows(
+        uint64_t outer,
+        uint64_t itemStart,
+        uint32_t rows,
+        uint64_t innerStart,
+        uint32_t validInner,
+        uint32_t rowPitch)
+    {
+        AscendC::LocalTensor<T> local = sourceQueue_.AllocTensor<T>();
+        const uint64_t gmOffset =
+            ((outer * tiling_.indexElements + itemStart) *
+             tiling_.innerElements) + innerStart;
+        // The legality gate requires the complete inner row, hence consecutive
+        // logical rows are one physical GM interval. DataCopyPad keeps a
+        // potentially unaligned tail legal while presenting MTE2 with one
+        // large block instead of rows independent short requests.
+        const AscendC::DataCopyExtParams copyParams{
+            1,
+            rows * validInner * static_cast<uint32_t>(sizeof(T)),
+            0,
+            0,
+            0,
+        };
+        const uint32_t paddedElements = AlignUpU32(
+            rows * validInner,
+            UB_ALIGN_BYTES / sizeof(T));
+        const AscendC::DataCopyPadExtParams<T> padParams{
+            true,
+            0,
+            static_cast<uint8_t>(paddedElements - rows * validInner),
+            static_cast<T>(0),
+        };
+        AscendC::DataCopyPad(
+            local, source_[gmOffset], copyParams, padParams);
+        sourceQueue_.EnQue(local);
+        return sourceQueue_.DeQue<T>();
     }
 
     __aicore__ inline AscendC::LocalTensor<T> LoadRow(

@@ -25,6 +25,11 @@ struct IndexAddTiling {
     uint32_t tileAxisElements;
     uint32_t tileRowPitchElements;
     uint32_t indexBufferBytes;
+    // Number of consecutive source rows materialized by the source-order
+    // executor. A value greater than one is legal only when one task owns the
+    // complete destination axis and the complete source inner row, so batching
+    // never duplicates source traffic across axis/inner shards.
+    uint32_t sourceBatchRows;
 };
 
 #endif  // INDEX_ADD_TILING_H

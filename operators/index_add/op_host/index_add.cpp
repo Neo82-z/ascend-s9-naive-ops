@@ -109,10 +109,27 @@ bool ConfigureSourceOrderTiles(
         return false;
     }
 
-    // Initialization is a 2-D self->UB->output copy.  Use the remaining UB to
-    // batch as many axis rows as possible, while updates consume only row zero
-    // of the same queue slots.
-    const uint64_t maxInitRows = (bufferBytes / rowBytes - 1U) / 2U;
+    // Only a complete-axis, complete-inner task may read consecutive source
+    // rows eagerly. Otherwise every axis/inner shard would fetch source bytes
+    // which belong to another owner, multiplying GM traffic merely to make the
+    // individual burst look larger. For the legal geometry reserve up to one
+    // 16 KiB packed source batch; the Device consumes rows from that UB batch
+    // after classifying their resident indices.
+    uint64_t sourceBatchRows = 1U;
+    if (desiredAxisShards == 1U && innerTiles == 1U &&
+        tiling.indexElements != 0) {
+        sourceBatchRows = std::min<uint64_t>(
+            tiling.indexElements,
+            std::max<uint64_t>(SOURCE_TILE_BUDGET_BYTES / rowBytes, 1U));
+        sourceBatchRows = std::min<uint64_t>(sourceBatchRows, 65535U);
+    }
+    const uint64_t sourceBatchBytes = sourceBatchRows * rowBytes;
+    if (bufferBytes < sourceBatchBytes + 2U * rowBytes) return false;
+
+    // Initialization is a 2-D self->UB->output copy. Use the UB left after the
+    // packed source slot to batch as many destination-axis rows as possible.
+    const uint64_t maxInitRows =
+        (bufferBytes - sourceBatchBytes) / (2U * rowBytes);
     const uint64_t initRows = std::min<uint64_t>(
         std::max<uint64_t>(axisRowsPerTask, 1U),
         std::min<uint64_t>(maxInitRows, 65535U));
@@ -122,6 +139,7 @@ bool ConfigureSourceOrderTiles(
     tiling.tileRowPitchElements = static_cast<uint32_t>(rowPitch);
     tiling.tileAxisElements = static_cast<uint32_t>(initRows);
     tiling.indexBufferBytes = static_cast<uint32_t>(indexBytes);
+    tiling.sourceBatchRows = static_cast<uint32_t>(sourceBatchRows);
     tiling.taskRows = axisRowsPerTask;
     tiling.taskCount = taskCount;
     return true;
