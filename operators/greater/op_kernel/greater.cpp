@@ -19,6 +19,9 @@
 #ifndef CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS
 #define CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS 0
 #endif
+#ifndef CONFIG_INT32_PIPELINE_CONTIGUOUS_CHANGING
+#define CONFIG_INT32_PIPELINE_CONTIGUOUS_CHANGING 0
+#endif
 namespace device {
 
 // 普通路径保持单 buffer。Host 只把满足复用、行数和 UB 门槛的流水
@@ -41,10 +44,20 @@ constexpr uint32_t KEY10_ARCH_STATIC_EVENTS = 2;
 constexpr uint32_t KEY10_ARCH_VARIANT = CONFIG_KEY10_ARCH_VARIANT;
 constexpr bool INT32_PIPELINE_CHANGING_L2_BYPASS =
     CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS != 0;
+constexpr bool INT32_PIPELINE_CONTIGUOUS_CHANGING =
+    CONFIG_INT32_PIPELINE_CONTIGUOUS_CHANGING != 0;
 static_assert(
     CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS == 0 ||
     CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS == 1,
     "INT32 pipeline changing-input L2 bypass must be 0 or 1");
+static_assert(
+    CONFIG_INT32_PIPELINE_CONTIGUOUS_CHANGING == 0 ||
+    CONFIG_INT32_PIPELINE_CONTIGUOUS_CHANGING == 1,
+    "INT32 pipeline contiguous changing MTE2 must be 0 or 1");
+static_assert(
+    !INT32_PIPELINE_CONTIGUOUS_CHANGING ||
+    INT32_PIPELINE_CHANGING_L2_BYPASS,
+    "contiguous changing MTE2 is defined only on the L2-bypass baseline");
 static_assert(
     CONFIG_INT32_KEY10_FULL_PERIOD_PROBE == 0 ||
     CONFIG_INT32_KEY10_FULL_PERIOD_PROBE == 1,
@@ -4939,10 +4952,42 @@ public:
 #endif
         {
 
+        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
+        const uint64_t changingRowStep =
+            innerRunMetadata.template RowStep<ChangingSide>();
+        if constexpr (
+            INT32_PIPELINE_CONTIGUOUS_CHANGING &&
+            (IS_EXACT_INT32_KEY10 || IS_EXACT_INT32_KEY11)) {
+            // The four equalities prove both GM and UB are the same packed
+            // rectangle. Only the changing-input MTE2 expression changes;
+            // output remains the production two-dimensional MTE3 path.
+            const bool isPackedChangingRectangle =
+                tile.segmentOffset == 0 &&
+                tile.validLength == tileElements &&
+                innerRunMetadata.runElements == tileElements &&
+                changingRowStep == tileElements;
+            if (isPackedChangingRectangle) {
+                ProcessPipelinedReusedInnerRunTilesWithLocalImpl<
+                    ReusedSide, true>(tile, reusedLocal);
+                return;
+            }
+        }
+        ProcessPipelinedReusedInnerRunTilesWithLocalImpl<
+            ReusedSide, false>(tile, reusedLocal);
+        }
+    }
+
+    template <OperandSide ReusedSide, bool PackedChangingMte2>
+    __aicore__ inline void ProcessPipelinedReusedInnerRunTilesWithLocalImpl(
+        const InnerRunTileWork &tile,
+        AscendC::LocalTensor<T> reusedLocal)
+    {
+
         // 这是 key 10/11 唯一的 INNER_RUN executor。一个 tile 包含
         // 当前 period chunk 内最多 batchRows 个
-        // logical row。变化输入由一条二维 MTE2 搬进带 tileElements pitch
-        // 的 UB slot；多行 Vector 结果写入同一个 VECOUT slot，再由一条
+        // logical row。生产路径用一条二维 MTE2 搬进带 tileElements pitch
+        // 的 UB slot；实验路径只在 GM/UB 都严格 packed 时改写为等价的
+        // 一维 MTE2。多行 Vector 结果写入同一个 VECOUT slot，再由一条
         // 二维 MTE3 紧凑写回 GM。调用方已经切开 core/period 边界，因而
         // executor 只需做加法推进，绝不会让 tile 跨到下一 period。
         // batchRows=1 和不整除尾部也走同一生命周期，不再保留
@@ -4957,13 +5002,20 @@ public:
             tile.rowCount < innerRunMetadata.batchRows
                 ? tile.rowCount
                 : innerRunMetadata.batchRows);
-        AscendC::LocalTensor<T> firstChangingProduced =
-            inputTransport.template AllocInnerRunRows<ChangingSide>(
-                changingBase,
-                tile.segmentOffset,
-                currentRows,
-                changingRowStep,
-                tile.validLength);
+        AscendC::LocalTensor<T> firstChangingProduced;
+        if constexpr (PackedChangingMte2) {
+            firstChangingProduced =
+                inputTransport.template AllocCompactRows<ChangingSide>(
+                    changingBase, currentRows, tile.validLength);
+        } else {
+            firstChangingProduced =
+                inputTransport.template AllocInnerRunRows<ChangingSide>(
+                    changingBase,
+                    tile.segmentOffset,
+                    currentRows,
+                    changingRowStep,
+                    tile.validLength);
+        }
         inputTransport.template EnQue<ChangingSide>(firstChangingProduced);
         changingBase +=
             static_cast<uint64_t>(currentRows) * changingRowStep;
@@ -4978,13 +5030,20 @@ public:
                     rowsAfterCurrent < innerRunMetadata.batchRows
                         ? rowsAfterCurrent
                         : innerRunMetadata.batchRows);
-                AscendC::LocalTensor<T> nextChangingProduced =
-                    inputTransport.template AllocInnerRunRows<ChangingSide>(
-                        changingBase,
-                        tile.segmentOffset,
-                        nextRows,
-                        changingRowStep,
-                        tile.validLength);
+                AscendC::LocalTensor<T> nextChangingProduced;
+                if constexpr (PackedChangingMte2) {
+                    nextChangingProduced =
+                        inputTransport.template AllocCompactRows<ChangingSide>(
+                            changingBase, nextRows, tile.validLength);
+                } else {
+                    nextChangingProduced =
+                        inputTransport.template AllocInnerRunRows<ChangingSide>(
+                            changingBase,
+                            tile.segmentOffset,
+                            nextRows,
+                            changingRowStep,
+                            tile.validLength);
+                }
                 inputTransport.template EnQue<ChangingSide>(nextChangingProduced);
                 changingBase +=
                     static_cast<uint64_t>(nextRows) * changingRowStep;

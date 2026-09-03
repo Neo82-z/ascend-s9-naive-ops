@@ -228,6 +228,49 @@ class Key10ArchitectureContractTest(unittest.TestCase):
         self.assertIn("CACHE_MODE_DISABLE", gate)
         self.assertNotIn("outputTransport", gate)
 
+    def test_contiguous_changing_mte2_is_strict_and_input_only(self) -> None:
+        option = "ASCEND_S9_GREATER_INT32_PIPELINE_CONTIGUOUS_CHANGING"
+        cmake = CMAKE.read_text(encoding="utf-8")
+        build_script = BUILD_SCRIPT.read_text(encoding="utf-8")
+        kernel_cmake = (
+            REPO_ROOT / "operators/greater/op_kernel/CMakeLists.txt"
+        ).read_text(encoding="utf-8")
+        for source in (cmake, build_script):
+            self.assertIn(option, source)
+        self.assertIn(
+            "CONFIG_INT32_PIPELINE_CONTIGUOUS_CHANGING", kernel_cmake
+        )
+        self.assertIn("int32_pipeline_contiguous_changing=", build_script)
+
+        source = KERNEL.read_text(encoding="utf-8")
+        gate_start = source.index("INT32_PIPELINE_CONTIGUOUS_CHANGING &&")
+        gate_end = source.index(
+            "ProcessPipelinedReusedInnerRunTilesWithLocalImpl<\n"
+            "            ReusedSide, false>",
+            gate_start,
+        )
+        gate = source[gate_start:gate_end]
+        for equality in (
+            "tile.segmentOffset == 0",
+            "tile.validLength == tileElements",
+            "innerRunMetadata.runElements == tileElements",
+            "changingRowStep == tileElements",
+        ):
+            self.assertIn(equality, gate)
+        self.assertIn("IS_EXACT_INT32_KEY10 || IS_EXACT_INT32_KEY11", gate)
+
+        impl_start = source.index(
+            "ProcessPipelinedReusedInnerRunTilesWithLocalImpl("
+        )
+        impl_end = source.index(
+            "__aicore__ inline void ProcessPerRowInnerRunSegment", impl_start
+        )
+        impl = source[impl_start:impl_end]
+        self.assertIn("AllocCompactRows<ChangingSide>", impl)
+        self.assertIn("AllocInnerRunRows<ChangingSide>", impl)
+        self.assertIn("outputTransport.CopyStridedRows(", impl)
+        self.assertNotIn("outputTransport.Copy(", impl)
+
 
 if __name__ == "__main__":
     unittest.main()
