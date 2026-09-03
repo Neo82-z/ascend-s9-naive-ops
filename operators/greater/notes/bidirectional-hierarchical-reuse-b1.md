@@ -191,3 +191,12 @@ loop interchange was unsuitable. Hierarchical reuse itself was not the error;
 optimizing input locality without simultaneously preserving output locality
 was. The cost model must price bytes, command count, cache role, output span,
 event dependencies and occupancy together.
+
+Commit `351c112` extends the same principle to `G=4` without retaining a full
+four-row output period. It holds only `G x batch` output and uses one bounded
+2-D MTE3 per batch. SELF/OTHER medians reached 70.94/73.10 us, another
+7.5%/6.8% improvement over `G=2`, with 459/459 correctness. The trade is
+explicit: MTE2 falls 2,656 -> 1,376 instructions while MTE3 rises
+688 -> 1,008; unchanged 38,400 KiB output and a roughly 7.2 us MTE3 window
+make the exchange profitable. This is the desired cost-model behavior: no
+individual byte or command counter is treated as the objective in isolation.

@@ -164,9 +164,22 @@ from deleting repeated reads and almost all per-batch output commands while
 preserving bounded output locality.
 
 `G=4` with a complete output panel does not fit the exact 184 KiB UB budget at
-this width. The next experiment therefore retains only a `4 x batch` output
-panel and emits one bounded 2-D MTE3 per batch. That is a separate schedule and
-must beat `G=2` on Task, not merely report a lower logical read count.
+this width. Commit `351c112` therefore retains only a `4 x batch` output panel
+and emits one bounded 2-D MTE3 per batch. This separate schedule passed the
+complete 459/459 matrix and improved the same B1 proxy again:
+
+| Direction | `G=2` Task | `G=4` Task | Delta |
+| --- | ---: | ---: | ---: |
+| reused SELF | 76.70 us | 70.94 us | -7.5% |
+| reused OTHER | 78.46 us | 73.10 us | -6.8% |
+
+Across 48 AIVs, `G=4` reduced GM -> UB from 81,938 to 43,538 KiB and
+MTE2 instructions from 2,656 to 1,376. MTE3 instructions increased from 688
+to 1,008 because output is written once per batch rather than once per period,
+but UB -> GM bytes remained exactly 38,400 KiB and MTE3 active time remained
+about 7.2 us. The full critical path therefore improved despite one local
+metric increasing. `G=2` and `G=4` should both be packaged: their exact UB
+admission domains differ, and the hidden Case2 geometry is not known.
 
 ## B1-first, B4-gate workflow
 
