@@ -207,6 +207,17 @@ class Key10ArchitectureContractTest(unittest.TestCase):
             self.assertIn("key10_arch=", source)
         self.assertIn("--key10-arch", PACKAGER.read_text(encoding="utf-8"))
 
+    def test_scripts_record_pipeline_l2_bypass_identity(self) -> None:
+        option = "ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS"
+        for path in (BUILD_SCRIPT, PACKAGER):
+            source = path.read_text(encoding="utf-8")
+            self.assertIn(option, source)
+            self.assertIn("int32_pipeline_changing_l2_bypass=", source)
+        self.assertIn(
+            "--int32-pipeline-changing-l2-bypass",
+            PACKAGER.read_text(encoding="utf-8"),
+        )
+
     def test_key10_l2_bypass_targets_only_the_changing_operand(self) -> None:
         source = KERNEL.read_text(encoding="utf-8")
         start = source.index("INT32_PIPELINE_CHANGING_L2_BYPASS &&")

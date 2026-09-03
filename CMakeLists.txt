@@ -199,6 +199,25 @@ if(ASCEND_S9_OPERATOR STREQUAL "greater")
       "INT32 UB-broadcast flat mode requires reused-row batching and Max/EQ"
     )
   endif()
+  if(ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS AND
+     (NOT ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER OR
+      NOT ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH OR
+      NOT ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE OR
+      NOT ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT))
+    message(
+      FATAL_ERROR
+      "INT32 pipeline changing-input L2 bypass requires the audited exact INT32 pipeline configuration"
+    )
+  endif()
+  if(ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS AND
+     (NOT ASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK STREQUAL "0" OR
+      ASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE OR
+      NOT ASCEND_S9_GREATER_KEY10_ARCH STREQUAL "CURRENT"))
+    message(
+      FATAL_ERROR
+      "INT32 pipeline changing-input L2 bypass cannot be combined with key10 probes or architecture variants"
+    )
+  endif()
   if(NOT ASCEND_S9_GREATER_INNER_RUN_CORE_CAP MATCHES "^[0-9]+$")
     message(
       FATAL_ERROR

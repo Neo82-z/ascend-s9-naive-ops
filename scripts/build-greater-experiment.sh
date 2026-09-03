@@ -103,6 +103,21 @@ if [[ "${int32_pipeline_changing_l2_bypass}" != "ON" && \
   echo "ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS must be ON or OFF" >&2
   exit 2
 fi
+if [[ "${int32_pipeline_changing_l2_bypass}" == "ON" && \
+      ( "${inner_run_double_buffer}" != "ON" || \
+        "${int32_reused_row_batch}" != "ON" || \
+        "${int32_max_eq_compare}" != "ON" || \
+        "${int32_ub_broadcast_flat}" != "ON" ) ]]; then
+  echo "INT32 pipeline changing-input L2 bypass requires the audited exact INT32 pipeline configuration" >&2
+  exit 2
+fi
+if [[ "${int32_pipeline_changing_l2_bypass}" == "ON" && \
+      ( "${int32_route_probe_mask}" != "0" || \
+        "${int32_key10_full_period_probe}" != "OFF" || \
+        "${key10_arch}" != "CURRENT" ) ]]; then
+  echo "INT32 pipeline changing-input L2 bypass cannot be combined with key10 probes or architecture variants" >&2
+  exit 2
+fi
 if [[ "${key10_arch}" != "CURRENT" && \
       "${int32_route_probe_mask}" != "0" ]]; then
   echo "key10 architecture variants require route-probe mask 0" >&2
