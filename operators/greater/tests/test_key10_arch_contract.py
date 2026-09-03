@@ -313,6 +313,14 @@ class Key10ArchitectureContractTest(unittest.TestCase):
         ):
             self.assertIn(token, admission)
 
+        route_gate = host[host.index("const bool hasCrossOuterBaseKey =") :]
+        self.assertIn(
+            "INT32_CROSS_OUTER_OUTPUT_GROUP > 1 &&\n"
+            "             plan.tilingKey == KeyValue(\n"
+            "                 BroadcastKey::INNER_RUN_REUSED_OTHER_PIPELINE)",
+            route_gate,
+        )
+
         kernel = KERNEL.read_text(encoding="utf-8")
         start = kernel.index(
             "__aicore__ inline void ProcessGroupedInt32CrossOuter("

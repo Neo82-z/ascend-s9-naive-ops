@@ -2732,12 +2732,16 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
         // may satisfy key10's reused-SELF row-pipeline gates and still expose
         // an outer axis on which the changing period is invariant. Let the
         // existing legality/cost test compare that loop interchange as well;
-        // otherwise the first legal pipeline key silently hides key27. Keep
-        // key11 on its established schedule until the reused-OTHER direction
-        // has an independent positive measurement.
+        // otherwise the first legal pipeline key silently hides key27. The
+        // production group=1 contract still keeps key11 on its established
+        // schedule; the bounded experiment admits the exact key28 mirror so
+        // operand symmetry is part of the A/B rather than an assumption.
         const bool hasCrossOuterBaseKey =
             hasGenericReusedOtherBase || plan.tilingKey == KeyValue(
                 BroadcastKey::INNER_RUN_REUSED_SELF_PIPELINE) ||
+            (INT32_CROSS_OUTER_OUTPUT_GROUP > 1 &&
+             plan.tilingKey == KeyValue(
+                 BroadcastKey::INNER_RUN_REUSED_OTHER_PIPELINE)) ||
             plan.tilingKey == KeyValue(
                 BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_SINGLE_BUFFER) ||
             plan.tilingKey == KeyValue(
