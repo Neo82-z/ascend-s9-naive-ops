@@ -146,6 +146,10 @@ public:
             reinterpret_cast<__gm__ int32_t *>(index), tiling_.indexElements);
         source_.SetGlobalBuffer(
             reinterpret_cast<__gm__ T *>(source), sourceElements);
+        // Source rows are consumed once by this destination-owned schedule.
+        // Do not allocate the long one-way stream into B4's 96 MiB L2; keep
+        // the resident index and destination/self traffic on the normal path.
+        source_.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
         output_.SetGlobalBuffer(reinterpret_cast<__gm__ T *>(output), selfElements);
 
         const uint32_t rowTileBytes =
