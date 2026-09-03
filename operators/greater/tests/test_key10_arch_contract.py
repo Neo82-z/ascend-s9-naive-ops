@@ -272,6 +272,67 @@ class Key10ArchitectureContractTest(unittest.TestCase):
         self.assertIn("outputTransport.CopyStridedRows(", impl)
         self.assertNotIn("outputTransport.Copy(", impl)
 
+    def test_grouped_cross_outer_is_compile_time_and_role_gated(self) -> None:
+        option = "ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP"
+        cmake = CMAKE.read_text(encoding="utf-8")
+        build_script = BUILD_SCRIPT.read_text(encoding="utf-8")
+        kernel_cmake = (
+            REPO_ROOT / "operators/greater/op_kernel/CMakeLists.txt"
+        ).read_text(encoding="utf-8")
+        host_cmake = (
+            REPO_ROOT / "operators/greater/op_host/CMakeLists.txt"
+        ).read_text(encoding="utf-8")
+        for source in (cmake, build_script):
+            self.assertIn(option, source)
+        for source in (kernel_cmake, host_cmake):
+            self.assertIn("CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP", source)
+        self.assertIn(
+            "grouped INT32 cross-outer requires the L2-bypass exact INT32 pipeline baseline",
+            cmake,
+        )
+
+    def test_grouped_cross_outer_reduces_commands_and_preserves_output_order(self) -> None:
+        host = (
+            REPO_ROOT / "operators/greater/op_host/greater.cpp"
+        ).read_text(encoding="utf-8")
+        grouped_start = host.index(
+            "if (INT32_CROSS_OUTER_OUTPUT_GROUP > 1)"
+        )
+        grouped_end = host.index(
+            "if (batchesPerPeriod > CROSS_OUTER_MAX_BATCHES_PER_PERIOD)",
+            grouped_start,
+        )
+        admission = host[grouped_start:grouped_end]
+        for token in (
+            "candidateBatches > baselineBatchesPerPeriod",
+            "EstimateInt32GroupedCrossOuterUbBytes",
+            "groupCount < blockDim",
+            "candidateCommands * 4 > baselineCommands * 3",
+            "tiling.runElements != tiling.tileElements",
+            "changingRowStep != tiling.runElements",
+        ):
+            self.assertIn(token, admission)
+
+        kernel = KERNEL.read_text(encoding="utf-8")
+        start = kernel.index(
+            "__aicore__ inline void ProcessGroupedInt32CrossOuter("
+        )
+        end = kernel.index(
+            "template <OperandSide ReusedSide>\n"
+            "    __aicore__ inline void ProcessCrossOuterReusedPeriods",
+            start,
+        )
+        grouped = kernel[start:end]
+        self.assertEqual(grouped.count("AllocInnerRunRows<ReusedSide>"), 1)
+        self.assertEqual(grouped.count("AllocCompactRows<ChangingSide>"), 1)
+        self.assertIn("outputTransport.Alloc()", grouped)
+        self.assertIn("outputTransport.CopyPackedPanel(", grouped)
+        self.assertIn(
+            "innerRunMetadata.periodRows +\n                             completedRows",
+            grouped,
+        )
+        self.assertNotIn("CopyStridedRows(", grouped)
+
 
 if __name__ == "__main__":
     unittest.main()

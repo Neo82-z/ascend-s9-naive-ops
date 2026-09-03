@@ -22,6 +22,9 @@
 #ifndef CONFIG_INT32_PIPELINE_CONTIGUOUS_CHANGING
 #define CONFIG_INT32_PIPELINE_CONTIGUOUS_CHANGING 0
 #endif
+#ifndef CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP
+#define CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP 1
+#endif
 namespace device {
 
 // 普通路径保持单 buffer。Host 只把满足复用、行数和 UB 门槛的流水
@@ -46,6 +49,8 @@ constexpr bool INT32_PIPELINE_CHANGING_L2_BYPASS =
     CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS != 0;
 constexpr bool INT32_PIPELINE_CONTIGUOUS_CHANGING =
     CONFIG_INT32_PIPELINE_CONTIGUOUS_CHANGING != 0;
+constexpr uint32_t INT32_CROSS_OUTER_OUTPUT_GROUP =
+    CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP;
 static_assert(
     CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS == 0 ||
     CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS == 1,
@@ -58,6 +63,11 @@ static_assert(
     !INT32_PIPELINE_CONTIGUOUS_CHANGING ||
     INT32_PIPELINE_CHANGING_L2_BYPASS,
     "contiguous changing MTE2 is defined only on the L2-bypass baseline");
+static_assert(
+    INT32_CROSS_OUTER_OUTPUT_GROUP == 1 ||
+        INT32_CROSS_OUTER_OUTPUT_GROUP == 2 ||
+        INT32_CROSS_OUTER_OUTPUT_GROUP == 4,
+    "INT32 cross-outer output group must be 1, 2, or 4");
 static_assert(
     CONFIG_INT32_KEY10_FULL_PERIOD_PROBE == 0 ||
     CONFIG_INT32_KEY10_FULL_PERIOD_PROBE == 1,
@@ -958,6 +968,20 @@ public:
         AscendC::LocalTensor<uint8_t> outputLocal =
             outputQueue.template DeQue<uint8_t>();
         AscendC::DataCopyPad(outputGm[offset], outputLocal, copyParams);
+        outputQueue.FreeTensor(outputLocal);
+    }
+
+    __aicore__ inline void CopyPackedPanel(
+        uint64_t offset, uint32_t panelElements)
+    {
+        // Grouped cross-outer output is laid out in exactly the same
+        // (outer,row,column) order in UB and GM. One panel command therefore
+        // replaces every per-batch strided write without changing bytes.
+        AscendC::LocalTensor<uint8_t> outputLocal =
+            outputQueue.template DeQue<uint8_t>();
+        AscendC::DataCopyExtParams copyParams{1, panelElements, 0, 0, 0};
+        AscendC::DataCopyPad(
+            outputGm[offset], outputLocal, copyParams);
         outputQueue.FreeTensor(outputLocal);
     }
 
@@ -2458,6 +2482,32 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
         }
     }
 
+    if constexpr (
+        Policy::IS_CROSS_OUTER_REUSE &&
+        ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+        USE_INT32_UB_BROADCAST &&
+        INT32_CROSS_OUTER_OUTPUT_GROUP > 1) {
+        const uint64_t batchesPerPeriod =
+            (tiling.periodRows + tiling.batchRows - 1) /
+            tiling.batchRows;
+        if (tiling.gatherIndexCount == 0 &&
+            batchesPerPeriod > CROSS_OUTER_MAX_BATCHES_PER_PERIOD) {
+            // Bounded grouping changes the storage lifetime, not the compute
+            // leaf: one reused row per outer coordinate, one changing batch,
+            // one complete output panel, and the same exact scratch batch.
+            if constexpr (Policy::SIDE == OperandSide::SELF) {
+                plan.selfBatchRows = INT32_CROSS_OUTER_OUTPUT_GROUP;
+                plan.otherBatchRows = tiling.batchRows;
+            } else {
+                plan.selfBatchRows = tiling.batchRows;
+                plan.otherBatchRows = INT32_CROSS_OUTER_OUTPUT_GROUP;
+            }
+            plan.outputBatchRows = static_cast<uint32_t>(
+                INT32_CROSS_OUTER_OUTPUT_GROUP * tiling.periodRows);
+            return plan;
+        }
+    }
+
     if constexpr (Policy::IS_CROSS_SCALAR_PERIOD) {
         // Both operands and the output occupy one complete row-pitched period.
         // The scalar side uses only a compact prefix but shares the common
@@ -2689,7 +2739,12 @@ public:
         }
         if constexpr (Policy::METADATA == MetadataKind::INNER_RUN) {
             innerRunMetadata.Load(tiling);
-            innerRunMetadata.batchRows = resourcePlan.outputBatchRows;
+            // Most schedules use outputBatchRows as their effective batch.
+            // Grouped cross-outer instead stores a complete G x period output
+            // panel while keeping the Host-selected compute batch unchanged.
+            if (resourcePlan.outputBatchRows == tiling.batchRows) {
+                innerRunMetadata.batchRows = resourcePlan.outputBatchRows;
+            }
         }
         if constexpr (Policy::METADATA == MetadataKind::MATERIALIZED_PERIOD) {
             materializedPeriodMetadata.Load(tiling);
@@ -3513,7 +3568,11 @@ public:
             (innerRunMetadata.periodRows +
                 innerRunMetadata.batchRows - 1) /
             innerRunMetadata.batchRows;
-        if (batchesPerPeriod > CROSS_OUTER_MAX_BATCHES_PER_PERIOD) {
+        const uint32_t maximumBatchesPerPeriod =
+            INT32_CROSS_OUTER_OUTPUT_GROUP > 1 && uniquePeriodCount == 1
+            ? 16U
+            : CROSS_OUTER_MAX_BATCHES_PER_PERIOD;
+        if (batchesPerPeriod > maximumBatchesPerPeriod) {
             return false;
         }
         const uint64_t tailBatchRows =
@@ -3584,9 +3643,127 @@ public:
     }
 
     template <OperandSide ReusedSide>
+    __aicore__ inline void ProcessGroupedInt32CrossOuter(
+        const CrossOuterReusePlan &plan)
+    {
+        constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
+        const uint64_t blockIndex =
+            static_cast<uint64_t>(AscendC::GetBlockIdx());
+        const uint64_t blockCount =
+            static_cast<uint64_t>(AscendC::GetBlockNum());
+        const uint64_t totalGroups =
+            (plan.outerCount + INT32_CROSS_OUTER_OUTPUT_GROUP - 1) /
+            INT32_CROSS_OUTER_OUTPUT_GROUP;
+        const uint64_t groupsPerBlock = totalGroups / blockCount;
+        const uint64_t extraGroups = totalGroups % blockCount;
+        uint64_t groupIndex = blockIndex * groupsPerBlock +
+            (blockIndex < extraGroups ? blockIndex : extraGroups);
+        const uint64_t endGroup = groupIndex + groupsPerBlock +
+            static_cast<uint64_t>(blockIndex < extraGroups);
+        const uint32_t validLength =
+            static_cast<uint32_t>(innerRunMetadata.runElements);
+        const uint64_t changingRowStep =
+            innerRunMetadata.template RowStep<ChangingSide>();
+
+        while (groupIndex < endGroup) {
+            const uint64_t outerBegin =
+                groupIndex * INT32_CROSS_OUTER_OUTPUT_GROUP;
+            const uint32_t ownedOuterCount = static_cast<uint32_t>(
+                plan.outerCount - outerBegin <
+                        INT32_CROSS_OUTER_OUTPUT_GROUP
+                    ? plan.outerCount - outerBegin
+                    : INT32_CROSS_OUTER_OUTPUT_GROUP);
+            InnerRunBroadcastCursor groupCursor;
+            groupCursor.Init(
+                outerBegin * plan.outerOutputStride,
+                broadcastMetadata);
+            const uint64_t reusedBase =
+                SelectOperandValue<ReusedSide>(
+                    groupCursor.selfOffset, groupCursor.otherOffset);
+            const uint64_t changingBase =
+                SelectOperandValue<ChangingSide>(
+                    groupCursor.selfOffset, groupCursor.otherOffset);
+
+            AscendC::LocalTensor<T> reusedProduced =
+                inputTransport.template AllocInnerRunRows<ReusedSide>(
+                    reusedBase, 0, ownedOuterCount,
+                    plan.reusedOuterStride, validLength);
+            inputTransport.template EnQue<ReusedSide>(reusedProduced);
+            AscendC::LocalTensor<T> reusedLocal =
+                inputTransport.template DeQue<ReusedSide>();
+            AscendC::LocalTensor<uint8_t> outputLocal =
+                outputTransport.Alloc();
+
+            uint64_t completedRows = 0;
+            while (completedRows < innerRunMetadata.periodRows) {
+                const uint64_t remainingRows =
+                    innerRunMetadata.periodRows - completedRows;
+                const uint32_t currentRows = static_cast<uint32_t>(
+                    remainingRows < innerRunMetadata.batchRows
+                        ? remainingRows
+                        : innerRunMetadata.batchRows);
+                AscendC::LocalTensor<T> changingProduced =
+                    inputTransport.template AllocCompactRows<ChangingSide>(
+                        changingBase + completedRows * changingRowStep,
+                        currentRows, validLength);
+                inputTransport.template EnQue<ChangingSide>(
+                    changingProduced);
+                AscendC::LocalTensor<T> changingLocal =
+                    inputTransport.template DeQue<ChangingSide>();
+
+                for (uint32_t outerWork = 0;
+                     outerWork < ownedOuterCount;
+                     ++outerWork) {
+                    AscendC::LocalTensor<T> reusedRow =
+                        reusedLocal[outerWork * tileElements];
+                    AscendC::LocalTensor<uint8_t> outputBatch =
+                        outputLocal[
+                            (static_cast<uint64_t>(outerWork) *
+                                 innerRunMetadata.periodRows +
+                             completedRows) * tileElements];
+                    if (currentRows == 1) {
+                        ComputeLoadedInputsOrderedTo<ReusedSide>(
+                            reusedRow, changingLocal, outputBatch,
+                            tileElements);
+                    } else {
+                        compute.template CompareReusedRows<ReusedSide>(
+                            reusedRow, changingLocal, outputBatch,
+                            currentRows, tileElements);
+                    }
+                }
+                inputTransport.template Free<ChangingSide>(changingLocal);
+                completedRows += currentRows;
+            }
+
+            inputTransport.template Free<ReusedSide>(reusedLocal);
+            outputTransport.EnQue(outputLocal);
+            const uint32_t panelElements = static_cast<uint32_t>(
+                static_cast<uint64_t>(ownedOuterCount) *
+                innerRunMetadata.periodRows * tileElements);
+            outputTransport.CopyPackedPanel(
+                groupCursor.outputOffset, panelElements);
+            ++groupIndex;
+        }
+    }
+
+    template <OperandSide ReusedSide>
     __aicore__ inline void ProcessCrossOuterReusedPeriods(
         const CrossOuterReusePlan &plan)
     {
+        if constexpr (
+            ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
+            USE_INT32_MAX_EQ && USE_INT32_UB_BROADCAST &&
+            INT32_CROSS_OUTER_OUTPUT_GROUP > 1) {
+            const uint64_t batchesPerPeriod =
+                (innerRunMetadata.periodRows +
+                    innerRunMetadata.batchRows - 1) /
+                innerRunMetadata.batchRows;
+            if (plan.uniquePeriodCount == 1 &&
+                batchesPerPeriod > CROSS_OUTER_MAX_BATCHES_PER_PERIOD) {
+                ProcessGroupedInt32CrossOuter<ReusedSide>(plan);
+                return;
+            }
+        }
         constexpr OperandSide ChangingSide = OPPOSITE_SIDE<ReusedSide>;
         const uint32_t validLength =
             static_cast<uint32_t>(innerRunMetadata.runElements);
