@@ -276,14 +276,17 @@ class Key10ArchitectureContractTest(unittest.TestCase):
         option = "ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP"
         cmake = CMAKE.read_text(encoding="utf-8")
         build_script = BUILD_SCRIPT.read_text(encoding="utf-8")
+        packager = PACKAGER.read_text(encoding="utf-8")
         kernel_cmake = (
             REPO_ROOT / "operators/greater/op_kernel/CMakeLists.txt"
         ).read_text(encoding="utf-8")
         host_cmake = (
             REPO_ROOT / "operators/greater/op_host/CMakeLists.txt"
         ).read_text(encoding="utf-8")
-        for source in (cmake, build_script):
+        for source in (cmake, build_script, packager):
             self.assertIn(option, source)
+        self.assertIn("--int32-cross-outer-output-group", packager)
+        self.assertIn("int32_cross_outer_output_group=", packager)
         for source in (kernel_cmake, host_cmake):
             self.assertIn("CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP", source)
         self.assertIn(
@@ -332,13 +335,18 @@ class Key10ArchitectureContractTest(unittest.TestCase):
         )
         grouped = kernel[start:end]
         self.assertEqual(grouped.count("AllocInnerRunRows<ReusedSide>"), 1)
-        self.assertEqual(grouped.count("AllocCompactRows<ChangingSide>"), 1)
+        # The G=2 complete-panel and G=4 batch-panel branches each issue one
+        # changing load from their mutually exclusive steady loop.
+        self.assertEqual(grouped.count("AllocCompactRows<ChangingSide>"), 2)
         self.assertIn("outputTransport.Alloc()", grouped)
         self.assertIn("outputTransport.CopyPackedPanel(", grouped)
+        self.assertIn("outputTransport.CopyGroupedBatch(", grouped)
         self.assertIn(
-            "innerRunMetadata.periodRows +\n                             completedRows",
+            "if constexpr (INT32_CROSS_OUTER_OUTPUT_GROUP >= 4)",
             grouped,
         )
+        self.assertIn("innerRunMetadata.periodRows +", grouped)
+        self.assertIn("completedRows) * tileElements", grouped)
         self.assertNotIn("CopyStridedRows(", grouped)
 
 

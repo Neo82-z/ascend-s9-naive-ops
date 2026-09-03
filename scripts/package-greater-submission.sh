@@ -28,6 +28,7 @@ submission_int32_route_probe_mask="${ASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK:-0
 submission_int32_key10_full_period_probe="${ASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE:-OFF}"
 submission_key10_arch="${ASCEND_S9_GREATER_KEY10_ARCH:-CURRENT}"
 submission_int32_pipeline_changing_l2_bypass="${ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS:-OFF}"
+submission_int32_cross_outer_output_group="${ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP:-1}"
 submission_fp32_dense_tile="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
 submission_work_root="${ASCEND_S9_SUBMISSION_WORK_ROOT:-${TMPDIR:-/tmp}}"
 
@@ -86,6 +87,9 @@ Options:
   --int32-pipeline-changing-l2-bypass
                      bypass L2 only for the no-reuse changing input of exact
                      INT32 key10/key11; requires production pipeline settings
+  --int32-cross-outer-output-group N
+                     group 1, 2, or 4 outer rows in the bounded key27/key28
+                     output-local schedule (default: 1)
   --keep-worktree    preserve the isolated worktree after success
   -h, --help         show this help
 EOF
@@ -136,6 +140,10 @@ while [[ $# -gt 0 ]]; do
     --int32-pipeline-changing-l2-bypass)
       submission_int32_pipeline_changing_l2_bypass=ON
       shift
+      ;;
+    --int32-cross-outer-output-group)
+      submission_int32_cross_outer_output_group="${2:-}"
+      shift 2
       ;;
     --keep-worktree)
       keep_worktree=1
@@ -280,6 +288,21 @@ if [[ "${submission_int32_pipeline_changing_l2_bypass}" == "ON" && \
   echo "INT32 pipeline changing-input L2 bypass cannot be combined with key10 probes or architecture variants" >&2
   exit 2
 fi
+if [[ ! "${submission_int32_cross_outer_output_group}" =~ ^(1|2|4)$ ]]; then
+  echo "INT32 cross-outer output group must be 1, 2, or 4" >&2
+  exit 2
+fi
+if [[ "${submission_int32_cross_outer_output_group}" != "1" && \
+      ( "${submission_int32_pipeline_changing_l2_bypass}" != "ON" || \
+        "${submission_int32_reused_row_batch}" != "ON" || \
+        "${submission_int32_max_eq_compare}" != "ON" || \
+        "${submission_int32_ub_broadcast_flat}" != "ON" || \
+        "${submission_int32_route_probe_mask}" != "0" || \
+        "${submission_int32_key10_full_period_probe}" != "OFF" || \
+        "${submission_key10_arch}" != "CURRENT" ) ]]; then
+  echo "grouped INT32 cross-outer submission requires the unprobed L2-bypass exact INT32 pipeline" >&2
+  exit 2
+fi
 case_dir="$(realpath "${case_dir}")"
 mkdir -p "${destination_root}"
 destination_root="$(realpath "${destination_root}")"
@@ -341,6 +364,7 @@ echo "submission_int32_ub_broadcast_flat=${submission_int32_ub_broadcast_flat}"
 echo "submission_int32_max_tile_elements=${submission_int32_max_tile_elements}"
 echo "submission_key10_arch=${submission_key10_arch}"
 echo "submission_int32_pipeline_changing_l2_bypass=${submission_int32_pipeline_changing_l2_bypass}"
+echo "submission_int32_cross_outer_output_group=${submission_int32_cross_outer_output_group}"
 echo "submission_fp32_dense_tile=${submission_fp32_dense_tile}"
 echo "isolated_worktree=${clean_repo}"
 
@@ -387,6 +411,9 @@ fi
 if [[ "${submission_int32_pipeline_changing_l2_bypass}" == "ON" ]]; then
   submission_configuration+="-i32pipel2bypass"
 fi
+if [[ "${submission_int32_cross_outer_output_group}" != "1" ]]; then
+  submission_configuration+="-i32crossgroup${submission_int32_cross_outer_output_group}"
+fi
 if [[ "${submission_fp32_dense_tile}" != "4096" ]]; then
   submission_configuration+="-f32tile${submission_fp32_dense_tile}"
 fi
@@ -405,6 +432,7 @@ fi
   ASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE="${submission_int32_key10_full_period_probe}" \
   ASCEND_S9_GREATER_KEY10_ARCH="${submission_key10_arch}" \
   ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS="${submission_int32_pipeline_changing_l2_bypass}" \
+  ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP="${submission_int32_cross_outer_output_group}" \
   ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS="${submission_fp32_dense_tile}" \
     ./scripts/build-greater-experiment.sh 0 8 ON ON ON
 ) 2>&1 | tee "${build_log}"
@@ -465,6 +493,9 @@ grep -Eq \
   "^ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS:[^=]+=${submission_int32_pipeline_changing_l2_bypass}$" \
   "${cache}"
 grep -Eq \
+  "^ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP:[^=]+=${submission_int32_cross_outer_output_group}$" \
+  "${cache}"
+grep -Eq \
   "^ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:[^=]+=${submission_fp32_dense_tile}$" \
   "${cache}"
 grep -Fx "commit=${resolved_commit}" "${build_evidence}/build-identity.txt"
@@ -491,6 +522,8 @@ grep -Fx "int32_key10_full_period_probe=${submission_int32_key10_full_period_pro
 grep -Fx "key10_arch=${submission_key10_arch}" \
   "${build_evidence}/build-identity.txt"
 grep -Fx "int32_pipeline_changing_l2_bypass=${submission_int32_pipeline_changing_l2_bypass}" \
+  "${build_evidence}/build-identity.txt"
+grep -Fx "int32_cross_outer_output_group=${submission_int32_cross_outer_output_group}" \
   "${build_evidence}/build-identity.txt"
 grep -Fx "fp32_dense_tile_elements=${submission_fp32_dense_tile}" \
   "${build_evidence}/build-identity.txt"
@@ -777,6 +810,7 @@ int32_route_probe_mask=${submission_int32_route_probe_mask}
 int32_key10_full_period_probe=${submission_int32_key10_full_period_probe}
 key10_arch=${submission_key10_arch}
 int32_pipeline_changing_l2_bypass=${submission_int32_pipeline_changing_l2_bypass}
+int32_cross_outer_output_group=${submission_int32_cross_outer_output_group}
 fp32_dense_tile_elements=${submission_fp32_dense_tile}
 correctness=${correctness_summary}
 official_total_us=${official_total_us}

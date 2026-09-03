@@ -1295,8 +1295,14 @@ uint64_t EstimateInt32GroupedCrossOuterUbBytes(
         static_cast<uint64_t>(outputGroupRows) * inputRowBytes;
     const uint64_t changingQueueBytes =
         static_cast<uint64_t>(batchRows) * inputRowBytes;
-    const uint64_t outputQueueBytes =
-        static_cast<uint64_t>(outputGroupRows) * tiling.periodRows *
+    // G=2 can retain a complete output panel and issue one contiguous MTE3.
+    // G=4 would spend most of UB on that lifetime, so it retains only one
+    // G x batch panel and writes it with one bounded-stride MTE3 per batch.
+    // Both layouts preserve the final (outer,row,column) order.
+    const bool streamOutputByBatch = outputGroupRows >= 4;
+    const uint64_t outputRows = static_cast<uint64_t>(outputGroupRows) *
+        (streamOutputByBatch ? batchRows : tiling.periodRows);
+    const uint64_t outputQueueBytes = outputRows *
         AlignUp(tiling.tileElements, DATA_COPY_ALIGN_BYTES);
     const uint64_t extremaBytes = computeElements * sizeof(int32_t);
     const uint64_t maskBytes = AlignUp(
@@ -1868,11 +1874,15 @@ bool ShouldUseCrossOuterReuse(
                 (candidateBatches - 1) * candidateRows;
             const uint64_t minimumRows = std::min<uint64_t>(
                 candidateRows, tailRows);
+            const uint64_t maximumOutputGapBytes =
+                (tiling.periodRows - minimumRows) * tiling.tileElements;
             if ((static_cast<uint64_t>(candidateRows) *
                     tiling.tileElements) %
                         INT32_DIRECT_COUNT_ELEMENTS != 0 ||
                 (tailRows * tiling.tileElements) %
                         INT32_DIRECT_COUNT_ELEMENTS != 0 ||
+                maximumOutputGapBytes >
+                    std::numeric_limits<uint32_t>::max() ||
                 minimumRows * tiling.runElements * sizeof(int32_t) <
                     CROSS_OUTER_SINGLE_PERIOD_MIN_DMA_BYTES ||
                 EstimateInt32GroupedCrossOuterUbBytes(
@@ -1889,13 +1899,17 @@ bool ShouldUseCrossOuterReuse(
         }
 
         // Baseline key10/key11: one reused MTE2 plus K changing MTE2 and K
-        // output MTE3 commands per outer coordinate. Candidate: one reused
-        // group MTE2 plus K changing MTE2 and one packed MTE3 per group.
+        // output MTE3 commands per outer coordinate. G=2 retains a complete
+        // output panel and needs one packed MTE3 per group. G=4 retains only
+        // one batch panel and uses K bounded-stride MTE3 commands per group.
         // Demand a 25% total command reduction before promotion.
         const uint64_t baselineCommands = outerCount *
             (1 + 2 * baselineBatchesPerPeriod);
+        const uint64_t outputCommandsPerGroup =
+            INT32_CROSS_OUTER_OUTPUT_GROUP >= 4
+            ? selectedBatchesPerPeriod : 1;
         const uint64_t candidateCommands = groupCount *
-            (2 + selectedBatchesPerPeriod);
+            (1 + selectedBatchesPerPeriod + outputCommandsPerGroup);
         if (candidateCommands * 4 > baselineCommands * 3) {
             return false;
         }

@@ -985,6 +985,33 @@ public:
         outputQueue.FreeTensor(outputLocal);
     }
 
+    __aicore__ inline void CopyGroupedBatch(
+        uint64_t offset,
+        uint32_t outerCount,
+        uint32_t batchRows,
+        uint32_t periodRows,
+        uint32_t validLength)
+    {
+        // UB stores the current batch for every owned outer row contiguously.
+        // In GM, consecutive outer blocks are separated by the unprocessed
+        // remainder of the period. One 2-D MTE3 keeps that bounded scatter in
+        // a single command without retaining the complete G x period panel.
+        AscendC::LocalTensor<uint8_t> outputLocal =
+            outputQueue.template DeQue<uint8_t>();
+        const uint32_t blockBytes = batchRows * validLength;
+        const uint32_t destinationGapBytes =
+            (periodRows - batchRows) * validLength;
+        AscendC::DataCopyExtParams copyParams{
+            static_cast<uint16_t>(outerCount),
+            blockBytes,
+            0,
+            destinationGapBytes,
+            0,
+        };
+        AscendC::DataCopyPad(outputGm[offset], outputLocal, copyParams);
+        outputQueue.FreeTensor(outputLocal);
+    }
+
     __aicore__ inline void CopyAligned(uint64_t offset, uint32_t length)
     {
         AscendC::LocalTensor<uint8_t> outputLocal =
@@ -2494,7 +2521,9 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
             batchesPerPeriod > CROSS_OUTER_MAX_BATCHES_PER_PERIOD) {
             // Bounded grouping changes the storage lifetime, not the compute
             // leaf: one reused row per outer coordinate, one changing batch,
-            // one complete output panel, and the same exact scratch batch.
+            // and the same exact scratch batch. G=2 owns a complete output
+            // panel; G=4 owns only the current batch and uses a bounded 2-D
+            // MTE3 so its larger input reuse still fits in UB.
             if constexpr (Policy::SIDE == OperandSide::SELF) {
                 plan.selfBatchRows = INT32_CROSS_OUTER_OUTPUT_GROUP;
                 plan.otherBatchRows = tiling.batchRows;
@@ -2503,7 +2532,9 @@ __aicore__ inline ResourcePlan BuildResourcePlan(const BroadcastTiling &tiling)
                 plan.otherBatchRows = INT32_CROSS_OUTER_OUTPUT_GROUP;
             }
             plan.outputBatchRows = static_cast<uint32_t>(
-                INT32_CROSS_OUTER_OUTPUT_GROUP * tiling.periodRows);
+                INT32_CROSS_OUTER_OUTPUT_GROUP *
+                (INT32_CROSS_OUTER_OUTPUT_GROUP >= 4
+                    ? tiling.batchRows : tiling.periodRows));
             return plan;
         }
     }
@@ -3691,57 +3722,108 @@ public:
             inputTransport.template EnQue<ReusedSide>(reusedProduced);
             AscendC::LocalTensor<T> reusedLocal =
                 inputTransport.template DeQue<ReusedSide>();
-            AscendC::LocalTensor<uint8_t> outputLocal =
-                outputTransport.Alloc();
+            if constexpr (INT32_CROSS_OUTER_OUTPUT_GROUP >= 4) {
+                uint64_t completedRows = 0;
+                while (completedRows < innerRunMetadata.periodRows) {
+                    const uint64_t remainingRows =
+                        innerRunMetadata.periodRows - completedRows;
+                    const uint32_t currentRows = static_cast<uint32_t>(
+                        remainingRows < innerRunMetadata.batchRows
+                            ? remainingRows
+                            : innerRunMetadata.batchRows);
+                    AscendC::LocalTensor<T> changingProduced =
+                        inputTransport.template AllocCompactRows<ChangingSide>(
+                            changingBase + completedRows * changingRowStep,
+                            currentRows, validLength);
+                    inputTransport.template EnQue<ChangingSide>(
+                        changingProduced);
+                    AscendC::LocalTensor<T> changingLocal =
+                        inputTransport.template DeQue<ChangingSide>();
+                    AscendC::LocalTensor<uint8_t> outputLocal =
+                        outputTransport.Alloc();
 
-            uint64_t completedRows = 0;
-            while (completedRows < innerRunMetadata.periodRows) {
-                const uint64_t remainingRows =
-                    innerRunMetadata.periodRows - completedRows;
-                const uint32_t currentRows = static_cast<uint32_t>(
-                    remainingRows < innerRunMetadata.batchRows
-                        ? remainingRows
-                        : innerRunMetadata.batchRows);
-                AscendC::LocalTensor<T> changingProduced =
-                    inputTransport.template AllocCompactRows<ChangingSide>(
-                        changingBase + completedRows * changingRowStep,
-                        currentRows, validLength);
-                inputTransport.template EnQue<ChangingSide>(
-                    changingProduced);
-                AscendC::LocalTensor<T> changingLocal =
-                    inputTransport.template DeQue<ChangingSide>();
-
-                for (uint32_t outerWork = 0;
-                     outerWork < ownedOuterCount;
-                     ++outerWork) {
-                    AscendC::LocalTensor<T> reusedRow =
-                        reusedLocal[outerWork * tileElements];
-                    AscendC::LocalTensor<uint8_t> outputBatch =
-                        outputLocal[
-                            (static_cast<uint64_t>(outerWork) *
-                                 innerRunMetadata.periodRows +
-                             completedRows) * tileElements];
-                    if (currentRows == 1) {
-                        ComputeLoadedInputsOrderedTo<ReusedSide>(
-                            reusedRow, changingLocal, outputBatch,
-                            tileElements);
-                    } else {
-                        compute.template CompareReusedRows<ReusedSide>(
-                            reusedRow, changingLocal, outputBatch,
-                            currentRows, tileElements);
+                    for (uint32_t outerWork = 0;
+                         outerWork < ownedOuterCount;
+                         ++outerWork) {
+                        AscendC::LocalTensor<T> reusedRow =
+                            reusedLocal[outerWork * tileElements];
+                        AscendC::LocalTensor<uint8_t> outputBatch =
+                            outputLocal[
+                                static_cast<uint64_t>(outerWork) *
+                                currentRows * tileElements];
+                        if (currentRows == 1) {
+                            ComputeLoadedInputsOrderedTo<ReusedSide>(
+                                reusedRow, changingLocal, outputBatch,
+                                tileElements);
+                        } else {
+                            compute.template CompareReusedRows<ReusedSide>(
+                                reusedRow, changingLocal, outputBatch,
+                                currentRows, tileElements);
+                        }
                     }
+                    inputTransport.template Free<ChangingSide>(changingLocal);
+                    outputTransport.EnQue(outputLocal);
+                    outputTransport.CopyGroupedBatch(
+                        groupCursor.outputOffset +
+                            completedRows * tileElements,
+                        ownedOuterCount, currentRows,
+                        static_cast<uint32_t>(innerRunMetadata.periodRows),
+                        tileElements);
+                    completedRows += currentRows;
                 }
-                inputTransport.template Free<ChangingSide>(changingLocal);
-                completedRows += currentRows;
-            }
+                inputTransport.template Free<ReusedSide>(reusedLocal);
+            } else {
+                AscendC::LocalTensor<uint8_t> outputLocal =
+                    outputTransport.Alloc();
+                uint64_t completedRows = 0;
+                while (completedRows < innerRunMetadata.periodRows) {
+                    const uint64_t remainingRows =
+                        innerRunMetadata.periodRows - completedRows;
+                    const uint32_t currentRows = static_cast<uint32_t>(
+                        remainingRows < innerRunMetadata.batchRows
+                            ? remainingRows
+                            : innerRunMetadata.batchRows);
+                    AscendC::LocalTensor<T> changingProduced =
+                        inputTransport.template AllocCompactRows<ChangingSide>(
+                            changingBase + completedRows * changingRowStep,
+                            currentRows, validLength);
+                    inputTransport.template EnQue<ChangingSide>(
+                        changingProduced);
+                    AscendC::LocalTensor<T> changingLocal =
+                        inputTransport.template DeQue<ChangingSide>();
 
-            inputTransport.template Free<ReusedSide>(reusedLocal);
-            outputTransport.EnQue(outputLocal);
-            const uint32_t panelElements = static_cast<uint32_t>(
-                static_cast<uint64_t>(ownedOuterCount) *
-                innerRunMetadata.periodRows * tileElements);
-            outputTransport.CopyPackedPanel(
-                groupCursor.outputOffset, panelElements);
+                    for (uint32_t outerWork = 0;
+                         outerWork < ownedOuterCount;
+                         ++outerWork) {
+                        AscendC::LocalTensor<T> reusedRow =
+                            reusedLocal[outerWork * tileElements];
+                        AscendC::LocalTensor<uint8_t> outputBatch =
+                            outputLocal[
+                                (static_cast<uint64_t>(outerWork) *
+                                     innerRunMetadata.periodRows +
+                                 completedRows) * tileElements];
+                        if (currentRows == 1) {
+                            ComputeLoadedInputsOrderedTo<ReusedSide>(
+                                reusedRow, changingLocal, outputBatch,
+                                tileElements);
+                        } else {
+                            compute.template CompareReusedRows<ReusedSide>(
+                                reusedRow, changingLocal, outputBatch,
+                                currentRows, tileElements);
+                        }
+                    }
+                    inputTransport.template Free<ChangingSide>(changingLocal);
+                    completedRows += currentRows;
+                }
+
+                inputTransport.template Free<ReusedSide>(reusedLocal);
+                outputTransport.EnQue(outputLocal);
+                const uint32_t panelElements = static_cast<uint32_t>(
+                    static_cast<uint64_t>(ownedOuterCount) *
+                    innerRunMetadata.periodRows * tileElements);
+                outputTransport.CopyPackedPanel(
+                    groupCursor.outputOffset, panelElements);
+            }
             ++groupIndex;
         }
     }
