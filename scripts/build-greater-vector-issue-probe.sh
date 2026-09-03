@@ -77,6 +77,12 @@ variants=(
   dense_transport_full
   dense_fp32_count
   dense_fp32_repeat
+  key10_rect_mte2
+  key10_contig_mte2
+  key10_rect_mte3
+  key10_contig_mte3
+  key10_rect_duplex
+  key10_contig_duplex
   window_quotient40
   window_bidirectional40
   window_round_robin40
