@@ -1,0 +1,122 @@
+# Greater hidden Case2: 200 us structural roadmap
+
+## Target and stopping rule
+
+The current OJ result is 347.17 us. Reaching 200 us requires another 147.17 us
+or 42.4%. The other four cases currently total 324.04 us, so Case2 at 200 us
+would produce about 524.04 us overall. Matching the current 508.55 us leader
+with the other cases unchanged requires Case2 near 184.51 us.
+
+The direct INT32 compute chain accounts for only about 31 us of the hidden
+work. Failed high-level API variants therefore close only those exact variants;
+they do not close Case2. Case2 may be frozen only after requested-byte,
+transaction-count and measured-bandwidth lower bounds rule out the target.
+
+## Established identity
+
+```text
+INT32
+  -> physical key10
+  -> reused SELF / changing OTHER
+  -> multi-batch
+  -> direct-strided full compute chain
+  -> substantial strict interior
+```
+
+The cache-role candidate reduced Case2 by 67.69 us without changing MTE2,
+MTE3 or Vector work. Remaining large gains must either improve changing-input
+transaction efficiency or remove repeated changing-input transfers.
+
+## Experiment 1: input-only contiguous transport after cache-role split
+
+The historical `623255a` experiment changed both sides of the transport:
+
+- changing input used `AllocCompactRows()`;
+- output changed from `CopyStridedRows()` to contiguous `Copy()`.
+
+It was measured before the changing-input cache-role split and regressed by
+4.55% on B4. That result does not isolate input transaction shape and does not
+answer whether a contiguous changing-input request is profitable under
+`CACHE_MODE_DISABLE`.
+
+The new A/B must preserve output and UB layout:
+
+- A: current 2-D `DataCopyPad`, changing input cache disabled;
+- B: only when source and destination gaps are both zero, express the same
+  changing-input bytes as one contiguous MTE2 request;
+- retain current `CopyStridedRows()` MTE3, queue depths, output/scratch alias,
+  compute chain, batch rows, tile, blockDim and Host route.
+
+Eligibility is strict:
+
+```text
+segmentOffset == 0
+validLength == tileElements
+runElements == tileElements
+changingRowStep == tileElements
+```
+
+First test on B1. Accept only if MTE2 command geometry changes as intended,
+requested bytes and Vector work remain equal, and long direct key10 improves
+by at least 10% in both A/B orders. A smaller result is useful attribution but
+cannot materially advance the 200 us target.
+
+## Experiment 2: generalized cross-outer multi-batch residency
+
+Physical key10 proves the current router did not select the narrow key27
+executor. It does not prove that axes above the key10 period contain no
+opposite-side reuse. A layout of the form
+
+```text
+VB | BV | VV
+```
+
+can remain key10 when the existing key27 admission rejects more than two
+batches per period. The current order reuses SELF across the inner `BV` period
+but may reload an OTHER panel across the higher `VB` axis.
+
+The structural candidate keeps one changing batch resident and interchanges
+the loops:
+
+```text
+for changing_batch:
+    load changing batch once
+    for outer in outer_group:
+        load reused SELF row
+        direct-strided compare
+        store output rectangle
+```
+
+For outer count `O`, period rows `P`, `K = ceil(P / batchRows)` and enough
+outer groups `G` to retain core occupancy, compare the MTE2 row-block models:
+
+```text
+current: O * (P + 1)
+candidate: G * P + O * K
+```
+
+Implement and validate it on a B1 proxy that remains on the current key10
+fallback with `K >= 3`, direct compute and 300--450 us baseline Task. Promote
+to B4 only if it deletes at least 40% of modeled/dynamic MTE2 row blocks and
+improves B1 Task by at least 25% in repeated order-balanced A/B.
+
+## B1-first, B4-gate workflow
+
+Use B1 for implementation, correctness, compiler artifacts, dynamic instruction
+accounts and parameter search. Absolute B1/B4 time is not compared directly:
+B1 has 48 AIV and 192 MiB L2; B4 has 40 AIV and 96 MiB L2. Normalize by
+requested bytes, MTE instructions, vector blocks and per-core work.
+
+B4 is reserved for finalists. Its minimum gate is:
+
+1. direct-long key10;
+2. materialized-long key10;
+3. key11 operand mirror;
+4. short and full-period controls;
+5. order-balanced `A -> B -> B -> A`;
+6. unchanged correctness and expected dynamic signature;
+7. clean isolated 457/457 package build.
+
+This workflow closes individual hypotheses quickly while preserving the only
+remaining route to a 100+ us improvement: delete physical transfers rather
+than further shortening the already-small compute chain.

@@ -1,4 +1,4 @@
-# INT32 key10/key11 changing-stream L2 policy (B4)
+# INT32 key10/key11 changing-stream L2 policy (B4 and OJ/B1)
 
 ## Result
 
@@ -70,9 +70,39 @@ works for both direct and materialized leaves and for both broadcast directions.
 It does not apply to key27/key28, where cross-outer/resident reuse changes the
 cache role of the nominally changing operand.
 
-The option remains OFF by default until B1 and OJ results are available. A B1
-result can differ because its L2 is 192 MB, but the preceding Mul and the lack
-of within-launch reuse still make this policy a plausible candidate. Do not
-infer a 200 us score reduction from the B4 proxy: the structural finding is a
-roughly 17--21% reduction on large key10/key11 executions, and OJ is needed to
-map that percentage to hidden Case2.
+The SquareSumV1 counterexample is an important limit on the interpretation:
+`CACHE_MODE_DISABLE` made its large contiguous FP16 key0 substantially slower.
+Large footprint alone therefore does not select a cache policy. Transaction
+geometry, cache-line spatial use, reuse distance and read/write contention all
+matter. For Greater key10 the measured normal-policy read hit was only about
+0.013--0.02%, while normal and cache-disabled builds reported the same main
+memory read volume. The precise conclusion is that the cache-disabled access
+mode improved this key10 changing-stream geometry, not that every stream larger
+than L2 should bypass the cache.
+
+## OJ / Ascend 910B1 result
+
+The exact packaged commit was
+`d872d4b92bbd87184591e42aff416402116bfc03`. It passed the isolated B4
+correctness matrix 457/457 before submission.
+
+| Case | production control (us) | cache-role candidate (us) | delta (us) |
+| --- | ---: | ---: | ---: |
+| 1 | 4.11 | 3.99 | -0.12 |
+| 2 | 414.86 | 347.17 | **-67.69** |
+| 3 | 44.91 | 46.38 | +1.47 |
+| 4 | 77.03 | 75.46 | -1.57 |
+| 5 | 198.53 | 198.21 | -0.32 |
+| total | 739.44 | 671.21 | **-68.23** |
+
+Case2 improved by 16.3%; about 99.2% of the total improvement came from
+Case2. This closely matches the 17--21% range measured on the B4 long proxies
+and establishes that the role-based policy transfers from the 96 MiB B4 L2 to
+the 192 MiB B1 environment. The result also validates the earlier identity
+chain: hidden Case2 materially consumes the physical key10 multi-batch
+executor.
+
+The option remains OFF by default in the general repository configuration; the
+submission packager enables it explicitly and records the setting in
+`PACKAGE_INFO.txt`. Commit `d872d4b` is the immutable 671.21 production
+baseline for subsequent Case2 work.
