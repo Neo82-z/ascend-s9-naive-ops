@@ -16,6 +16,9 @@
 #ifndef CONFIG_KEY10_ARCH_VARIANT
 #define CONFIG_KEY10_ARCH_VARIANT 0
 #endif
+#ifndef CONFIG_KEY10_CHANGING_L2_BYPASS
+#define CONFIG_KEY10_CHANGING_L2_BYPASS 0
+#endif
 namespace device {
 
 // 普通路径保持单 buffer。Host 只把满足复用、行数和 UB 门槛的流水
@@ -36,6 +39,12 @@ constexpr uint32_t KEY10_ARCH_CURRENT = 0;
 constexpr uint32_t KEY10_ARCH_FIXED_CONTROL = 1;
 constexpr uint32_t KEY10_ARCH_STATIC_EVENTS = 2;
 constexpr uint32_t KEY10_ARCH_VARIANT = CONFIG_KEY10_ARCH_VARIANT;
+constexpr bool KEY10_CHANGING_L2_BYPASS =
+    CONFIG_KEY10_CHANGING_L2_BYPASS != 0;
+static_assert(
+    CONFIG_KEY10_CHANGING_L2_BYPASS == 0 ||
+    CONFIG_KEY10_CHANGING_L2_BYPASS == 1,
+    "key10 changing-input L2 bypass must be 0 or 1");
 static_assert(
     CONFIG_INT32_KEY10_FULL_PERIOD_PROBE == 0 ||
     CONFIG_INT32_KEY10_FULL_PERIOD_PROBE == 1,
@@ -1089,6 +1098,12 @@ public:
     __aicore__ inline T Value(uint64_t offset)
     {
         return Global<Side>().GetValue(offset);
+    }
+
+    template <OperandSide Side>
+    __aicore__ inline void SetL2CacheHint(AscendC::CacheMode mode)
+    {
+        Global<Side>().SetL2CacheHint(mode);
     }
 
     template <OperandSide Side>
@@ -2605,6 +2620,15 @@ public:
         }
 #else
         inputTransport.Init(pipe, self, other, tiling, resourcePlan);
+        if constexpr (
+            KEY10_CHANGING_L2_BYPASS && IS_EXACT_INT32_KEY10) {
+            // key10's OTHER operand is the changing stream.  Preserve normal
+            // caching for the reused SELF row and for the output: B4's
+            // transport roofline shows that only bypassing this no-reuse
+            // input avoids L2 read/write allocation contention.
+            inputTransport.template SetL2CacheHint<OperandSide::OTHER>(
+                AscendC::CacheMode::CACHE_MODE_DISABLE);
+        }
         if constexpr (USE_INT32_OUTPUT_SCRATCH_ALIAS) {
             if (tiling.tileElements >= 4096U) {
                 constexpr uint32_t UB_BANK_CYCLE_BYTES = 48U * UB_ALIGN_BYTES;

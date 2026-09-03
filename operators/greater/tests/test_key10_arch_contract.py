@@ -207,6 +207,16 @@ class Key10ArchitectureContractTest(unittest.TestCase):
             self.assertIn("key10_arch=", source)
         self.assertIn("--key10-arch", PACKAGER.read_text(encoding="utf-8"))
 
+    def test_key10_l2_bypass_targets_only_the_changing_operand(self) -> None:
+        source = KERNEL.read_text(encoding="utf-8")
+        start = source.index("KEY10_CHANGING_L2_BYPASS && IS_EXACT_INT32_KEY10")
+        end = source.index("if constexpr (USE_INT32_OUTPUT_SCRATCH_ALIAS)", start)
+        gate = source[start:end]
+        self.assertIn("SetL2CacheHint<OperandSide::OTHER>", gate)
+        self.assertIn("CACHE_MODE_DISABLE", gate)
+        self.assertNotIn("OperandSide::SELF", gate)
+        self.assertNotIn("outputTransport", gate)
+
 
 if __name__ == "__main__":
     unittest.main()
