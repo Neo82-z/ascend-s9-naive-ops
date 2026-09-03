@@ -428,55 +428,98 @@ private:
         AscendC::LocalTensor<int32_t> int8Source,
         AscendC::LocalTensor<half> int8HalfScratch)
     {
-        for (uint64_t localItem = 0; localItem < itemCount; ++localItem) {
-            const int32_t destination = indexLocal.GetValue(localItem);
-            if (destination < static_cast<int32_t>(axisStart) ||
-                destination >= static_cast<int32_t>(axisStart + axisCount)) {
-                continue;
-            }
-            const uint64_t item = itemStart + localItem;
-            AscendC::LocalTensor<T> sourceLocal = CopySourceIn(
-                outer, item, innerStart, validInner, rowPitch);
-            const uint32_t localRow =
-                static_cast<uint32_t>(destination - axisStart);
-            AscendC::LocalTensor<T> destinationLocal =
-                outputLocal[localRow * rowPitch];
-            if constexpr (AscendC::IsSameType<T, int8_t>::value) {
-                AscendC::Cast(
-                    int8HalfScratch,
-                    sourceLocal,
-                    AscendC::RoundMode::CAST_NONE,
-                    rowPitch);
-                AscendC::Cast(
-                    int8Source,
-                    int8HalfScratch,
-                    AscendC::RoundMode::CAST_RINT,
-                    rowPitch);
-                AscendC::LocalTensor<int32_t> destinationAccumulator =
-                    int8Accumulator[localRow * rowPitch];
-                AscendC::Add(
-                    destinationAccumulator,
-                    destinationAccumulator,
-                    int8Source,
-                    rowPitch);
-            } else if constexpr (
-                AscendC::IsSameType<T, bfloat16_t>::value) {
-                for (uint32_t inner = 0; inner < validInner; ++inner) {
-                    destinationLocal.SetValue(
-                        inner,
-                        AddValues(
-                            destinationLocal.GetValue(inner),
-                            sourceLocal.GetValue(inner)));
-                }
-            } else {
-                AscendC::Add(
-                    destinationLocal,
-                    destinationLocal,
-                    sourceLocal,
-                    rowPitch);
-            }
-            sourceQueue_.FreeTensor(sourceLocal);
+        // Scalar is the dominant pipe for long-index key1/key3: every AIV
+        // classifies the complete INT32 index array even though only a small
+        // fraction belongs to its destination range.  Consume two entries per
+        // UB load so the classification loop issues half as many ScalarLDSTs;
+        // source order and duplicate accumulation order remain unchanged.
+        AscendC::LocalTensor<uint64_t> indexWords =
+            indexLocal.ReinterpretCast<uint64_t>();
+        uint64_t localItem = 0;
+        for (; localItem + 1U < itemCount; localItem += 2U) {
+            const uint64_t packed = indexWords.GetValue(localItem / 2U);
+            const int32_t destination0 = static_cast<int32_t>(
+                static_cast<uint32_t>(packed));
+            const int32_t destination1 = static_cast<int32_t>(
+                static_cast<uint32_t>(packed >> 32U));
+            AccumulateIndexItem(
+                destination0, itemStart + localItem,
+                outer, axisStart, axisCount, innerStart, validInner,
+                rowPitch, outputLocal, int8Accumulator, int8Source,
+                int8HalfScratch);
+            AccumulateIndexItem(
+                destination1, itemStart + localItem + 1U,
+                outer, axisStart, axisCount, innerStart, validInner,
+                rowPitch, outputLocal, int8Accumulator, int8Source,
+                int8HalfScratch);
         }
+        if (localItem < itemCount) {
+            AccumulateIndexItem(
+                indexLocal.GetValue(localItem), itemStart + localItem,
+                outer, axisStart, axisCount, innerStart, validInner,
+                rowPitch, outputLocal, int8Accumulator, int8Source,
+                int8HalfScratch);
+        }
+    }
+
+    __aicore__ inline void AccumulateIndexItem(
+        int32_t destination,
+        uint64_t item,
+        uint64_t outer,
+        uint64_t axisStart,
+        uint32_t axisCount,
+        uint64_t innerStart,
+        uint32_t validInner,
+        uint32_t rowPitch,
+        AscendC::LocalTensor<T> outputLocal,
+        AscendC::LocalTensor<int32_t> int8Accumulator,
+        AscendC::LocalTensor<int32_t> int8Source,
+        AscendC::LocalTensor<half> int8HalfScratch)
+    {
+        if (destination < static_cast<int32_t>(axisStart) ||
+            destination >= static_cast<int32_t>(axisStart + axisCount)) {
+            return;
+        }
+        AscendC::LocalTensor<T> sourceLocal = CopySourceIn(
+            outer, item, innerStart, validInner, rowPitch);
+        const uint32_t localRow =
+            static_cast<uint32_t>(destination - axisStart);
+        AscendC::LocalTensor<T> destinationLocal =
+            outputLocal[localRow * rowPitch];
+        if constexpr (AscendC::IsSameType<T, int8_t>::value) {
+            AscendC::Cast(
+                int8HalfScratch,
+                sourceLocal,
+                AscendC::RoundMode::CAST_NONE,
+                rowPitch);
+            AscendC::Cast(
+                int8Source,
+                int8HalfScratch,
+                AscendC::RoundMode::CAST_RINT,
+                rowPitch);
+            AscendC::LocalTensor<int32_t> destinationAccumulator =
+                int8Accumulator[localRow * rowPitch];
+            AscendC::Add(
+                destinationAccumulator,
+                destinationAccumulator,
+                int8Source,
+                rowPitch);
+        } else if constexpr (AscendC::IsSameType<T, bfloat16_t>::value) {
+            for (uint32_t inner = 0; inner < validInner; ++inner) {
+                destinationLocal.SetValue(
+                    inner,
+                    AddValues(
+                        destinationLocal.GetValue(inner),
+                        sourceLocal.GetValue(inner)));
+            }
+        } else {
+            AscendC::Add(
+                destinationLocal,
+                destinationLocal,
+                sourceLocal,
+                rowPitch);
+        }
+        sourceQueue_.FreeTensor(sourceLocal);
     }
 
     __aicore__ inline AscendC::LocalTensor<T> CopySelfIn(
