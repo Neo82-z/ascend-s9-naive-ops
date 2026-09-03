@@ -172,6 +172,37 @@ current branch contains all of them.
 Every B4 package must be rebuilt from an empty operator-specific build tree
 with GCC 10 and must pass the embedded-source identity audit before upload.
 
+## B4 packaging and smoke verification
+
+The three candidates were subsequently rebuilt on Ascend 910B4 under
+EulerOS, CANN 8.5.0 and GCC 10.3.0.  Each package passed the embedded-kernel
+source identity gate.  IndexAdd passed 30/30, SquareSumV1 passed 33/33 and
+Transpose passed 28/28 on B4.
+
+The same large Transpose proxies were also profiled against the previously
+installed B4 baseline:
+
+| Path | Baseline | `b8d7bfb` | Change | blockDim |
+|---|---:|---:|---:|---:|
+| key1 strided rows, FP16 | 45,900.82 us | 2,548.33 us | -94.45% | 40 -> 40 |
+| key2 unaligned matrix rows, FP16 | 6,111.12 us | 271.17 us | -95.56% | 1 -> 40 |
+| key3 suffix run groups, INT8 | 9,729.77 us | 603.57 us | -93.80% | 40 -> 40 |
+
+These measurements close the B1/B4 transfer risk for the mechanism: all
+three structural effects remain large on the 40-AIV, 96 MiB-L2 B4.  They do
+not reveal the hidden shapes, so only OJ can determine score coverage.
+
+Final package SHA-256 values:
+
+| Package | SHA-256 |
+|---|---|
+| `index_add-streamed-index-90b028c-b4.zip` | `0a606711adb77041fa64065fe77cfe80801096ba924bf4b1a9fff1fdea70459c` |
+| `square_sum-prefix-batch-65d708e-b4.zip` | `ecacadb03a986d57bd92bb9fa935119b37ae42dccbb2223d29e82c4a81b490aa` |
+| `transpose-physical-keys123-b8d7bfb-b4.zip` | `cbf45701e0f1318888f3a01a05b09e818a85f328aef93db09747ceba40692692` |
+
+Raw B4 A/B values are in
+[`four-ops-b4-package-smoke-20260903.csv`](data/four-ops-b4-package-smoke-20260903.csv).
+
 ## Lessons to carry back to Greater
 
 This round changes the Greater priority order in a concrete way:
