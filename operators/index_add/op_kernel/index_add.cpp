@@ -823,7 +823,11 @@ private:
                 blockBytes,
                 static_cast<uint32_t>(
                     (tiling_.innerElements - validInner) * sizeof(T)),
-                static_cast<uint32_t>((rowPitch - validInner) * sizeof(T)),
+                // DataCopyPad appends padRight values to every destination
+                // block. Adding the same logical gap as dstStride would count
+                // the UB row padding twice and can make MTE2 write past the
+                // queue slot for sub-32-byte logical rows.
+                0,
                 0,
             };
             const uint32_t alignmentElements = UB_ALIGN_BYTES / sizeof(T);
@@ -854,16 +858,35 @@ private:
             outputQueue_.EnQue(outputLocal);
             outputLocal = outputQueue_.DeQue<T>();
 
-            const AscendC::DataCopyExtParams outputParams{
-                static_cast<uint16_t>(rows),
-                blockBytes,
-                static_cast<uint32_t>((rowPitch - validInner) * sizeof(T)),
-                static_cast<uint32_t>(
-                    (tiling_.innerElements - validInner) * sizeof(T)),
-                0,
-            };
-            AscendC::DataCopyPad(
-                output_[gmOffset], outputLocal, outputParams);
+            const uint32_t localGapBytes =
+                (rowPitch - validInner) * static_cast<uint32_t>(sizeof(T));
+            const uint32_t globalGapBytes = static_cast<uint32_t>(
+                (tiling_.innerElements - validInner) * sizeof(T));
+            if (localGapBytes % UB_ALIGN_BYTES == 0) {
+                // On UB->GM the source stride is expressed in 32-byte data
+                // blocks. Passing a byte count here walks far beyond the UB
+                // slot when a padded row is narrow.
+                const AscendC::DataCopyExtParams outputParams{
+                    static_cast<uint16_t>(rows),
+                    blockBytes,
+                    localGapBytes / UB_ALIGN_BYTES,
+                    globalGapBytes,
+                    0,
+                };
+                AscendC::DataCopyPad(
+                    output_[gmOffset], outputLocal, outputParams);
+            } else {
+                const AscendC::DataCopyExtParams oneRow{
+                    1, blockBytes, 0, 0, 0};
+                for (uint32_t row = 0; row < rows; ++row) {
+                    AscendC::DataCopyPad(
+                        output_[gmOffset +
+                            static_cast<uint64_t>(row) *
+                                tiling_.innerElements],
+                        outputLocal[row * rowPitch],
+                        oneRow);
+                }
+            }
             outputQueue_.FreeTensor(outputLocal);
         }
     }
