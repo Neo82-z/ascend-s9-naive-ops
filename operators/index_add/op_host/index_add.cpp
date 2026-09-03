@@ -41,6 +41,127 @@ constexpr uint64_t FAST_UB_RESERVE_BYTES = 8U * 1024U;
 constexpr uint64_t SOURCE_TILE_BUDGET_BYTES = 16U * 1024U;
 constexpr uint64_t STREAM_INDEX_TILE_BYTES = 16U * 1024U;
 
+bool ConfigureSourceOrderTiles(
+    uint64_t ubBytes,
+    uint32_t hardwareAiv,
+    uint32_t typeBytes,
+    IndexAddTiling &tiling)
+{
+    const uint64_t alignmentElements = UB_ALIGN_BYTES / typeBytes;
+    uint64_t indexPayloadBytes = 0;
+    if (!CheckedMultiply(
+            tiling.indexElements, sizeof(int32_t), indexPayloadBytes)) {
+        return false;
+    }
+    const uint64_t indexBytes = AlignUp(
+        std::max<uint64_t>(indexPayloadBytes, 1U), UB_ALIGN_BYTES);
+    const uint64_t usableBytes = std::min<uint64_t>(
+        ubBytes == 0 ? FAST_UB_BUDGET_BYTES : ubBytes,
+        FAST_UB_BUDGET_BYTES);
+    if (indexBytes > std::numeric_limits<uint32_t>::max() ||
+        usableBytes <= FAST_UB_RESERVE_BYTES + indexBytes) {
+        return false;
+    }
+
+    // Each source-order task exclusively owns an [axis range, inner stripe]
+    // rectangle.  Keep one destination-input rectangle, one output rectangle,
+    // and one source row in UB.  A 16 KiB row target gives MTE useful physical
+    // blocks without letting a very wide inner dimension collapse occupancy.
+    const uint64_t maxInnerElements = std::max<uint64_t>(
+        SOURCE_TILE_BUDGET_BYTES / typeBytes, alignmentElements);
+    uint64_t tileInner = std::min<uint64_t>(
+        std::max<uint64_t>(tiling.innerElements, 1U), maxInnerElements);
+    if (tiling.innerElements > tileInner) {
+        tileInner = tileInner / alignmentElements * alignmentElements;
+    }
+    if (tileInner == 0 || tileInner > std::numeric_limits<uint32_t>::max()) {
+        return false;
+    }
+    const uint64_t rowPitch = AlignUp(tileInner, alignmentElements);
+    const uint64_t rowBytes = rowPitch * typeBytes;
+    const uint64_t bufferBytes =
+        usableBytes - FAST_UB_RESERVE_BYTES - indexBytes;
+    if (bufferBytes < 3U * rowBytes) return false;
+
+    const uint64_t innerTiles = tiling.innerElements == 0
+        ? 1U
+        : CeilDiv(tiling.innerElements, tileInner);
+    uint64_t parallelDomains = 0;
+    if (!CheckedMultiply(
+            std::max<uint64_t>(tiling.outerElements, 1U),
+            innerTiles,
+            parallelDomains)) {
+        return false;
+    }
+    const uint64_t desiredAxisShards = std::min<uint64_t>(
+        std::max<uint64_t>(tiling.axisElements, 1U),
+        CeilDiv(std::max<uint32_t>(hardwareAiv, 1U), parallelDomains));
+    const uint64_t axisRowsPerTask = tiling.axisElements == 0
+        ? 1U
+        : CeilDiv(tiling.axisElements, desiredAxisShards);
+    const uint64_t axisShards = tiling.axisElements == 0
+        ? 1U
+        : CeilDiv(tiling.axisElements, axisRowsPerTask);
+
+    uint64_t taskCount = 0;
+    if (!CheckedMultiply(tiling.outerElements, axisShards, taskCount) ||
+        !CheckedMultiply(taskCount, innerTiles, taskCount)) {
+        return false;
+    }
+
+    // Initialization is a 2-D self->UB->output copy.  Use the remaining UB to
+    // batch as many axis rows as possible, while updates consume only row zero
+    // of the same queue slots.
+    const uint64_t maxInitRows = (bufferBytes / rowBytes - 1U) / 2U;
+    const uint64_t initRows = std::min<uint64_t>(
+        std::max<uint64_t>(axisRowsPerTask, 1U),
+        std::min<uint64_t>(maxInitRows, 65535U));
+    if (initRows == 0) return false;
+
+    tiling.tileInnerElements = static_cast<uint32_t>(tileInner);
+    tiling.tileRowPitchElements = static_cast<uint32_t>(rowPitch);
+    tiling.tileAxisElements = static_cast<uint32_t>(initRows);
+    tiling.indexBufferBytes = static_cast<uint32_t>(indexBytes);
+    tiling.taskRows = axisRowsPerTask;
+    tiling.taskCount = taskCount;
+    return true;
+}
+
+bool ShouldUseSourceOrder(
+    const IndexAddTiling &destinationPlan,
+    const IndexAddTiling &sourceOrderPlan)
+{
+    if (destinationPlan.indexElements < 256U ||
+        destinationPlan.outerElements == 0 ||
+        destinationPlan.axisElements == 0 ||
+        destinationPlan.innerElements == 0 ||
+        destinationPlan.tileAxisElements == 0 ||
+        destinationPlan.tileInnerElements == 0) {
+        return false;
+    }
+    uint64_t destinationScans = destinationPlan.outerElements;
+    if (!CheckedMultiply(
+            destinationScans,
+            CeilDiv(
+                destinationPlan.axisElements,
+                destinationPlan.tileAxisElements),
+            destinationScans) ||
+        !CheckedMultiply(
+            destinationScans,
+            CeilDiv(
+                destinationPlan.innerElements,
+                destinationPlan.tileInnerElements),
+            destinationScans)) {
+        return false;
+    }
+
+    // The source-order executor pays an extra GM read/write for every matched
+    // update.  Enter it only when it removes at least half of the complete
+    // index scans; small scan-count wins do not repay that traffic.
+    return sourceOrderPlan.taskCount != 0 &&
+        sourceOrderPlan.taskCount <= destinationScans / 2U;
+}
+
 bool ConfigureFastTiles(
     uint64_t ubBytes,
     uint32_t hardwareAiv,
@@ -218,6 +339,7 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     // dependent.
     IndexAddTiling residentTiling = tiling;
     IndexAddTiling streamedTiling = tiling;
+    IndexAddTiling sourceOrderTiling = tiling;
     const bool residentFastPath = ConfigureFastTiles(
         ubBytes,
         cores,
@@ -246,6 +368,20 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     if (useFastPath) {
         tiling = useStreamedIndex ? streamedTiling : residentTiling;
     }
+    // Source-order ownership removes the destinationTiles * indexElements
+    // complexity without atomics: each task owns a disjoint inner stripe and
+    // optional destination-axis shard, then consumes source items in their
+    // original order.  Keep BF16 and INT8 on the established exact paths until
+    // they have a vector lowering that preserves their per-update semantics.
+    const bool sourceOrderRepresentable =
+        (dataType == ge::DT_FLOAT16 || dataType == ge::DT_FLOAT ||
+         dataType == ge::DT_INT32) &&
+        residentFastPath &&
+        ConfigureSourceOrderTiles(
+            ubBytes, cores, typeBytes, sourceOrderTiling);
+    const bool useSourceOrder = sourceOrderRepresentable &&
+        ShouldUseSourceOrder(residentTiling, sourceOrderTiling);
+    if (useSourceOrder) tiling = sourceOrderTiling;
     // Keep the source-owned implementation compiled as an isolated research
     // executor, but do not select it in production. B4 hidden Case5 more than
     // doubled when its unknown duplicate distribution contended on atomic GM
@@ -253,6 +389,10 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     const bool useSourceOwned = false;
     if (useSourceOwned) {
         blockDim = cores;
+        tiling.fastBlockDim = blockDim;
+    } else if (useSourceOrder && tiling.taskCount != 0) {
+        blockDim = static_cast<uint32_t>(
+            std::min<uint64_t>(cores, tiling.taskCount));
         tiling.fastBlockDim = blockDim;
     } else if (useFastPath && tiling.taskCount != 0) {
         blockDim = static_cast<uint32_t>(
@@ -281,7 +421,9 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     *context->GetTilingData<IndexAddTiling>() = tiling;
     context->SetBlockDim(blockDim);
     context->SetTilingKey(
-        useSourceOwned ? 2 : (useFastPath ? (useStreamedIndex ? 3 : 1) : 0));
+        useSourceOwned ? 2 :
+        (useSourceOrder ? 4 :
+         (useFastPath ? (useStreamedIndex ? 3 : 1) : 0)));
     context->GetWorkspaceSizes(1)[0] = useSourceOwned
         ? static_cast<size_t>(cores) * 32U
         : 0U;
