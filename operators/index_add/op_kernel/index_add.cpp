@@ -155,7 +155,6 @@ public:
         pipe_.InitBuffer(indexQueue_, 1, tiling_.indexBufferBytes);
         pipe_.InitBuffer(selfQueue_, 1, rowTileBytes);
         pipe_.InitBuffer(sourceQueue_, 1, sourceTileBytes);
-        pipe_.InitBuffer(outputQueue_, 1, rowTileBytes);
         if constexpr (AscendC::IsSameType<T, int8_t>::value) {
             const uint32_t accumulatorBytes =
                 tiling_.tileAxisElements * tiling_.tileRowPitchElements *
@@ -290,9 +289,8 @@ private:
     {
         const uint32_t alignmentElements = UB_ALIGN_BYTES / sizeof(T);
         const uint32_t rowPitch = AlignUpU32(validInner, alignmentElements);
-        AscendC::LocalTensor<T> selfLocal = CopySelfIn(
+        AscendC::LocalTensor<T> outputLocal = CopySelfIn(
             outer, axisStart, axisCount, innerStart, validInner, rowPitch);
-        AscendC::LocalTensor<T> outputLocal = outputQueue_.AllocTensor<T>();
         const uint32_t tileElements = axisCount * rowPitch;
 
         AscendC::LocalTensor<int32_t> int8Accumulator;
@@ -313,7 +311,7 @@ private:
             for (uint32_t row = 0; row < axisCount; ++row) {
                 AscendC::Cast(
                     int8HalfScratch,
-                    selfLocal[row * rowPitch],
+                    outputLocal[row * rowPitch],
                     AscendC::RoundMode::CAST_NONE,
                     rowPitch);
                 AscendC::Cast(
@@ -322,21 +320,6 @@ private:
                     AscendC::RoundMode::CAST_RINT,
                     rowPitch);
             }
-        } else if constexpr (AscendC::IsSameType<T, bfloat16_t>::value) {
-            // 910B Vector Adds/Add has no native BF16 path. Keeping the
-            // arithmetic in UB still removes the old
-            // axis*inner*index GM loop and scans the index array only once
-            // per destination tile. BF16 uses AddValues so each update keeps
-            // the reference path's BF16 rounding point.
-            for (uint32_t element = 0; element < tileElements; ++element) {
-                outputLocal.SetValue(element, selfLocal.GetValue(element));
-            }
-        } else {
-            AscendC::Adds(
-                outputLocal,
-                selfLocal,
-                static_cast<T>(0),
-                tileElements);
         }
 
         if (hasIndex) {
@@ -404,13 +387,16 @@ private:
             AscendC::PipeBarrier<PIPE_ALL>();
         }
 
-        selfQueue_.FreeTensor(selfLocal);
-        outputQueue_.EnQue(outputLocal);
-        outputLocal = outputQueue_.DeQue<T>();
+        // selfQueue_ normally expresses MTE2 -> Vector ownership. This path
+        // deliberately reuses that physical slot as the final MTE3 source;
+        // explicit barriers make the changed pipe role visible before the
+        // slot is returned and reused by the next axis tile.
+        AscendC::PipeBarrier<PIPE_ALL>();
         CopyOutput(
             outer, axisStart, axisCount, innerStart,
             validInner, rowPitch, outputLocal);
-        outputQueue_.FreeTensor(outputLocal);
+        AscendC::PipeBarrier<PIPE_ALL>();
+        selfQueue_.FreeTensor(outputLocal);
     }
 
     __aicore__ inline void AccumulateIndexRange(
@@ -668,7 +654,6 @@ private:
     AscendC::TQue<AscendC::TPosition::VECIN, 1> indexQueue_;
     AscendC::TQue<AscendC::TPosition::VECIN, 1> selfQueue_;
     AscendC::TQue<AscendC::TPosition::VECIN, 1> sourceQueue_;
-    AscendC::TQue<AscendC::TPosition::VECOUT, 1> outputQueue_;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int8WorkBuffer_;
 };
 

@@ -199,20 +199,21 @@ bool ConfigureFastTiles(
     const uint64_t rowPitchElements = AlignUp(tileInner, alignmentElements);
     const uint64_t rowPitchBytes = rowPitchElements * typeBytes;
     const uint64_t bufferBytes = usableBytes - FAST_UB_RESERVE_BYTES - indexBytes;
-    // INT8 has no native vector Add on 910B. Its fast path widens one
-    // destination tile and one source row to INT32, then narrows modulo 256.
-    // Keep that extra VECCALC storage in the same Host-side UB truth as the
-    // Device InitBuffer calls.
+    // The self tile is the accumulator: MTE2 fills it once, Vector updates it
+    // in place, and MTE3 writes it directly. There is no second output tile.
+    // INT8 additionally widens that resident accumulator and one source row
+    // to INT32, then narrows modulo 256.
     const uint64_t sourceWorkingBytes = typeBytes == 1
         ? 7U * rowPitchBytes
         : rowPitchBytes;
     const uint64_t axisWorkingBytes = typeBytes == 1
-        ? 6U * rowPitchBytes
-        : 2U * rowPitchBytes;
+        ? 5U * rowPitchBytes
+        : rowPitchBytes;
     if (bufferBytes < sourceWorkingBytes + axisWorkingBytes) return false;
 
-    // UB owns one self tile, one output tile, and one source row. Index data
-    // is materialized once per core and retained for all destination tiles.
+    // UB owns one in-place self/output accumulator tile and one source row.
+    // Index data is materialized once per core and retained for all
+    // destination tiles.
     const uint64_t maxAxisRows =
         (bufferBytes - sourceWorkingBytes) / axisWorkingBytes;
     const uint64_t tileAxis = std::min<uint64_t>(
