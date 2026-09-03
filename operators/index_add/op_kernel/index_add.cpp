@@ -688,6 +688,10 @@ public:
             reinterpret_cast<__gm__ int32_t *>(index), tiling_.indexElements);
         source_.SetGlobalBuffer(
             reinterpret_cast<__gm__ T *>(source), sourceElements);
+        // Source-order ownership consumes source rows once, while destination
+        // rows can be revisited by duplicate indices. Preserve the latter in
+        // L2 and keep the one-way source stream from evicting them on B4.
+        source_.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
         output_.SetGlobalBuffer(
             reinterpret_cast<__gm__ T *>(output), selfElements);
 
