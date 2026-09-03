@@ -40,6 +40,7 @@ constexpr uint64_t FAST_UB_BUDGET_BYTES = 160U * 1024U;
 constexpr uint64_t FAST_UB_RESERVE_BYTES = 8U * 1024U;
 constexpr uint64_t SOURCE_TILE_BUDGET_BYTES = 16U * 1024U;
 constexpr uint64_t STREAM_INDEX_TILE_BYTES = 16U * 1024U;
+constexpr uint64_t SOURCE_REPACK_MAX_ELEMENTS = 4096U;
 
 bool ConfigureSourceOrderTiles(
     uint64_t ubBytes,
@@ -121,15 +122,33 @@ bool ConfigureSourceOrderTiles(
         sourceBatchRows = std::min<uint64_t>(
             tiling.indexElements,
             std::max<uint64_t>(SOURCE_TILE_BUDGET_BYTES / rowBytes, 1U));
+        if (rowPitch != tileInner) {
+            // The packed GM burst is explicitly repacked to an aligned UB row
+            // pitch. Keep the one-shot Gather within its validated 4096-value
+            // counter range; aligned rows need no such restriction.
+            sourceBatchRows = std::min<uint64_t>(
+                sourceBatchRows,
+                std::max<uint64_t>(
+                    SOURCE_REPACK_MAX_ELEMENTS / rowPitch, 1U));
+        }
         sourceBatchRows = std::min<uint64_t>(sourceBatchRows, 65535U);
     }
     const uint64_t sourceBatchBytes = sourceBatchRows * rowBytes;
-    if (bufferBytes < sourceBatchBytes + 2U * rowBytes) return false;
+    const bool repackSource =
+        sourceBatchRows > 1U && rowPitch != tileInner;
+    const uint64_t sourceRepackBytes =
+        repackSource ? sourceBatchBytes : 0U;
+    const uint64_t sourceOffsetBytes = repackSource
+        ? sourceBatchRows * rowPitch * sizeof(uint32_t)
+        : 0U;
+    const uint64_t sourceWorkingBytes =
+        sourceBatchBytes + sourceRepackBytes + sourceOffsetBytes;
+    if (bufferBytes < sourceWorkingBytes + 2U * rowBytes) return false;
 
     // Initialization is a 2-D self->UB->output copy. Use the UB left after the
     // packed source slot to batch as many destination-axis rows as possible.
     const uint64_t maxInitRows =
-        (bufferBytes - sourceBatchBytes) / (2U * rowBytes);
+        (bufferBytes - sourceWorkingBytes) / (2U * rowBytes);
     const uint64_t initRows = std::min<uint64_t>(
         std::max<uint64_t>(axisRowsPerTask, 1U),
         std::min<uint64_t>(maxInitRows, 65535U));

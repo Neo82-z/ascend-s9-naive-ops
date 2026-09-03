@@ -706,6 +706,15 @@ public:
             1,
             tiling_.sourceBatchRows * rowBytes);
         pipe_.InitBuffer(outputQueue_, 1, rectangleBytes);
+        if (tiling_.sourceBatchRows > 1U &&
+            tiling_.tileRowPitchElements != tiling_.tileInnerElements) {
+            const uint32_t batchElements =
+                tiling_.sourceBatchRows * tiling_.tileRowPitchElements;
+            pipe_.InitBuffer(
+                sourceRepackBuffer_, batchElements * sizeof(T));
+            pipe_.InitBuffer(
+                sourceOffsetBuffer_, batchElements * sizeof(uint32_t));
+        }
     }
 
     __aicore__ inline void Process()
@@ -717,6 +726,12 @@ public:
             // The resident index is consumed by Scalar GetValue.  Express the
             // VECIN-to-Scalar dependency explicitly on 910B.
             AscendC::PipeBarrier<PIPE_ALL>();
+        }
+
+        AscendC::LocalTensor<uint32_t> sourceRepackOffsets;
+        if (tiling_.sourceBatchRows > 1U &&
+            tiling_.tileRowPitchElements != tiling_.tileInnerElements) {
+            sourceRepackOffsets = BuildSourceRepackOffsets();
         }
 
         const uint64_t innerTiles = CeilDivU64(
@@ -749,7 +764,7 @@ public:
             if (hasIndex) {
                 AccumulateOwnedRectangle(
                     outer, axisStart, axisCount, innerStart, validInner,
-                    indexLocal);
+                    indexLocal, sourceRepackOffsets);
             }
         }
 
@@ -893,7 +908,8 @@ private:
         uint32_t axisCount,
         uint64_t innerStart,
         uint32_t validInner,
-        AscendC::LocalTensor<int32_t> indexLocal)
+        AscendC::LocalTensor<int32_t> indexLocal,
+        AscendC::LocalTensor<uint32_t> sourceRepackOffsets)
     {
         const uint32_t rowPitch = tiling_.tileRowPitchElements;
         const bool ownsCompleteAxis =
@@ -909,7 +925,8 @@ private:
                 innerStart,
                 validInner,
                 rowPitch,
-                indexLocal);
+                indexLocal,
+                sourceRepackOffsets);
             return;
         }
         for (uint64_t item = 0; item < tiling_.indexElements; ++item) {
@@ -950,7 +967,8 @@ private:
         uint64_t innerStart,
         uint32_t validInner,
         uint32_t rowPitch,
-        AscendC::LocalTensor<int32_t> indexLocal)
+        AscendC::LocalTensor<int32_t> indexLocal,
+        AscendC::LocalTensor<uint32_t> sourceRepackOffsets)
     {
         for (uint64_t itemStart = 0;
              itemStart < tiling_.indexElements;
@@ -958,13 +976,21 @@ private:
             const uint32_t rows = static_cast<uint32_t>(MinU64(
                 tiling_.sourceBatchRows,
                 tiling_.indexElements - itemStart));
-            AscendC::LocalTensor<T> sourceLocal = LoadPackedSourceRows(
+            AscendC::LocalTensor<T> packedSource = LoadPackedSourceRows(
                 outer,
                 itemStart,
                 rows,
                 innerStart,
                 validInner,
                 rowPitch);
+            AscendC::LocalTensor<T> sourceLocal = packedSource;
+            if (rowPitch != validInner) {
+                sourceLocal = RepackSourceRows(
+                    packedSource,
+                    sourceRepackOffsets,
+                    rows,
+                    rowPitch);
+            }
 
             for (uint32_t localItem = 0; localItem < rows; ++localItem) {
                 const int32_t destination =
@@ -998,8 +1024,45 @@ private:
                     output_, destinationOffset, validInner, outputLocal);
                 outputQueue_.FreeTensor(outputLocal);
             }
-            sourceQueue_.FreeTensor(sourceLocal);
+            sourceQueue_.FreeTensor(packedSource);
         }
+    }
+
+    __aicore__ inline AscendC::LocalTensor<uint32_t>
+    BuildSourceRepackOffsets()
+    {
+        const uint32_t rowPitch = tiling_.tileRowPitchElements;
+        const uint32_t validInner = tiling_.tileInnerElements;
+        AscendC::LocalTensor<int32_t> signedOffsets =
+            sourceOffsetBuffer_.Get<int32_t>();
+        for (uint32_t row = 0; row < tiling_.sourceBatchRows; ++row) {
+            AscendC::CreateVecIndex(
+                signedOffsets[row * rowPitch],
+                static_cast<int32_t>(row * validInner),
+                rowPitch);
+            AscendC::Muls(
+                signedOffsets[row * rowPitch],
+                signedOffsets[row * rowPitch],
+                static_cast<int32_t>(sizeof(T)),
+                rowPitch);
+        }
+        return signedOffsets.ReinterpretCast<uint32_t>();
+    }
+
+    __aicore__ inline AscendC::LocalTensor<T> RepackSourceRows(
+        AscendC::LocalTensor<T> packed,
+        AscendC::LocalTensor<uint32_t> offsets,
+        uint32_t rows,
+        uint32_t rowPitch)
+    {
+        AscendC::LocalTensor<T> repacked = sourceRepackBuffer_.Get<T>();
+        AscendC::Gather(
+            repacked,
+            packed,
+            offsets,
+            0U,
+            rows * rowPitch);
+        return repacked;
     }
 
     __aicore__ inline AscendC::LocalTensor<T> LoadPackedSourceRows(
@@ -1017,7 +1080,7 @@ private:
         // The legality gate requires the complete inner row, hence consecutive
         // logical rows are one physical GM interval. DataCopyPad keeps a
         // potentially unaligned tail legal while presenting MTE2 with one
-        // large block instead of rows independent short requests.
+        // large block instead of independent short-row requests.
         const AscendC::DataCopyExtParams copyParams{
             1,
             rows * validInner * static_cast<uint32_t>(sizeof(T)),
@@ -1092,6 +1155,8 @@ private:
     AscendC::TQue<AscendC::TPosition::VECIN, 1> destinationQueue_;
     AscendC::TQue<AscendC::TPosition::VECIN, 1> sourceQueue_;
     AscendC::TQue<AscendC::TPosition::VECOUT, 1> outputQueue_;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> sourceRepackBuffer_;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> sourceOffsetBuffer_;
 };
 
 // Source-owned executor for long-index key2 shapes.  The destination-owned
