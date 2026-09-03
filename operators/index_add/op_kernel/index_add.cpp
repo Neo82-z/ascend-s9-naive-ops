@@ -159,6 +159,15 @@ public:
         pipe_.InitBuffer(indexQueue_, 1, tiling_.indexBufferBytes);
         pipe_.InitBuffer(selfQueue_, 1, rowTileBytes);
         pipe_.InitBuffer(sourceQueue_, 1, sourceTileBytes);
+        if constexpr (StreamIndex) {
+            const uint32_t indexCapacity =
+                tiling_.indexBufferBytes / sizeof(int32_t);
+            const uint32_t maskBytes = AlignUpU32(
+                (indexCapacity + 7U) / 8U, UB_ALIGN_BYTES);
+            pipe_.InitBuffer(
+                indexFilterBuffer_,
+                tiling_.indexBufferBytes + 2U * maskBytes);
+        }
         if constexpr (AscendC::IsSameType<T, int8_t>::value) {
             const uint32_t accumulatorBytes =
                 tiling_.tileAxisElements * tiling_.tileRowPitchElements *
@@ -244,8 +253,12 @@ private:
             0,
             0,
         };
+        // INT32 Compare consumes one 256-byte repeat (64 values). The
+        // streamed vector-filter path pads the final chunk to that contract;
+        // the resident Scalar path retains the ordinary 32-byte DMA padding.
         const uint32_t paddedElements = AlignUpU32(
-            indexCount, UB_ALIGN_BYTES / sizeof(int32_t));
+            indexCount,
+            StreamIndex ? 64U : UB_ALIGN_BYTES / sizeof(int32_t));
         const AscendC::DataCopyPadExtParams<int32_t> padParams{
             true,
             0,
@@ -338,7 +351,7 @@ private:
                     AscendC::LocalTensor<int32_t> streamedIndex =
                         LoadIndexRange(itemStart, itemCount);
                     AscendC::PipeBarrier<PIPE_ALL>();
-                    AccumulateIndexRange(
+                    AccumulateFilteredIndexRange(
                         outer, axisStart, axisCount, innerStart, validInner,
                         rowPitch, itemStart, itemCount, streamedIndex,
                         outputLocal, int8Accumulator, int8Source,
@@ -449,6 +462,91 @@ private:
                 outer, axisStart, axisCount, innerStart, validInner,
                 rowPitch, outputLocal, int8Accumulator, int8Source,
                 int8HalfScratch);
+        }
+    }
+
+    __aicore__ inline void AccumulateFilteredIndexRange(
+        uint64_t outer,
+        uint64_t axisStart,
+        uint32_t axisCount,
+        uint64_t innerStart,
+        uint32_t validInner,
+        uint32_t rowPitch,
+        uint64_t itemStart,
+        uint64_t itemCount,
+        AscendC::LocalTensor<int32_t> indexLocal,
+        AscendC::LocalTensor<T> outputLocal,
+        AscendC::LocalTensor<int32_t> int8Accumulator,
+        AscendC::LocalTensor<int32_t> int8Source,
+        AscendC::LocalTensor<half> int8HalfScratch)
+    {
+        const uint32_t indexCapacity =
+            tiling_.indexBufferBytes / sizeof(int32_t);
+        const uint32_t paddedCount = AlignUpU32(
+            static_cast<uint32_t>(itemCount), 64U);
+        const uint32_t maskCapacityBytes = AlignUpU32(
+            (indexCapacity + 7U) / 8U, UB_ALIGN_BYTES);
+        AscendC::LocalTensor<uint8_t> storage =
+            indexFilterBuffer_.Get<uint8_t>();
+        AscendC::LocalTensor<int32_t> bounded =
+            storage.ReinterpretCast<int32_t>();
+        AscendC::LocalTensor<uint8_t> lowerMask =
+            storage[tiling_.indexBufferBytes];
+        AscendC::LocalTensor<uint8_t> upperMask =
+            lowerMask[maskCapacityBytes];
+
+        // Convert the destination-range predicate to a packed vector mask.
+        // The Scalar loop then visits only set bits, while ctz preserves the
+        // original source order required by duplicate indices.
+        AscendC::Maxs(
+            bounded,
+            indexLocal,
+            static_cast<int32_t>(axisStart),
+            static_cast<int32_t>(paddedCount));
+        AscendC::Compare(
+            lowerMask,
+            bounded,
+            indexLocal,
+            AscendC::CMPMODE::EQ,
+            paddedCount);
+        AscendC::Mins(
+            bounded,
+            indexLocal,
+            static_cast<int32_t>(axisStart + axisCount - 1U),
+            static_cast<int32_t>(paddedCount));
+        AscendC::Compare(
+            upperMask,
+            bounded,
+            indexLocal,
+            AscendC::CMPMODE::EQ,
+            paddedCount);
+        const uint32_t validMaskBytes = (paddedCount + 7U) / 8U;
+        AscendC::And(
+            lowerMask,
+            lowerMask,
+            upperMask,
+            static_cast<int32_t>(validMaskBytes));
+        AscendC::PipeBarrier<PIPE_ALL>();
+
+        AscendC::LocalTensor<uint64_t> maskWords =
+            lowerMask.ReinterpretCast<uint64_t>();
+        const uint32_t wordCount = (validMaskBytes + 7U) / 8U;
+        for (uint32_t word = 0; word < wordCount; ++word) {
+            uint64_t selected = maskWords.GetValue(word);
+            while (selected != 0U) {
+                const uint32_t bit =
+                    static_cast<uint32_t>(__builtin_ctzll(selected));
+                const uint64_t localItem =
+                    static_cast<uint64_t>(word) * 64U + bit;
+                if (localItem >= itemCount) break;
+                AccumulateIndexItem(
+                    indexLocal.GetValue(localItem),
+                    itemStart + localItem,
+                    outer, axisStart, axisCount, innerStart, validInner,
+                    rowPitch, outputLocal, int8Accumulator, int8Source,
+                    int8HalfScratch);
+                selected &= selected - 1U;
+            }
         }
     }
 
@@ -659,6 +757,7 @@ private:
     AscendC::TQue<AscendC::TPosition::VECIN, 1> selfQueue_;
     AscendC::TQue<AscendC::TPosition::VECIN, 1> sourceQueue_;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int8WorkBuffer_;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> indexFilterBuffer_;
 };
 
 // Source-order executor without atomics.  A task exclusively owns one

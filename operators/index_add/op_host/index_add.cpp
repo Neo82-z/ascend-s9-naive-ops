@@ -204,6 +204,7 @@ bool ConfigureFastTiles(
     uint32_t hardwareAiv,
     uint32_t typeBytes,
     uint64_t indexTileLimitBytes,
+    bool reserveVectorFilter,
     IndexAddTiling &tiling)
 {
     const uint64_t alignmentElements = UB_ALIGN_BYTES / typeBytes;
@@ -220,7 +221,14 @@ bool ConfigureFastTiles(
     const uint64_t usableBytes = std::min<uint64_t>(
         ubBytes == 0 ? FAST_UB_BUDGET_BYTES : ubBytes,
         FAST_UB_BUDGET_BYTES);
-    if (usableBytes <= FAST_UB_RESERVE_BYTES + indexBytes) return false;
+    const uint64_t maskBytes = AlignUp(
+        CeilDiv(indexBytes / sizeof(int32_t), 8U), UB_ALIGN_BYTES);
+    const uint64_t filterBytes = reserveVectorFilter
+        ? indexBytes + 2U * maskBytes
+        : 0U;
+    if (usableBytes <= FAST_UB_RESERVE_BYTES + indexBytes + filterBytes) {
+        return false;
+    }
 
     const uint64_t maxInnerElements = std::max<uint64_t>(
         SOURCE_TILE_BUDGET_BYTES / typeBytes, alignmentElements);
@@ -235,7 +243,8 @@ bool ConfigureFastTiles(
 
     const uint64_t rowPitchElements = AlignUp(tileInner, alignmentElements);
     const uint64_t rowPitchBytes = rowPitchElements * typeBytes;
-    const uint64_t bufferBytes = usableBytes - FAST_UB_RESERVE_BYTES - indexBytes;
+    const uint64_t bufferBytes =
+        usableBytes - FAST_UB_RESERVE_BYTES - indexBytes - filterBytes;
     // The self tile is the accumulator: MTE2 fills it once, Vector updates it
     // in place, and MTE3 writes it directly. There is no second output tile.
     // INT8 additionally widens that resident accumulator and one source row
@@ -383,6 +392,7 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         cores,
         typeBytes,
         std::numeric_limits<uint64_t>::max(),
+        false,
         residentTiling);
     const bool streamedFastPath =
         tiling.indexElements * sizeof(int32_t) > STREAM_INDEX_TILE_BYTES &&
@@ -391,6 +401,7 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
             cores,
             typeBytes,
             STREAM_INDEX_TILE_BYTES,
+            true,
             streamedTiling);
     // Streaming an index adds one MTE2/queue cycle per index chunk and per
     // destination tile. Pay that cost only when the released UB actually
