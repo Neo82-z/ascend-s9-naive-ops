@@ -390,8 +390,7 @@ public:
         const bool canGroup =
             suffixElements == runElements &&
             suffixStart > 0 &&
-            runElements <= maxElements &&
-            (runElements * sizeof(T)) % UB_ALIGN_BYTES == 0;
+            runElements <= maxElements;
         const uint32_t outerAxis = canGroup ? suffixStart - 1U : 0U;
         const uint64_t sourceRowStep = canGroup
             ? tiling_.inputStrideForOutputAxis[outerAxis]
@@ -431,7 +430,9 @@ public:
                 (outputOffset / runElements) % outerExtent;
             const uint64_t rowsToBoundary =
                 outerExtent - outerCoordinate;
-            const uint64_t rowsByUb = maxElements / runElements;
+            const uint64_t localRowBytes = AlignUpU64(
+                runElements * sizeof(T), UB_ALIGN_BYTES);
+            const uint64_t rowsByUb = BUFFER_BYTES / localRowBytes;
             const uint32_t rows = static_cast<uint32_t>(MinU64(
                 fullRows, MinU64(rowsToBoundary, rowsByUb)));
             CopyRows(
@@ -448,6 +449,13 @@ private:
     __aicore__ inline uint64_t MinU64(uint64_t lhs, uint64_t rhs) const
     {
         return lhs < rhs ? lhs : rhs;
+    }
+
+    __aicore__ inline uint64_t AlignUpU64(
+        uint64_t value,
+        uint64_t alignment) const
+    {
+        return (value + alignment - 1U) / alignment * alignment;
     }
 
     __aicore__ inline uint64_t DecodeOutputOffset(
@@ -529,9 +537,14 @@ private:
         queue_.EnQue(local);
         local = queue_.DeQue<T>();
         AscendC::PipeBarrier<PIPE_ALL>();
+        // DataCopyPad stores every non-aligned input block in one 32-byte
+        // pitched UB row.  Describe those same rows to MTE3 instead of
+        // pretending the UB rectangle is byte-packed: MTE3 consumes each
+        // pitched source block and writes the logical row bytes contiguously
+        // to GM.  Aligned rows naturally reduce to the same geometry.
         const AscendC::DataCopyExtParams outputCopy{
-            1,
-            rows * rowBytes,
+            static_cast<uint16_t>(rows),
+            rowBytes,
             0,
             0,
             0,

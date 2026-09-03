@@ -2,8 +2,10 @@
 """Launch one official-bridge Transpose call for a configurable proxy."""
 
 import argparse
+import ctypes
 import importlib
 import sys
+import time
 
 import torch
 import torch_npu
@@ -24,11 +26,16 @@ def parse_ints(text):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--extension-dir", required=True)
+    parser.add_argument("--opapi")
     parser.add_argument("--dtype", choices=DTYPES, required=True)
     parser.add_argument("--shape", required=True)
     parser.add_argument("--dims", required=True)
+    parser.add_argument("--warmup", type=int, default=0)
+    parser.add_argument("--iterations", type=int, default=1)
     args = parser.parse_args()
 
+    if args.opapi:
+        ctypes.CDLL(args.opapi, mode=ctypes.RTLD_GLOBAL)
     sys.path.insert(0, args.extension_dir)
     bridge = importlib.import_module("custom_ops_lib")
     shape = parse_ints(args.shape)
@@ -39,9 +46,17 @@ def main():
     else:
         input_tensor = torch.randn(shape, dtype=dtype).npu()
     output_shape = tuple(input_tensor.shape[axis] for axis in dims)
-    result = bridge.custom_op(input_tensor, dims, output_shape)
+    result = None
+    for _ in range(args.warmup):
+        result = bridge.custom_op(input_tensor, dims, output_shape)
     torch.npu.synchronize()
-    print(tuple(result.shape), result.dtype)
+    started = time.perf_counter()
+    for _ in range(args.iterations):
+        result = bridge.custom_op(input_tensor, dims, output_shape)
+    torch.npu.synchronize()
+    elapsed_us = (time.perf_counter() - started) * 1e6 / args.iterations
+    assert result is not None
+    print(tuple(result.shape), result.dtype, f"mean_us={elapsed_us:.3f}")
 
 
 if __name__ == "__main__":
