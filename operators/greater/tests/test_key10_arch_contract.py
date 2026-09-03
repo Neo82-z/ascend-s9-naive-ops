@@ -266,6 +266,7 @@ class Key10ArchitectureContractTest(unittest.TestCase):
             "__aicore__ inline void ProcessPerRowInnerRunSegment", impl_start
         )
         impl = source[impl_start:impl_end]
+        self.assertEqual(impl.count("{"), impl.count("}"))
         self.assertIn("AllocCompactRows<ChangingSide>", impl)
         self.assertIn("AllocInnerRunRows<ChangingSide>", impl)
         self.assertIn("outputTransport.CopyStridedRows(", impl)

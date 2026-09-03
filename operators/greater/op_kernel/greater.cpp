@@ -5106,7 +5106,6 @@ public:
             completedRows += currentRows;
             currentRows = nextRows;
         }
-        }
     }
 
     __aicore__ inline void ProcessPerRowInnerRunSegment(const InnerRunTileWork &tile)
