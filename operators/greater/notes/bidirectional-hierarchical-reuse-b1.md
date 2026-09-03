@@ -159,3 +159,35 @@ not nominal GM-byte reduction; it is at least 10% Task improvement with fewer
 MTE commands and no worse MTE3 active window.  Otherwise the current resident
 pipeline remains the correct B1 schedule.
 
+## Follow-up: bounded output-local grouping succeeds
+
+Commit `7077ff1` implemented the `G=2` form above, and `747663e` admitted the
+strict reused-OTHER mirror. Unlike the rejected Cartesian executor, it owns a
+small adjacent outer group and stores a complete group output panel in final
+GM order. It therefore combines two properties the old key27/key28 schedule
+never achieved together:
+
+```text
+changing batch: load once, consume twice
+output panel:   contiguous in UB and GM, write once
+```
+
+On the direct 39.3M-output B1 proxy, key10 -> key27 improved from
+237--241 us to 76.70 us, while key11 -> key28 improved from 237--240 us to
+78.46 us. Both directions passed order reversal. The final build passed the
+complete 459/459 correctness matrix.
+
+The dynamic account is also the inverse of the old failure signature:
+
+- GM -> UB fell 158,866 -> 81,938 KiB;
+- MTE2 instructions fell 5,248 -> 2,656;
+- MTE3 instructions fell 3,888 -> 688 while output bytes stayed 38,400 KiB;
+- MTE2 active time fell about 180 -> 21 us and MTE3 about 27--31 -> 6.7 us;
+- Scalar active time fell about 36--38 -> 24--25 us;
+- Vector work remained on the critical path at roughly 44--45 us.
+
+This supersedes only the earlier conclusion that the *tested unrestricted*
+loop interchange was unsuitable. Hierarchical reuse itself was not the error;
+optimizing input locality without simultaneously preserving output locality
+was. The cost model must price bytes, command count, cache role, output span,
+event dependencies and occupancy together.

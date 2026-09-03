@@ -114,6 +114,27 @@ Three earlier negative experiments must not be conflated with this result:
 None isolated whether the single-launch, one-consumer changing stream should
 allocate in L2. They close their exact variants, not role-based input bypass.
 
+## Role transition after loop reordering
+
+The bounded cross-outer `G=2` schedule provides a direct test of why the cache
+decision belongs after schedule selection. The same logical operand that is a
+one-consumer stream in key10/key11 becomes a two-consumer resident panel in
+key27/key28. The grouped executor therefore does **not** inherit key10/key11's
+cache-disable hint; it uses normal caching while reducing physical GM -> UB
+traffic by 48.4% and Task by about 67--68% on the B1 proxy.
+
+This is not contradictory to the input-only bypass result. They optimize two
+different lowered roles:
+
+| Executor | Operand role | Lowering |
+| --- | --- | --- |
+| key10/key11 | consumed once per outer coordinate | streaming MTE2, L2 allocation disabled |
+| bounded key27/key28 | consumed by a small outer group | resident MTE2, normal cache |
+
+The planner must therefore derive `CachePlan` from the chosen loop nest, not
+from tensor identity or size. A later schedule transformation is allowed to
+change a tensor's memory role and must recompute the cache policy accordingly.
+
 ## OJ / Ascend 910B1 result
 
 The exact packaged commit was

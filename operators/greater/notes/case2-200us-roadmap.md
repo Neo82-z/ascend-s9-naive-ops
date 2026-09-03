@@ -126,6 +126,48 @@ fallback with `K >= 3`, direct compute and 300--450 us baseline Task. Promote
 to B4 only if it deletes at least 40% of modeled/dynamic MTE2 row blocks and
 improves B1 Task by at least 25% in repeated order-balanced A/B.
 
+### B1 result: accepted as a B4 finalist
+
+The first unrestricted key27 loop interchange is still rejected: it reduced
+logical input bytes but fragmented both MTE2 and MTE3 and made Task slower.
+The accepted implementation is a different schedule. It groups two adjacent
+outer coordinates, retains their complete output panel in final
+`(outer,row,column)` order, reuses each changing batch across both rows, then
+issues one contiguous MTE3 for the group. Host admission requires one segment,
+one unique period, direct INT32 legality, full AIV occupancy, an exact UB
+budget, no increase in compute-batch count, and at least 25% modeled command
+reduction. Production `group=1` remains unchanged.
+
+Order-balanced physical B1 results for the 39,321,600-output direct proxy:
+
+| Direction | A first (us) | B (us) | A after B (us) | B vs nearest A |
+| --- | ---: | ---: | ---: | ---: |
+| reused SELF, key10 -> key27 | 240.72 | 76.70 | 237.28 | about -68% |
+| reused OTHER, key11 -> key28 | 236.80 | 78.46 | 239.72 | about -67% |
+
+The 48-AIV Memory account explains the improvement:
+
+| Metric | A | B (`G=2`) | Change |
+| --- | ---: | ---: | ---: |
+| GM -> UB data | 158,866 KiB | 81,938 KiB | -48.4% |
+| UB -> GM data | 38,400 KiB | 38,400 KiB | unchanged |
+| MTE2 instructions | 5,248 | 2,656 | -49.4% |
+| MTE3 instructions | 3,888 | 688 | -82.3% |
+| SELF Vector active mean | 46.108 us | 44.344 us | effectively preserved |
+
+The result passed the complete Greater matrix, 459/459, including the two
+operand directions and tail/multiperiod controls. It is not a CacheHint-only
+variant: the schedule changes the nominal changing panel from a one-consumer
+stream into a two-consumer resident object, so key27/key28 correctly retain
+normal cache policy. The output byte count is identical; the large gain comes
+from deleting repeated reads and almost all per-batch output commands while
+preserving bounded output locality.
+
+`G=4` with a complete output panel does not fit the exact 184 KiB UB budget at
+this width. The next experiment therefore retains only a `4 x batch` output
+panel and emits one bounded 2-D MTE3 per batch. That is a separate schedule and
+must beat `G=2` on Task, not merely report a lower logical read count.
+
 ## B1-first, B4-gate workflow
 
 Use B1 for implementation, correctness, compiler artifacts, dynamic instruction
