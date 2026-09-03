@@ -458,6 +458,21 @@ LARGE_CASES = (
         (2024, 1, 1, 256),
         (torch.int32,),
     ),
+    # group=2 builds promote these K=3 layouts from key10/key11 to the
+    # bounded output-local key27/key28 executor. group=1 remains the exact
+    # production control on the original multi-batch paths.
+    MatrixCase(
+        "int32-bounded-cross-outer-reuse-self",
+        (96, 1, 1, 1024),
+        (1, 1, 30, 1024),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-bounded-cross-outer-reuse-other",
+        (1, 1, 30, 1024),
+        (96, 1, 1, 1024),
+        (torch.int32,),
+    ),
     # Narrow compact cross-outer keeps the one 30 x 100 changing period in UB
     # while streaming all 2024 reused rows.  Both exact narrow lowerings and
     # both Greater operand orders must preserve their established semantics.

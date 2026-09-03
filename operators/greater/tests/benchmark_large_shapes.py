@@ -435,6 +435,18 @@ CASES = {
             "inner-run(int32,reuse-self;key10-cross-outer-candidate)",
         ),
         BenchmarkCase(
+            "int32-key10-cross-outer-group-self-1280x30x1024",
+            (1280, 1, 1, 1024),
+            (1, 1, 30, 1024),
+            "inner-run(int32,reuse-self;key10-to-bounded-key27)",
+        ),
+        BenchmarkCase(
+            "int32-key11-cross-outer-group-other-1280x30x1024",
+            (1, 1, 30, 1024),
+            (1280, 1, 1, 1024),
+            "inner-run(int32,reuse-other;key11-to-bounded-key28)",
+        ),
+        BenchmarkCase(
             "int32-full-tile-reuse-self-run1984",
             (80, 1, 1984),
             (80, 30, 1984),

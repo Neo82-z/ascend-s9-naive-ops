@@ -20,7 +20,7 @@ profile_protocol="greater-msprof-single-launch-v2"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--suite smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|narrow-cross-outer-multiperiod|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|key10-arch|materialized-period|cross-scalar-period]" \
+  echo "usage: $0 --case-dir PATH [--suite smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|narrow-cross-outer-multiperiod|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|key10-arch|cross-outer-group|materialized-period|cross-scalar-period]" \
     >&2
 }
 
@@ -69,7 +69,7 @@ if [[ -z "${expected_physical_soc}" ]]; then
   exit 2
 fi
 case "${profile_suite}" in
-  smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|narrow-cross-outer-multiperiod|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|key10-arch|materialized-period|cross-scalar-period) ;;
+  smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|narrow-cross-outer-multiperiod|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|key10-arch|cross-outer-group|materialized-period|cross-scalar-period) ;;
   *)
     usage
     exit 2
@@ -669,6 +669,14 @@ elif [[ "${profile_suite}" == "key10-arch" ]]; then
     "key10-multisegment|int32-key10-multisegment-80x30x13000|int32"
     "key11-mirror|int32-key11-direct-mirror-80x30x1024|int32"
     "key10-full-period-control|int32-key10-full-period-control-80x30x256|int32"
+  )
+elif [[ "${profile_suite}" == "cross-outer-group" ]]; then
+  # Same physical layouts route to key10/key11 with group=1 and to the
+  # output-local bounded key27/key28 executor with group=2.  The two operand
+  # directions must move together; asymmetry rejects the schedule.
+  specs=(
+    "cross-outer-group-self|int32-key10-cross-outer-group-self-1280x30x1024|int32"
+    "cross-outer-group-other|int32-key11-cross-outer-group-other-1280x30x1024|int32"
   )
 elif [[ "${profile_suite}" == "materialized-period" ]]; then
   # The first pair has a 32B-aligned compact repeat and must switch from
