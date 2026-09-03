@@ -26,6 +26,8 @@ enum class RooflineMode : uint8_t {
     CONTIG_MTE3,
     RECT_DUPLEX,
     CONTIG_DUPLEX,
+    RECT_DUPLEX_INDEPENDENT,
+    CONTIG_DUPLEX_INDEPENDENT,
 };
 
 template <RooflineMode Mode>
@@ -40,7 +42,8 @@ public:
             reinterpret_cast<__gm__ uint8_t *>(output), TOTAL_ELEMENTS);
         if constexpr (HAS_READ) {
             pipe.InitBuffer(inputQueue, 2, INPUT_TILE_BYTES);
-        } else {
+        }
+        if constexpr (!HAS_READ || INDEPENDENT_WRITE) {
             // MTE3-only uses an uninitialized local source deliberately.  The
             // output values are irrelevant; only the exact write geometry is
             // timed.  Avoiding Duplicate keeps Vector out of the ceiling.
@@ -76,8 +79,12 @@ public:
             AscendC::LocalTensor<int32_t> current =
                 inputQueue.DeQue<int32_t>();
             if constexpr (HAS_WRITE) {
-                Store(current.template ReinterpretCast<uint8_t>(),
-                      currentOffset);
+                if constexpr (INDEPENDENT_WRITE) {
+                    Store(writeSource.Get<uint8_t>(), currentOffset);
+                } else {
+                    Store(current.template ReinterpretCast<uint8_t>(),
+                          currentOffset);
+                }
             }
             inputQueue.FreeTensor(current);
             currentOffset = nextOffset;
@@ -94,7 +101,11 @@ private:
     static constexpr bool USE_RECT =
         Mode == RooflineMode::RECT_MTE2 ||
         Mode == RooflineMode::RECT_MTE3 ||
-        Mode == RooflineMode::RECT_DUPLEX;
+        Mode == RooflineMode::RECT_DUPLEX ||
+        Mode == RooflineMode::RECT_DUPLEX_INDEPENDENT;
+    static constexpr bool INDEPENDENT_WRITE =
+        Mode == RooflineMode::RECT_DUPLEX_INDEPENDENT ||
+        Mode == RooflineMode::CONTIG_DUPLEX_INDEPENDENT;
 
     __aicore__ inline void IssueRead(uint64_t offset)
     {
@@ -163,4 +174,3 @@ __aicore__ inline void Run(
 }
 
 }  // namespace greater_key10_transport_roofline_probe
-

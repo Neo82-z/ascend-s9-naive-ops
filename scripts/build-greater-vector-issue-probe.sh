@@ -83,6 +83,8 @@ variants=(
   key10_contig_mte3
   key10_rect_duplex
   key10_contig_duplex
+  key10_rect_duplex_independent
+  key10_contig_duplex_independent
   window_quotient40
   window_bidirectional40
   window_round_robin40
