@@ -2726,17 +2726,28 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
         tiling.totalElements == tiling.tileElements &&
         inputBytesAligned && outputBytesAligned;
 
-    // Preserve the established specialization priority before the generic
-    // INNER_RUN plan, except for INT8 layouts where the exact existing
-    // compact-gather plan has already proved legal on a tiling copy.
-    const bool preferInt8Compact =
+    // Evaluate materialized-period on a copy so its metadata is committed
+    // only after route competition.  Aligned INT8 materialization remains
+    // substantially cheaper than compact gather; only the padded executor
+    // may yield when the exact existing compact plan also proves legal.
+    BroadcastTiling materializedTiling = tiling;
+    BroadcastKey materializedKey = BroadcastKey::MATERIALIZED_PERIOD_SELF;
+    const bool hasMaterializedPeriod =
         layout.pattern == BroadcastPattern::INNER_RUN &&
+        ConfigureMaterializedPeriod(
+            target, materializedTiling, layout.dataType, materializedKey);
+    const bool isPaddedMaterialized =
+        materializedKey == BroadcastKey::PADDED_MATERIALIZED_PERIOD_SELF ||
+        materializedKey == BroadcastKey::PADDED_MATERIALIZED_PERIOD_OTHER;
+    const bool preferInt8Compact =
+        hasMaterializedPeriod && isPaddedMaterialized &&
         layout.dataType == ge::DT_INT8 &&
         CanSelectInt8CompactGather(target, tiling);
-    BroadcastKey materializedKey = BroadcastKey::MATERIALIZED_PERIOD_SELF;
-    const bool useMaterializedPeriod = !preferInt8Compact &&
-        layout.pattern == BroadcastPattern::INNER_RUN &&
-        ConfigureMaterializedPeriod(target, tiling, layout.dataType, materializedKey);
+    const bool useMaterializedPeriod =
+        hasMaterializedPeriod && !preferInt8Compact;
+    if (useMaterializedPeriod) {
+        tiling = materializedTiling;
+    }
     BroadcastKey crossScalarPeriodKey = BroadcastKey::CROSS_PERIOD_SELF_SCALAR;
     const bool useCrossScalarPeriod = !useMaterializedPeriod && layout.pattern == BroadcastPattern::INNER_RUN &&
         ConfigureCrossScalarPeriod(target, tiling, layout.dataType, crossScalarPeriodKey);

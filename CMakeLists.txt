@@ -120,7 +120,7 @@ set_property(
 )
 option(
   ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY
-  "Prefer compact-gather over materialized-period when both INT8 plans are legal"
+  "Prefer compact-gather over padded materialized-period when both INT8 plans are legal"
   OFF
 )
 option(
