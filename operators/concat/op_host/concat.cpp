@@ -163,6 +163,24 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
             (tiling.outputPrefixBytes[input + 1] -
                 tiling.outputPrefixBytes[input]) % DMA_ALIGN_BYTES == 0;
     }
+    tiling.inputGroupCount = static_cast<uint32_t>(
+        CeilDiv(inputCount, CONCAT_INPUT_GROUP_SIZE));
+    // Dense TensorLists often contain sub-block slices.  They cannot be
+    // assigned one input per core because adjacent MTE3 read-modify-write
+    // operations would race on the same 32-byte block.  A group boundary is
+    // nevertheless an independent ownership boundary when its output prefix
+    // is block aligned.  Group 32 consecutive inputs, matching the runtime's
+    // natural TensorList batching granularity, and keep every sub-block write
+    // inside one group on the same AIV.
+    bool independentInputGroups = tiling.inputGroupCount > 1U &&
+        (tiling.outerElements == 1U ||
+            tiling.outputRowBytes % DMA_ALIGN_BYTES == 0U);
+    for (uint32_t input = CONCAT_INPUT_GROUP_SIZE;
+         input < inputCount;
+         input += CONCAT_INPUT_GROUP_SIZE) {
+        independentInputGroups = independentInputGroups &&
+            tiling.outputPrefixBytes[input] % DMA_ALIGN_BYTES == 0U;
+    }
     if (independentSegments) {
         if (!CheckedMultiply(
                 tiling.outerElements, inputCount, tiling.taskCount)) {
@@ -170,6 +188,15 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         }
         tiling.taskKind = static_cast<uint32_t>(
             ConcatTaskKind::ALIGNED_INPUT_SEGMENT);
+    } else if (independentInputGroups) {
+        if (!CheckedMultiply(
+                tiling.outerElements,
+                tiling.inputGroupCount,
+                tiling.taskCount)) {
+            return ge::GRAPH_FAILED;
+        }
+        tiling.taskKind = static_cast<uint32_t>(
+            ConcatTaskKind::ALIGNED_INPUT_GROUP);
     } else {
         // Otherwise one core owns complete output rows. Assigning two
         // sub-32B segments in the same GM block to different cores would turn

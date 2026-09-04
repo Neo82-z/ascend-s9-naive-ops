@@ -71,6 +71,9 @@ def run_concat(module) -> int:
         (((2, 3, 5), (2, 3, 7)), 2),
         (((3, 4), (3, 2)), -1),
         (tuple((2, 1) for _ in range(8)), 1),
+        # Runtime-limit dense TensorList. Every 32-input group owns an
+        # independently aligned output interval for all supported dtypes.
+        (tuple((1,) for _ in range(256)), 0),
         # Every segment is at least one 32B GM block even for INT8. Host can
         # safely expose independent (outer,input) tasks.
         (((8, 128), (16, 128)), 0),
