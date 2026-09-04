@@ -31,6 +31,7 @@ def main():
     parser.add_argument("--extension-dir", required=True)
     parser.add_argument("--opapi", required=True)
     parser.add_argument("--dtype", choices=DTYPES, required=True)
+    parser.add_argument("--outer", type=int, default=1)
     parser.add_argument("--axis", type=int, required=True)
     parser.add_argument("--inner", type=int, required=True)
     parser.add_argument("--index-elements", type=int, required=True)
@@ -41,8 +42,9 @@ def main():
     bridge = importlib.import_module("custom_ops_lib")
 
     dtype = DTYPES[args.dtype]
-    self_cpu = values((1, args.axis, args.inner), dtype, 901)
-    source_cpu = values((1, args.index_elements, args.inner), dtype, 902)
+    self_cpu = values((args.outer, args.axis, args.inner), dtype, 901)
+    source_cpu = values(
+        (args.outer, args.index_elements, args.inner), dtype, 902)
     index_cpu = (
         torch.arange(args.index_elements, dtype=torch.int64) * 17 + 3
     ).remainder(args.axis).to(torch.int32)
@@ -60,6 +62,7 @@ def main():
     print(
         "PASS",
         args.dtype,
+        f"outer={args.outer}",
         f"axis={args.axis}",
         f"inner={args.inner}",
         f"Q={args.index_elements}",
