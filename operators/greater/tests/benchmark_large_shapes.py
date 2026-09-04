@@ -756,11 +756,13 @@ def run_case(
     wall_samples_us = None
     task_samples_us = None
     if single_launch_profile:
+        cache_guard = precondition() if precondition else None
         actual_npu, elapsed_us = run_validated_single_launch(
             lambda: custom_ops_lib.custom_op(self_npu, other_npu),
             torch.npu.synchronize,
             validate,
         )
+        del cache_guard
         reported_warmup = 0
         reported_iterations = 1
         profile_scope = "single-launch"
@@ -874,8 +876,15 @@ def main() -> int:
         args.single_launch_profile or args.sample_each_launch
     ):
         raise ValueError("task event sampling is mutually exclusive with other protocols")
-    if args.cache_state != "greater-only" and not args.task_event_samples:
-        raise ValueError("Mul cache preconditioning requires --task-event-samples")
+    if (
+        args.cache_state != "greater-only"
+        and not args.task_event_samples
+        and not args.single_launch_profile
+    ):
+        raise ValueError(
+            "Mul cache preconditioning requires --task-event-samples "
+            "or --single-launch-profile"
+        )
 
     custom_opapi = load_custom_opapi()
     custom_ops_lib = load_case_extension()
