@@ -562,6 +562,8 @@ run_kernel_raw="${controller_root}/greater-from-run.raw"
 run_kernel="${controller_root}/greater-from-run.cpp"
 run_source_audit="${controller_root}/run-source-audit.txt"
 run_kernel_hashes="${controller_root}/kernel-objects.sha256"
+run_extract_dir="${controller_root}/run-extracted"
+run_extract_log="${controller_root}/run-extract.log"
 embedded_kernel='./packages/vendors/customize/op_impl/ai_core/tbe/customize_impl/dynamic/greater.cpp'
 embedded_int32_object='./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_2cec37622a47709f5b48a10a51f94f27.o'
 embedded_fp32_object='./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_56b04f7ea5e989ffce72088a3879e561.o'
@@ -576,15 +578,18 @@ awk '
   "${run_kernel_raw}" > "${run_kernel}"
 
 cmp "${clean_repo}/operators/greater/op_kernel/greater.cpp" "${run_kernel}"
-bash "${ASCEND_S9_EXPERIMENT_RUN_FILE}" --tar xOf "${embedded_int32_object}" \
-  > "${controller_root}/greater-int32-from-run.o"
-bash "${ASCEND_S9_EXPERIMENT_RUN_FILE}" --tar xOf "${embedded_fp32_object}" \
-  > "${controller_root}/greater-fp32-from-run.o"
+mkdir -p "${run_extract_dir}"
+bash "${ASCEND_S9_EXPERIMENT_RUN_FILE}" \
+  --noexec --extract="${run_extract_dir}" > "${run_extract_log}"
+run_int32_object="${run_extract_dir}/${embedded_int32_object#./}"
+run_fp32_object="${run_extract_dir}/${embedded_fp32_object#./}"
+test -s "${run_int32_object}"
+test -s "${run_fp32_object}"
 int32_kernel_sha256="$(
-  sha256sum "${controller_root}/greater-int32-from-run.o" | awk '{print $1}'
+  sha256sum "${run_int32_object}" | awk '{print $1}'
 )"
 fp32_kernel_sha256="$(
-  sha256sum "${controller_root}/greater-fp32-from-run.o" | awk '{print $1}'
+  sha256sum "${run_fp32_object}" | awk '{print $1}'
 )"
 {
   echo "${int32_kernel_sha256}  ${embedded_int32_object}"
@@ -819,6 +824,7 @@ cp \
   "${controller_root}/case-identity.txt" \
   "${run_list}" \
   "${run_source_audit}" \
+  "${run_extract_log}" \
   "${run_kernel_hashes}" \
   "${destination_evidence}/"
 
