@@ -2696,6 +2696,8 @@ public:
     {
         this->tileElements = tiling.tileElements;
         this->compactGatherIndexCount = tiling.gatherIndexCount;
+        this->plannedCompactGroupRows =
+            static_cast<uint32_t>(tiling.repeatElements);
         const ResourcePlan resourcePlan =
             BuildResourcePlan<T, Policy>(tiling);
 
@@ -3164,10 +3166,22 @@ public:
             : 32U;
         const uint32_t alignedGroupRows =
             32U / rowAlignment;
-        const uint32_t compactComputeGroupRows =
+        // Host repeatElements is the exact compact group used to size both
+        // the lookup prefix and the materializer TBuf.  Keep that plan as the
+        // source of truth instead of independently reconstructing a group
+        // from batchRows; allocation and execution must share one contract.
+        const uint32_t plannedGroupRows =
+            plannedCompactGroupRows == 0
+            ? 1U
+            : plannedCompactGroupRows;
+        const uint32_t boundedAlignedRows =
             alignedGroupRows < innerRunMetadata.batchRows
             ? alignedGroupRows
             : innerRunMetadata.batchRows;
+        const uint32_t compactComputeGroupRows =
+            plannedGroupRows < boundedAlignedRows
+            ? plannedGroupRows
+            : boundedAlignedRows;
         const uint32_t patternElements = AlignUp(
             compactComputeGroupRows * rowLength,
             CompactComputeAlignmentElements<T, Policy>());
@@ -5651,6 +5665,7 @@ private:
     uint64_t coreLength = 0;
     uint32_t tileElements = 0;
     uint32_t compactGatherIndexCount = 0;
+    uint32_t plannedCompactGroupRows = 0;
     BroadcastMetadata broadcastMetadata;
     InnerRunMetadata innerRunMetadata;
     MaterializedPeriodMetadata materializedPeriodMetadata;

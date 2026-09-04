@@ -1682,8 +1682,12 @@ bool ConfigureInt8CompactGather(const TargetInfo &target,
 
     const uint32_t runElements = static_cast<uint32_t>(tiling.runElements);
     const uint32_t periodRows = static_cast<uint32_t>(tiling.periodRows);
+    // A compact group boundary must also be a 32-byte boundary in the packed
+    // changing/output tensors.  Unlike row-pitched batching, this group may
+    // not be capped at BATCH_ROWS: run=126 needs 16 rows (2016 bytes), while
+    // a 12-row cap would place the next Vector input at byte 1512.
     const uint32_t computeGroupRows = std::min<uint32_t>(
-        BATCH_ROWS,
+        periodRows,
         DATA_COPY_ALIGN_BYTES / GreatestCommonDivisor(
             runElements, DATA_COPY_ALIGN_BYTES));
     const uint32_t computeAlignment =

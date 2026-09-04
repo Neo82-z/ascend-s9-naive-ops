@@ -502,6 +502,22 @@ LARGE_CASES = (
         (512, 1, 1, 100),
         (torch.bfloat16, torch.int8),
     ),
+    # INT8 compact gather needs a 16-row group here so each 126-byte row group
+    # begins at a 32-byte UB address.  Host allocation and Device execution
+    # must consume the same planned group.  Keep both operand orientations
+    # because they dispatch to independent keys 29 and 21.
+    MatrixCase(
+        "int8-compact-planned-group-reuse-other-run126",
+        (2024, 30, 126),
+        (2024, 1, 126),
+        (torch.int8,),
+    ),
+    MatrixCase(
+        "int8-compact-planned-group-reuse-self-run126",
+        (2024, 1, 126),
+        (2024, 30, 126),
+        (torch.int8,),
+    ),
     MatrixCase(
         "int32-cross-period-resident-reuse-self-multisegment",
         (4, 1, 1, 13000),
