@@ -82,19 +82,22 @@ incorrect for this memory system.
 
 ## Candidate and validation
 
-The retained package commit is `5c3dad3b9b713461c564f3ebe5e1ae5cb4128c1e`.
-It combines the production INT32 changing-input policy with FP32 dense input
-mask 3 and leaves FP32 output normal. The isolated B4 package passed Greater
-459/459 and official Case1 at 4.25 us.
+The superseding gated package commit is
+`8b362a0da1d294c1fc55d9663cc15780ddc0ef81`. It combines the production
+INT32 changing-input policy with FP32 dense input mask 3, applies the mask only
+at or above 1,048,576 elements, and leaves FP32 output normal. The isolated B4
+package passed Greater 459/459 and official Case1 at 3.80 us. Profiling the
+final installed RUN returned 21.98 us for the 655,360-element protected side
+of the gate and 24.94 us for the 1,048,576-element bypass side.
 
 Archive SHA-256:
 
 ```text
-b9480f19821d8e5d12d473bec6993dddcaf27f46d21b0ef8c9ea4028914b53d6
+3b07fb233589243db14a2ef9465e24322094473e1390d951a76cd49a11acf880
 ```
 
 The local submission artifact is under
-`/Users/neo/Downloads/greater-fp32-l2-capacity-5c3dad3-b4/`.
+`/Users/neo/Downloads/greater-fp32-gated-8b362a0-b4/`.
 
 After an OJ report unexpectedly put Case2 back above 400 us, the packaged
 INT32 object was audited directly from the self-extracting RUN. Its SHA-256 was
@@ -102,8 +105,10 @@ INT32 object was audited directly from the self-extracting RUN. Its SHA-256 was
 byte-identical to the previously submitted group-2 package that scored Case2
 at 348.54 us. The two archives also contain identical Host `greater.cpp`
 sources. FP32 specialization therefore did not remove or alter the INT32
-changing-input bypass; a subsequent package must expose per-dtype object hashes
-to make wrong-archive or stale-artifact selection immediately detectable.
+changing-input bypass. The superseding package now extracts the final RUN and
+records per-dtype object hashes. It also refuses to package unless INT32 equals
+the required known-good hash. The final FP32 object hash is
+`5f5420f2b125aed0fb4117bc1074c641e446419f53531f0ff4113b4a623cf4a0`.
 
 OJ determines whether hidden Case5 occupies the same capacity regime. Until
 that result arrives, do not generalize the hint to other dtypes or broadcast
