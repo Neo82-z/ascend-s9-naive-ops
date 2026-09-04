@@ -97,9 +97,10 @@ The fix makes the contract explicit:
 
 1. Host selects `min(periodRows, 32 / gcd(runElements, 32))` for INT8 compact
    groups; it no longer caps the group at 12 rows.
-2. Host serializes that exact group through `tiling.repeatElements`.
-3. Device stores and consumes the serialized group instead of treating its own
-   reconstruction as the source of truth.
+2. Host serializes that exact group through `tiling.repeatElements` and sizes
+   the lookup/materialization resources from it.
+3. Device's existing `32 / gcd(runElements, 32)` derivation therefore consumes
+   the same group without any Device-source change.
 4. A contract test scopes the assertion to `ConfigureInt8CompactGather`, and
    large run-126 correctness cases cover both operand directions.
 

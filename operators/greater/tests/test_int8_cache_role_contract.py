@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class Int8CompactGroupContractTest(unittest.TestCase):
-    def test_compact_gather_consumes_the_host_planned_group(self):
+    def test_compact_gather_host_budget_matches_device_alignment_group(self):
         host = (
             ROOT / "operators/greater/op_host/greater.cpp"
         ).read_text(encoding="utf-8")
@@ -24,11 +24,12 @@ class Int8CompactGroupContractTest(unittest.TestCase):
             int8_compact,
         )
         self.assertIn(
-            "plannedCompactGroupRows == 0",
+            "const uint32_t compactComputeGroupRows =\n"
+            "            alignedGroupRows < innerRunMetadata.batchRows",
             kernel,
         )
         self.assertIn(
-            "plannedGroupRows < boundedAlignedRows",
+            "compactComputeGroupRows * rowLength",
             kernel,
         )
 
