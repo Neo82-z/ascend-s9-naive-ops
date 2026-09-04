@@ -153,6 +153,9 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     tiling.ubBytes = CONCAT_UB_BYTES;
     tiling.copyChunkBytes = CONCAT_COPY_CHUNK_BYTES;
 
+    auto platform = platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
+    const uint32_t cores = std::max<uint32_t>(platform.GetCoreNumAiv(), 1U);
+
     // If every input segment is an integral number of GM blocks, a task may
     // own one (outer row, input) segment independently.  This exposes
     // parallelism for dim=0 and small outer dimensions without introducing
@@ -165,6 +168,9 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     }
     tiling.inputGroupCount = static_cast<uint32_t>(
         CeilDiv(inputCount, CONCAT_INPUT_GROUP_SIZE));
+    uint64_t inputGroupTasks = 0;
+    const bool validInputGroupTasks = CheckedMultiply(
+        tiling.outerElements, tiling.inputGroupCount, inputGroupTasks);
     // Dense TensorLists often contain sub-block slices.  They cannot be
     // assigned one input per core because adjacent MTE3 read-modify-write
     // operations would race on the same 32-byte block.  A group boundary is
@@ -172,9 +178,15 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     // is block aligned.  Group 32 consecutive inputs, matching the runtime's
     // natural TensorList batching granularity, and keep every sub-block write
     // inside one group on the same AIV.
-    bool independentInputGroups = tiling.inputGroupCount > 1U &&
+    bool independentInputGroups = validInputGroupTasks &&
+        tiling.inputGroupCount > 1U &&
         (tiling.outerElements == 1U ||
-            tiling.outputRowBytes % DMA_ALIGN_BYTES == 0U);
+            tiling.outputRowBytes % DMA_ALIGN_BYTES == 0U) &&
+        // Group ownership is useful only while it reduces the maximum
+        // number of serial CopyRows calls issued by one AIV. Once every AIV
+        // already owns a complete output row, splitting rows into groups
+        // adds task/address overhead and may increase cross-core GM pressure.
+        CeilDiv(inputGroupTasks, cores) < tiling.inputGroupCount;
     for (uint32_t input = CONCAT_INPUT_GROUP_SIZE;
          input < inputCount;
          input += CONCAT_INPUT_GROUP_SIZE) {
@@ -189,12 +201,7 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         tiling.taskKind = static_cast<uint32_t>(
             ConcatTaskKind::ALIGNED_INPUT_SEGMENT);
     } else if (independentInputGroups) {
-        if (!CheckedMultiply(
-                tiling.outerElements,
-                tiling.inputGroupCount,
-                tiling.taskCount)) {
-            return ge::GRAPH_FAILED;
-        }
+        tiling.taskCount = inputGroupTasks;
         tiling.taskKind = static_cast<uint32_t>(
             ConcatTaskKind::ALIGNED_INPUT_GROUP);
     } else {
@@ -205,8 +212,6 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         tiling.taskKind = static_cast<uint32_t>(ConcatTaskKind::OUTPUT_ROW);
     }
 
-    auto platform = platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
-    const uint32_t cores = std::max<uint32_t>(platform.GetCoreNumAiv(), 1U);
     uint32_t blockDim = 1;
     if (tiling.taskCount != 0 && tiling.outputRowBytes != 0) {
         const uint64_t tasksPerAlignment =

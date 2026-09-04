@@ -24,6 +24,7 @@ def lower(outer, segment_bytes, cores):
     independent_groups = (
         group_count > 1
         and (outer == 1 or output_row_bytes % 32 == 0)
+        and ceil_div(outer * group_count, cores) < group_count
         and all(
             prefixes[index] % 32 == 0
             for index in range(
@@ -129,6 +130,14 @@ def main():
         (1, (1,) * 256, 40, ALIGNED_INPUT_GROUP),
         (3, (1,) * 256, 40, ALIGNED_INPUT_GROUP),
         (1, (1,) * 129, 40, ALIGNED_INPUT_GROUP),
+        # Group tasks stop being profitable once they no longer reduce the
+        # maximum serial input-copy count per AIV. The threshold depends on
+        # the device's available vector cores.
+        (35, (1,) * 256, 40, ALIGNED_INPUT_GROUP),
+        (40, (1,) * 256, 48, ALIGNED_INPUT_GROUP),
+        (40, (1,) * 256, 40, OUTPUT_ROW),
+        (48, (1,) * 256, 48, OUTPUT_ROW),
+        (64, (1,) * 256, 48, OUTPUT_ROW),
         # Multiple 129-byte rows still share a GM block at row boundaries;
         # preserve whole-row ownership in that case.
         (3, (1,) * 129, 40, OUTPUT_ROW),
