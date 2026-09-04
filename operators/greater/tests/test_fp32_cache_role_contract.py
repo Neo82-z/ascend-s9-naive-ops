@@ -7,6 +7,7 @@ KERNEL = REPO_ROOT / "operators/greater/op_kernel/greater.cpp"
 CMAKE = REPO_ROOT / "CMakeLists.txt"
 KERNEL_CMAKE = REPO_ROOT / "operators/greater/op_kernel/CMakeLists.txt"
 BUILD_SCRIPT = REPO_ROOT / "scripts/build-greater-experiment.sh"
+PACKAGE_SCRIPT = REPO_ROOT / "scripts/package-greater-submission.sh"
 
 
 class Fp32CacheRoleContractTest(unittest.TestCase):
@@ -36,6 +37,15 @@ class Fp32CacheRoleContractTest(unittest.TestCase):
 
         self.assertIn("ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK", script)
         self.assertIn("fp32_dense_l2_bypass_mask=", script)
+
+    def test_submission_package_records_and_forwards_the_mask(self):
+        script = PACKAGE_SCRIPT.read_text()
+
+        self.assertIn("ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK", script)
+        self.assertIn(
+            "fp32_dense_l2_bypass_mask=${submission_fp32_dense_l2_bypass_mask}",
+            script,
+        )
 
 
 if __name__ == "__main__":

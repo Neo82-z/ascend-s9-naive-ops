@@ -30,6 +30,7 @@ submission_key10_arch="${ASCEND_S9_GREATER_KEY10_ARCH:-CURRENT}"
 submission_int32_pipeline_changing_l2_bypass="${ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS:-OFF}"
 submission_int32_cross_outer_output_group="${ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP:-1}"
 submission_fp32_dense_tile="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
+submission_fp32_dense_l2_bypass_mask="${ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK:-0}"
 submission_work_root="${ASCEND_S9_SUBMISSION_WORK_ROOT:-${TMPDIR:-/tmp}}"
 
 # The official runner starts msprof during the package acceptance check.  On
@@ -225,6 +226,10 @@ if [[ "${submission_fp32_dense_tile}" != "4096" && \
   echo "ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS must be 4096 or 8192" >&2
   exit 2
 fi
+if [[ ! "${submission_fp32_dense_l2_bypass_mask}" =~ ^(0|1|2|3)$ ]]; then
+  echo "ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK must be 0, 1, 2, or 3" >&2
+  exit 2
+fi
 if [[ ! "${submission_int32_max_tile_elements}" =~ ^[0-9]+$ || \
       "${submission_int32_max_tile_elements}" -gt 10752 || \
       ( "${submission_int32_max_tile_elements}" -ne 0 && \
@@ -366,6 +371,7 @@ echo "submission_key10_arch=${submission_key10_arch}"
 echo "submission_int32_pipeline_changing_l2_bypass=${submission_int32_pipeline_changing_l2_bypass}"
 echo "submission_int32_cross_outer_output_group=${submission_int32_cross_outer_output_group}"
 echo "submission_fp32_dense_tile=${submission_fp32_dense_tile}"
+echo "submission_fp32_dense_l2_bypass_mask=${submission_fp32_dense_l2_bypass_mask}"
 echo "isolated_worktree=${clean_repo}"
 
 git -C "${repo_root}" worktree add --detach "${clean_repo}" "${resolved_commit}"
@@ -417,6 +423,9 @@ fi
 if [[ "${submission_fp32_dense_tile}" != "4096" ]]; then
   submission_configuration+="-f32tile${submission_fp32_dense_tile}"
 fi
+if [[ "${submission_fp32_dense_l2_bypass_mask}" != "0" ]]; then
+  submission_configuration+="-f32l2mask${submission_fp32_dense_l2_bypass_mask}"
+fi
 
 (
   cd "${clean_repo}"
@@ -434,6 +443,7 @@ fi
   ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS="${submission_int32_pipeline_changing_l2_bypass}" \
   ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP="${submission_int32_cross_outer_output_group}" \
   ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS="${submission_fp32_dense_tile}" \
+  ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK="${submission_fp32_dense_l2_bypass_mask}" \
     ./scripts/build-greater-experiment.sh 0 8 ON ON ON
 ) 2>&1 | tee "${build_log}"
 
@@ -498,6 +508,9 @@ grep -Eq \
 grep -Eq \
   "^ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:[^=]+=${submission_fp32_dense_tile}$" \
   "${cache}"
+grep -Eq \
+  "^ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK:[^=]+=${submission_fp32_dense_l2_bypass_mask}$" \
+  "${cache}"
 grep -Fx "commit=${resolved_commit}" "${build_evidence}/build-identity.txt"
 grep -Fx "configuration=${submission_configuration}" \
   "${build_evidence}/build-identity.txt"
@@ -526,6 +539,8 @@ grep -Fx "int32_pipeline_changing_l2_bypass=${submission_int32_pipeline_changing
 grep -Fx "int32_cross_outer_output_group=${submission_int32_cross_outer_output_group}" \
   "${build_evidence}/build-identity.txt"
 grep -Fx "fp32_dense_tile_elements=${submission_fp32_dense_tile}" \
+  "${build_evidence}/build-identity.txt"
+grep -Fx "fp32_dense_l2_bypass_mask=${submission_fp32_dense_l2_bypass_mask}" \
   "${build_evidence}/build-identity.txt"
 test -s "${build_evidence}/run.sha256"
 test -s "${build_evidence}/source-files.sha256"
@@ -812,6 +827,7 @@ key10_arch=${submission_key10_arch}
 int32_pipeline_changing_l2_bypass=${submission_int32_pipeline_changing_l2_bypass}
 int32_cross_outer_output_group=${submission_int32_cross_outer_output_group}
 fp32_dense_tile_elements=${submission_fp32_dense_tile}
+fp32_dense_l2_bypass_mask=${submission_fp32_dense_l2_bypass_mask}
 correctness=${correctness_summary}
 official_total_us=${official_total_us}
 official_cases=${official_cases_resolved}
