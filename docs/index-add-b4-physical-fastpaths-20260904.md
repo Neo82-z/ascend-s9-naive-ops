@@ -24,6 +24,7 @@ attribution.
 | Executor | Representative B4 Task change | Physical cause |
 | --- | ---: | --- |
 | key3 INT8 vector filter | `530.520 -> 329.420 us` (-37.91%) | Scalar classification window reduced by 55.25% |
+| key3 INT8 small-axis control (`axis=64`) | `468.900 -> 282.780 us` (-39.69%) | destination ownership remains sparse across 40 AIVs |
 | key4 INT32 aligned source | `2036.700 -> 1416.460 us` (-30.45%) | MTE2 window reduced by 48.36%; active bandwidth nearly doubled |
 | key4 FP16 aligned source | `2048.600 -> 1406.760 us` (-31.33%) | same MTE2 signature |
 | key4 INT32 unaligned source | `2837.400 -> 1820.140 us` (-35.85%) | MTE2 saving exceeds the added UB Gather cost |
