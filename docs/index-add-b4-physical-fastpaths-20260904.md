@@ -48,3 +48,9 @@ and compares its embedded kernel source with the public source.
 
 The 512-byte phase-rounding follow-up `9fd5ee8` improved one proxy by only
 2.57% over the packed-source candidate and is intentionally excluded.
+
+A 32 KiB streamed-index chunk (`888edcb`) changed the second key3 INT8 proxy
+from `329.420` to `327.040 us` (`-0.72%`). Halving the chunk count does not
+materially shorten the remaining critical path, so the production planner
+keeps the established 16 KiB chunk rather than spending additional UB on a
+sub-threshold result.
