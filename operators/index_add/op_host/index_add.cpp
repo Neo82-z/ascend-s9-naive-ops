@@ -213,8 +213,14 @@ bool ConfigureFastTiles(
             tiling.indexElements, sizeof(int32_t), indexPayloadBytes)) {
         return false;
     }
+    // INT32 Compare consumes 64 elements (256 bytes) per repeat. Filtered
+    // plans must reserve the complete padded tail in the index queue, not
+    // merely the ordinary 32-byte DMA padding.
+    const uint64_t indexAlignmentBytes = reserveVectorFilter
+        ? 64U * sizeof(int32_t)
+        : UB_ALIGN_BYTES;
     const uint64_t fullIndexBytes = AlignUp(
-        std::max<uint64_t>(indexPayloadBytes, 1U), UB_ALIGN_BYTES);
+        std::max<uint64_t>(indexPayloadBytes, 1U), indexAlignmentBytes);
     const uint64_t indexBytes = std::min<uint64_t>(
         fullIndexBytes, indexTileLimitBytes);
     if (indexBytes > std::numeric_limits<uint32_t>::max()) return false;
