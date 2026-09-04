@@ -269,6 +269,46 @@ CASES = {
             (2024, 30, 64),
             "materialized-period-self(compact-ineligible-boundary)",
         ),
+        # INT8 padding-cost envelope.  All four logical runs are unaligned to
+        # the 256-element Vector repeat, but their materialization inflation
+        # falls from 3.76x to 1.02x.  These cases prevent route priority from
+        # treating every padded materialization as equally expensive.
+        BenchmarkCase(
+            "middle-axis-2024x30x68",
+            (2024, 30, 68),
+            (2024, 1, 68),
+            "int8-route-envelope-other(pad-3.76x)",
+        ),
+        BenchmarkCase(
+            "reverse-middle-axis-2024x30x68",
+            (2024, 1, 68),
+            (2024, 30, 68),
+            "int8-route-envelope-self(pad-3.76x)",
+        ),
+        BenchmarkCase(
+            "middle-axis-2024x30x124",
+            (2024, 30, 124),
+            (2024, 1, 124),
+            "int8-route-envelope-other(pad-2.06x)",
+        ),
+        BenchmarkCase(
+            "reverse-middle-axis-2024x30x124",
+            (2024, 1, 124),
+            (2024, 30, 124),
+            "int8-route-envelope-self(pad-2.06x)",
+        ),
+        BenchmarkCase(
+            "middle-axis-2024x30x250",
+            (2024, 30, 250),
+            (2024, 1, 250),
+            "int8-route-envelope-other(pad-1.02x)",
+        ),
+        BenchmarkCase(
+            "reverse-middle-axis-2024x30x250",
+            (2024, 1, 250),
+            (2024, 30, 250),
+            "int8-route-envelope-self(pad-1.02x)",
+        ),
         BenchmarkCase(
             "scalar-row-middle-2024x30x100",
             (2024, 30, 1),

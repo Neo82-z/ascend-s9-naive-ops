@@ -597,7 +597,9 @@ elif [[ "${profile_suite}" == "narrow-cross-outer-multiperiod" ]]; then
 elif [[ "${profile_suite}" == "int8-route-priority" ]]; then
   # run=64 is a strict negative control: materialized-period is legal while
   # compact gather is not.  run=96 and run=100 cover aligned and padded
-  # repeats where both executors are legal, in both operand orientations.
+  # repeats where both executors are legal.  The remaining logical runs form
+  # a padding-inflation envelope from 3.76x down to 1.02x.  Every point is
+  # mirrored across operand orientation.
   specs=(
     "int8-run64-other-control|middle-axis-aligned-2024x30x64|int8"
     "int8-run64-self-control|reverse-middle-axis-aligned-2024x30x64|int8"
@@ -605,6 +607,12 @@ elif [[ "${profile_suite}" == "int8-route-priority" ]]; then
     "int8-run96-self|reverse-middle-axis-aligned-2024x30x96|int8"
     "int8-run100-other|middle-axis-2024x30x100|int8"
     "int8-run100-self|reverse-middle-axis-2024x30x100|int8"
+    "int8-run68-other|middle-axis-2024x30x68|int8"
+    "int8-run68-self|reverse-middle-axis-2024x30x68|int8"
+    "int8-run124-other|middle-axis-2024x30x124|int8"
+    "int8-run124-self|reverse-middle-axis-2024x30x124|int8"
+    "int8-run250-other|middle-axis-2024x30x250|int8"
+    "int8-run250-self|reverse-middle-axis-2024x30x250|int8"
   )
 elif [[ "${profile_suite}" == "int32-row-batch" ]]; then
   # The first pair remains key 9 in both builds; feature ON changes only the
