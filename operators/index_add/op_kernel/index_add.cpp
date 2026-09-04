@@ -127,7 +127,10 @@ __aicore__ inline uint32_t AlignUpU32(uint32_t value, uint32_t alignment)
     return (value + alignment - 1U) / alignment * alignment;
 }
 
-template <typename T, bool StreamIndex = false>
+template <
+    typename T,
+    bool StreamIndex = false,
+    bool VectorFilter = StreamIndex>
 class KernelIndexAddFast {
 public:
     __aicore__ inline void Init(
@@ -159,7 +162,7 @@ public:
         pipe_.InitBuffer(indexQueue_, 1, tiling_.indexBufferBytes);
         pipe_.InitBuffer(selfQueue_, 1, rowTileBytes);
         pipe_.InitBuffer(sourceQueue_, 1, sourceTileBytes);
-        if constexpr (StreamIndex) {
+        if constexpr (VectorFilter) {
             const uint32_t indexCapacity =
                 tiling_.indexBufferBytes / sizeof(int32_t);
             const uint32_t maskBytes = AlignUpU32(
@@ -253,12 +256,12 @@ private:
             0,
             0,
         };
-        // INT32 Compare consumes one 256-byte repeat (64 values). The
-        // streamed vector-filter path pads the final chunk to that contract;
-        // the resident Scalar path retains the ordinary 32-byte DMA padding.
+        // INT32 Compare consumes one 256-byte repeat (64 values). Vector
+        // filter paths pad the final chunk to that contract; the pure Scalar
+        // resident path retains ordinary 32-byte DMA padding.
         const uint32_t paddedElements = AlignUpU32(
             indexCount,
-            StreamIndex ? 64U : UB_ALIGN_BYTES / sizeof(int32_t));
+            VectorFilter ? 64U : UB_ALIGN_BYTES / sizeof(int32_t));
         const AscendC::DataCopyPadExtParams<int32_t> padParams{
             true,
             0,
@@ -359,6 +362,12 @@ private:
                     AscendC::PipeBarrier<PIPE_ALL>();
                     indexQueue_.FreeTensor(streamedIndex);
                 }
+            } else if constexpr (VectorFilter) {
+                AccumulateFilteredIndexRange(
+                    outer, axisStart, axisCount, innerStart, validInner,
+                    rowPitch, 0, tiling_.indexElements, indexLocal,
+                    outputLocal, int8Accumulator, int8Source,
+                    int8HalfScratch);
             } else {
                 AccumulateIndexRange(
                     outer, axisStart, axisCount, innerStart, validInner,
@@ -1492,15 +1501,23 @@ extern "C" __global__ __aicore__ void index_add(
             op.Process();
         }
     } else if (TILING_KEY_IS(3)) {
-        device::KernelIndexAddFast<DTYPE_SELF, true> op;
+        device::KernelIndexAddFast<DTYPE_SELF, true, true> op;
         op.Init(self, index, source, output, tilingData);
         for (uint32_t repeat = 0;
              repeat < device::RouteRepeats<3>();
              ++repeat) {
             op.Process();
         }
+    } else if (TILING_KEY_IS(5)) {
+        device::KernelIndexAddFast<DTYPE_SELF, false, true> op;
+        op.Init(self, index, source, output, tilingData);
+        for (uint32_t repeat = 0;
+             repeat < device::RouteRepeats<5>();
+             ++repeat) {
+            op.Process();
+        }
     } else if (TILING_KEY_IS(1)) {
-        device::KernelIndexAddFast<DTYPE_SELF> op;
+        device::KernelIndexAddFast<DTYPE_SELF, false, false> op;
         op.Init(self, index, source, output, tilingData);
         for (uint32_t repeat = 0;
              repeat < device::RouteRepeats<1>();

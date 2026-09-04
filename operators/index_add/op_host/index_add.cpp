@@ -385,6 +385,7 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     // executor whose collision cost is strongly workload- and stepping-
     // dependent.
     IndexAddTiling residentTiling = tiling;
+    IndexAddTiling filteredResidentTiling = tiling;
     IndexAddTiling streamedTiling = tiling;
     IndexAddTiling sourceOrderTiling = tiling;
     const bool residentFastPath = ConfigureFastTiles(
@@ -394,6 +395,15 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         std::numeric_limits<uint64_t>::max(),
         false,
         residentTiling);
+    const bool filteredResidentFastPath =
+        tiling.indexElements >= 1024U &&
+        ConfigureFastTiles(
+            ubBytes,
+            cores,
+            typeBytes,
+            std::numeric_limits<uint64_t>::max(),
+            true,
+            filteredResidentTiling);
     const bool streamedFastPath =
         tiling.indexElements * sizeof(int32_t) > STREAM_INDEX_TILE_BYTES &&
         ConfigureFastTiles(
@@ -411,11 +421,26 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         (!residentFastPath ||
          streamedTiling.tileAxisElements > residentTiling.tileAxisElements ||
          streamedTiling.tileInnerElements > residentTiling.tileInnerElements);
+    // A resident index still pays one Scalar classification pass per owned
+    // destination range. Use the same packed Vector predicate as key3 when
+    // ownership is sparse and its extra scratch does not shrink either
+    // physical tile by more than half. Dense ownership retains key1.
+    const bool useResidentFilter =
+        !useStreamedIndex &&
+        residentFastPath &&
+        filteredResidentFastPath &&
+        filteredResidentTiling.taskRows * 4U <= tiling.axisElements &&
+        filteredResidentTiling.tileAxisElements * 2U >=
+            residentTiling.tileAxisElements &&
+        filteredResidentTiling.tileInnerElements ==
+            residentTiling.tileInnerElements;
     const bool useFastPath = useStreamedIndex
         ? streamedFastPath
-        : residentFastPath;
+        : (useResidentFilter ? filteredResidentFastPath : residentFastPath);
     if (useFastPath) {
-        tiling = useStreamedIndex ? streamedTiling : residentTiling;
+        tiling = useStreamedIndex
+            ? streamedTiling
+            : (useResidentFilter ? filteredResidentTiling : residentTiling);
     }
     // Source-order ownership removes the destinationTiles * indexElements
     // complexity without atomics: each task owns a disjoint inner stripe and
@@ -472,7 +497,9 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     context->SetTilingKey(
         useSourceOwned ? 2 :
         (useSourceOrder ? 4 :
-         (useFastPath ? (useStreamedIndex ? 3 : 1) : 0)));
+         (useFastPath
+            ? (useStreamedIndex ? 3 : (useResidentFilter ? 5 : 1))
+            : 0)));
     context->GetWorkspaceSizes(1)[0] = useSourceOwned
         ? static_cast<size_t>(cores) * 32U
         : 0U;
