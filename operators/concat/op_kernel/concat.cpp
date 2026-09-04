@@ -14,6 +14,7 @@ public:
         pipe_.InitBuffer(inputQueue_, 1, tiling_.ubBytes);
     }
 
+    template <bool InputGroups>
     __aicore__ inline void Process()
     {
         const uint64_t block = AscendC::GetBlockIdx();
@@ -21,14 +22,15 @@ public:
         const uint64_t end = Min(start + tiling_.blockTasks, tiling_.taskCount);
         if (start >= end) return;
 
-        if (tiling_.taskKind == static_cast<uint32_t>(
-                ConcatTaskKind::ALIGNED_INPUT_SEGMENT)) {
-            ProcessAlignedSegments(start, end);
-        } else if (tiling_.taskKind == static_cast<uint32_t>(
-                       ConcatTaskKind::ALIGNED_INPUT_GROUP)) {
+        if constexpr (InputGroups) {
             ProcessInputGroups(start, end);
         } else {
-            ProcessOutputRows(start, end);
+            if (tiling_.taskKind == static_cast<uint32_t>(
+                    ConcatTaskKind::ALIGNED_INPUT_SEGMENT)) {
+                ProcessAlignedSegments(start, end);
+            } else {
+                ProcessOutputRows(start, end);
+            }
         }
     }
 
@@ -239,5 +241,9 @@ extern "C" __global__ __aicore__ void concat(
     GET_TILING_DATA(tilingData, tiling);
     device::KernelConcat op;
     op.Init(inputs, output, tilingData);
-    op.Process();
+    if (TILING_KEY_IS(1)) {
+        op.Process<true>();
+    } else if (TILING_KEY_IS(0)) {
+        op.Process<false>();
+    }
 }

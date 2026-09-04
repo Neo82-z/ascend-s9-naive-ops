@@ -234,7 +234,11 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     }
     *context->GetTilingData<ConcatTiling>() = tiling;
     context->SetBlockDim(blockDim);
-    context->SetTilingKey(0);
+    context->SetTilingKey(
+        tiling.taskKind == static_cast<uint32_t>(
+            ConcatTaskKind::ALIGNED_INPUT_GROUP)
+        ? 1
+        : 0);
     context->GetWorkspaceSizes(1)[0] = 0;
     return ge::GRAPH_SUCCESS;
 }
