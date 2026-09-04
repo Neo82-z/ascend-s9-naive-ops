@@ -611,6 +611,8 @@ elif [[ "${profile_suite}" == "int8-route-priority" ]]; then
     "int8-run68-self|reverse-middle-axis-2024x30x68|int8"
     "int8-run124-other|middle-axis-2024x30x124|int8"
     "int8-run124-self|reverse-middle-axis-2024x30x124|int8"
+    "int8-run126-other|middle-axis-2024x30x126|int8"
+    "int8-run252-other|middle-axis-2024x30x252|int8"
     "int8-run250-other|middle-axis-2024x30x250|int8"
     "int8-run250-self|reverse-middle-axis-2024x30x250|int8"
   )

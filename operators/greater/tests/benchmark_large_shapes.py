@@ -298,6 +298,18 @@ CASES = {
             "int8-route-envelope-self(pad-2.06x)",
         ),
         BenchmarkCase(
+            "middle-axis-2024x30x126",
+            (2024, 30, 126),
+            (2024, 1, 126),
+            "int8-compact-group-boundary-other(group-12)",
+        ),
+        BenchmarkCase(
+            "middle-axis-2024x30x252",
+            (2024, 30, 252),
+            (2024, 1, 252),
+            "int8-compact-group-boundary-other(group-8)",
+        ),
+        BenchmarkCase(
             "middle-axis-2024x30x250",
             (2024, 30, 250),
             (2024, 1, 250),
