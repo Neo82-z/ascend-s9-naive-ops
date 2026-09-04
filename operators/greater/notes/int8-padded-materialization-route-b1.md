@@ -112,6 +112,8 @@ run250 all reported accuracy pass.
 - server branch: `codex/greater-case4-memory-role-b1`
 - final server commit: `5b000efc02e2b25554c67962c6e16186c50fc20b`
 - corresponding local code commit before this note: `4b4b287`
+- clean production-port branch: `codex/greater-case4-int8-compact-priority`,
+  based directly on production commit `24f50d6`
 - final B build:
   `case4-int8-aligned-group-final-b-20260904T150959Z-p135732`
 - final installed-tree fingerprint:
@@ -134,8 +136,11 @@ operand directions are supported by semantic reuse side. Aligned and ineligible
 shapes retain their previous routes.
 
 This B1 result is a strong Case4 candidate, not yet an OJ attribution claim.
-The next expensive step is a B4 build/correctness run followed by one package
-with the option enabled. If hidden Case4 consumes the padded INT8
+The clean production-port branch has passed its local contract, Python syntax
+and shell syntax checks, but must be rebuilt on device because its reduced
+compile-option surface intentionally differs from the larger experiment
+branch. The next expensive step is a B4 build/correctness run followed by one
+package with the option enabled. If hidden Case4 consumes the padded INT8
 materialized-period family, the expected improvement is structural; if OJ does
 not move, the result remains a valid general schedule improvement outside the
 hidden Case4 geometry.
