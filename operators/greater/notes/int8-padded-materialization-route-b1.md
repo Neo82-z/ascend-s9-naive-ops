@@ -148,3 +148,41 @@ If hidden Case4 consumes the padded INT8
 materialized-period family, the expected improvement is structural; if OJ does
 not move, the result remains a valid general schedule improvement outside the
 hidden Case4 geometry.
+
+## B4 production package validation
+
+The candidate was rebuilt from a clean worktree on an Ascend 910B4 with
+CANN/OPS 8.5.0. The final package commit is
+`8f9b60d5da4f71e4c15248b1489824312aeb3af5`; this commit also makes
+`int8_compact_priority=ON` part of the audited package identity rather than an
+implicit build setting.
+
+The B4 route fingerprint preserves the intended boundary:
+
+| Row length / direction | Selected key | Task (us) |
+| --- | ---: | ---: |
+| 96 / reuse OTHER | 15 | 35.98 |
+| 96 / reuse SELF | 14 | 35.50 |
+| 100 / reuse OTHER | 29 | 35.62 |
+| 100 / reuse SELF | 21 | 34.92 |
+| 250 / reuse OTHER | 29 | 46.88 |
+| 250 / reuse SELF | 21 | 47.72 |
+
+Thus aligned `R=96` remains on the established materialized route, while the
+non-aligned `R=100/250` shapes select compact gather in both operand
+directions. Every fingerprint run passed accuracy.
+
+The isolated submission pipeline then passed the expanded Greater correctness
+matrix 461/461 and official public Case1 at 3.78 us. Package identity:
+
+- configuration:
+  `core0-mte3r8-db1-mp1-cp1-i32rb1-i32maxeq1-i32ubflat1-i32tile10752-i32pipel2bypass-f32l2b3-i8compact1`
+- archive: `greater-20260904T160053Z-8f9b60d5da4f.zip`
+- archive SHA-256:
+  `5fa1d58881951dbab647e1dd6a6d1bf295c8d66d2e60a3a29a9f686ae3b17e92`
+- RUN SHA-256:
+  `284c63477300358538a6ba2cca6b73d35f79eb360ac8ebe0dd6f72d9b88ce5f7`
+
+The package keeps the established memory-role policies: INT32 changing-stream
+L2 bypass is enabled, the FP32 dense bypass mask is 3, and INT8 receives no new
+cache bypass. The INT8 experiment changes legal route priority only.
