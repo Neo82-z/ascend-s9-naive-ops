@@ -5,7 +5,8 @@
 An earlier OJ route probe that repeated physical key1 approximately tripled
 both large IndexAdd cases. Later vector-mask work optimized only streamed
 physical key3. Commit `3d5924b` closes that gap by introducing key5 for the
-resident-index counterpart.
+resident-index counterpart.  The final package is based on `a57d7ee`, which
+adds the non-64-multiple Compare-tail safety fixes to that implementation.
 
 Key5 is selected only when:
 
@@ -45,9 +46,15 @@ the eliminated Scalar index classification, as intended.
 - CANN 8.5.0 / GCC 10.3 build passed.
 - Repository device matrix: 30/30 passed.
 - Large repeated-index INT8 and FP16 checks passed against CPU `index_add`.
-- Package: `index-add-key5-resident-vector-filter-3d5924b-b4.zip`.
+- Non-repeat-aligned resident-index checks passed for INT8 `Q=1025` and FP16
+  `Q=4095` on 910B4.
+- `5463643` reserves the complete 64-element Compare tail in UB.  `a57d7ee`
+  separately limits `DataCopyPad` to the final 32-byte DMA block; asking MTE2
+  to append the full 63-INT32 tail for `Q=1025` was reproduced as an illegal
+  MTE configuration and is not present in the final package.
+- Package: `index-add-key5-resident-vector-filter-a57d7ee-b4.zip`.
 - SHA-256:
-  `d0a5186b1b07bcaad572c8f02ac39e2a7334b0bd3ef5aefdc70e4f9a1af1c642`.
+  `0c3e51b88ef17e09d3d9189d6d1bac8d2dddb82a27aa4f8e3f97a00341ed25be`.
 
 The package also contains the already B4-validated key3 vector filter and key4
 packed-source fast path inherited from its parent. Use
