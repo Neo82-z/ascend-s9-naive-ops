@@ -28,6 +28,12 @@ class Fp32CacheRoleContractTest(unittest.TestCase):
         self.assertIn("Policy::METADATA == MetadataKind::BASIC", kernel)
         self.assertIn("Policy::MAINLOOP == MainloopKind::DENSE_TILES", kernel)
         self.assertIn("Policy::LOADER == LoaderKind::CONTIGUOUS", kernel)
+        self.assertIn(
+            "FP32_DENSE_L2_BYPASS_MIN_ELEMENTS = 1048576ULL", kernel
+        )
+        self.assertIn(
+            "tiling.totalElements >= FP32_DENSE_L2_BYPASS_MIN_ELEMENTS", kernel
+        )
         self.assertIn("FP32_DENSE_L2_BYPASS_MASK & 1U", kernel)
         self.assertIn("FP32_DENSE_L2_BYPASS_MASK & 2U", kernel)
         self.assertNotIn("outputTransport.SetL2CacheHint", kernel)
@@ -46,6 +52,16 @@ class Fp32CacheRoleContractTest(unittest.TestCase):
             "fp32_dense_l2_bypass_mask=${submission_fp32_dense_l2_bypass_mask}",
             script,
         )
+
+    def test_submission_audits_dtype_objects_from_the_embedded_run(self):
+        script = PACKAGE_SCRIPT.read_text()
+
+        self.assertIn("Greater_2cec37622a47709f5b48a10a51f94f27.o", script)
+        self.assertIn("Greater_56b04f7ea5e989ffce72088a3879e561.o", script)
+        self.assertIn("kernel-objects.sha256", script)
+        self.assertIn("ASCEND_S9_EXPECTED_GREATER_INT32_KERNEL_SHA256", script)
+        self.assertIn("int32_kernel_object_sha256=", script)
+        self.assertIn("fp32_kernel_object_sha256=", script)
 
 
 if __name__ == "__main__":

@@ -56,6 +56,10 @@ constexpr uint32_t INT32_CROSS_OUTER_OUTPUT_GROUP =
     CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP;
 constexpr uint32_t FP32_DENSE_L2_BYPASS_MASK =
     CONFIG_FP32_DENSE_L2_BYPASS_MASK;
+// B4 Mul -> Greater crossover: 655,360 FP32 elements regress with bypass,
+// while 1,048,576 and every larger measured key0 stream improve sharply.
+// Keep the decision in Init so the dense hot loop has no size branch.
+constexpr uint64_t FP32_DENSE_L2_BYPASS_MIN_ELEMENTS = 1048576ULL;
 static_assert(
     CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS == 0 ||
     CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS == 1,
@@ -2734,13 +2738,15 @@ public:
             Policy::METADATA == MetadataKind::BASIC &&
             Policy::MAINLOOP == MainloopKind::DENSE_TILES &&
             Policy::LOADER == LoaderKind::CONTIGUOUS) {
-            if constexpr ((FP32_DENSE_L2_BYPASS_MASK & 1U) != 0U) {
-                inputTransport.template SetL2CacheHint<OperandSide::SELF>(
-                    AscendC::CacheMode::CACHE_MODE_DISABLE);
-            }
-            if constexpr ((FP32_DENSE_L2_BYPASS_MASK & 2U) != 0U) {
-                inputTransport.template SetL2CacheHint<OperandSide::OTHER>(
-                    AscendC::CacheMode::CACHE_MODE_DISABLE);
+            if (tiling.totalElements >= FP32_DENSE_L2_BYPASS_MIN_ELEMENTS) {
+                if constexpr ((FP32_DENSE_L2_BYPASS_MASK & 1U) != 0U) {
+                    inputTransport.template SetL2CacheHint<OperandSide::SELF>(
+                        AscendC::CacheMode::CACHE_MODE_DISABLE);
+                }
+                if constexpr ((FP32_DENSE_L2_BYPASS_MASK & 2U) != 0U) {
+                    inputTransport.template SetL2CacheHint<OperandSide::OTHER>(
+                        AscendC::CacheMode::CACHE_MODE_DISABLE);
+                }
             }
         }
         if constexpr (

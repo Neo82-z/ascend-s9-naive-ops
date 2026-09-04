@@ -42,9 +42,23 @@ data and makes a durable previous-Greater residency assumption invalid on the
 96 MiB B4. The successful policy prevents the *current* Greater launch from
 allocating its two one-consumer input streams into that contested cache path.
 
-The same 54 MiB total-input proxy remained essentially neutral, so the evidence
-supports a capacity/role decision rather than unconditional claims about all
-FP32 reads.
+The earlier 54 MiB total-input result was neutral under Greater-only replay.
+That did not model the official runner. Repeating the size sweep with a real
+Mul before every Greater launch found a sharp stream-length crossover:
+
+| Output elements | Greater footprint | NORMAL (us) | both inputs DISABLE (us) | Delta |
+| ---: | ---: | ---: | ---: | ---: |
+| 655,360 | about 5.6 MiB | 24.48 | 26.82 | +9.6% |
+| 1,048,576 | 9 MiB | 33.08 | 22.80 | -31.1% |
+| 2,097,152 | 18 MiB | 48.20 | 36.18 | -24.9% |
+| 4,194,304 | 36 MiB | 96.58 | 67.78 | -29.8% |
+| 6,072,001 | about 52 MiB | 126.22 | 92.98 | -26.3% |
+| 16,777,216 | 144 MiB | 295.28 | 217.70 | -26.3% |
+
+The retained production policy therefore gates both-input bypass at
+1,048,576 output elements. The comparison runs once in `Init`; no size branch
+is added to the dense main loop. This is a measured stream-length threshold,
+not an estimate of B4 L2 capacity.
 
 ## Rejected compositions
 
@@ -81,6 +95,15 @@ b9480f19821d8e5d12d473bec6993dddcaf27f46d21b0ef8c9ea4028914b53d6
 
 The local submission artifact is under
 `/Users/neo/Downloads/greater-fp32-l2-capacity-5c3dad3-b4/`.
+
+After an OJ report unexpectedly put Case2 back above 400 us, the packaged
+INT32 object was audited directly from the self-extracting RUN. Its SHA-256 was
+`8b23bcddf5dc585b10c503a58db7b6199efc34fcb824ebb3488c85ff7acc4eea`,
+byte-identical to the previously submitted group-2 package that scored Case2
+at 348.54 us. The two archives also contain identical Host `greater.cpp`
+sources. FP32 specialization therefore did not remove or alter the INT32
+changing-input bypass; a subsequent package must expose per-dtype object hashes
+to make wrong-archive or stale-artifact selection immediately detectable.
 
 OJ determines whether hidden Case5 occupies the same capacity regime. Until
 that result arrives, do not generalize the hint to other dtypes or broadcast

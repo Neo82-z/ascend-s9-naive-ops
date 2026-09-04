@@ -97,6 +97,24 @@ CASES = {
             "fp32-contiguous-key0-40core-large-control",
         ),
         BenchmarkCase(
+            "fp32-dense-key0-256tiles",
+            (256, 4096),
+            (256, 4096),
+            "fp32-contiguous-key0-9mib-working-set-control",
+        ),
+        BenchmarkCase(
+            "fp32-dense-key0-512tiles",
+            (512, 4096),
+            (512, 4096),
+            "fp32-contiguous-key0-18mib-working-set-control",
+        ),
+        BenchmarkCase(
+            "fp32-dense-key0-1024tiles",
+            (1024, 4096),
+            (1024, 4096),
+            "fp32-contiguous-key0-36mib-working-set-control",
+        ),
+        BenchmarkCase(
             "fp32-dense-key0-large-tail",
             (6072001,),
             (6072001,),

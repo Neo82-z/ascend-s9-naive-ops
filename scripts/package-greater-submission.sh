@@ -31,6 +31,7 @@ submission_int32_pipeline_changing_l2_bypass="${ASCEND_S9_GREATER_INT32_PIPELINE
 submission_int32_cross_outer_output_group="${ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP:-1}"
 submission_fp32_dense_tile="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
 submission_fp32_dense_l2_bypass_mask="${ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK:-0}"
+expected_int32_kernel_sha256="${ASCEND_S9_EXPECTED_GREATER_INT32_KERNEL_SHA256:-}"
 submission_work_root="${ASCEND_S9_SUBMISSION_WORK_ROOT:-${TMPDIR:-/tmp}}"
 
 # The official runner starts msprof during the package acceptance check.  On
@@ -560,7 +561,10 @@ run_list="${controller_root}/run-list.txt"
 run_kernel_raw="${controller_root}/greater-from-run.raw"
 run_kernel="${controller_root}/greater-from-run.cpp"
 run_source_audit="${controller_root}/run-source-audit.txt"
+run_kernel_hashes="${controller_root}/kernel-objects.sha256"
 embedded_kernel='./packages/vendors/customize/op_impl/ai_core/tbe/customize_impl/dynamic/greater.cpp'
+embedded_int32_object='./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_2cec37622a47709f5b48a10a51f94f27.o'
+embedded_fp32_object='./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_56b04f7ea5e989ffce72088a3879e561.o'
 
 bash "${ASCEND_S9_EXPERIMENT_RUN_FILE}" --list > "${run_list}"
 bash "${ASCEND_S9_EXPERIMENT_RUN_FILE}" --tar xOf "${embedded_kernel}" \
@@ -572,6 +576,27 @@ awk '
   "${run_kernel_raw}" > "${run_kernel}"
 
 cmp "${clean_repo}/operators/greater/op_kernel/greater.cpp" "${run_kernel}"
+bash "${ASCEND_S9_EXPERIMENT_RUN_FILE}" --tar xOf "${embedded_int32_object}" \
+  > "${controller_root}/greater-int32-from-run.o"
+bash "${ASCEND_S9_EXPERIMENT_RUN_FILE}" --tar xOf "${embedded_fp32_object}" \
+  > "${controller_root}/greater-fp32-from-run.o"
+int32_kernel_sha256="$(
+  sha256sum "${controller_root}/greater-int32-from-run.o" | awk '{print $1}'
+)"
+fp32_kernel_sha256="$(
+  sha256sum "${controller_root}/greater-fp32-from-run.o" | awk '{print $1}'
+)"
+{
+  echo "${int32_kernel_sha256}  ${embedded_int32_object}"
+  echo "${fp32_kernel_sha256}  ${embedded_fp32_object}"
+} > "${run_kernel_hashes}"
+if [[ -n "${expected_int32_kernel_sha256}" && \
+      "${int32_kernel_sha256}" != "${expected_int32_kernel_sha256}" ]]; then
+  echo "packaged INT32 kernel does not match the required known-good object" >&2
+  echo "expected=${expected_int32_kernel_sha256}" >&2
+  echo "actual=${int32_kernel_sha256}" >&2
+  exit 1
+fi
 grep -q 'batchRows' "${run_kernel}"
 grep -q 'CanUseBatchedMte3FastPath' "${run_kernel}"
 if grep -Eq \
@@ -794,6 +819,7 @@ cp \
   "${controller_root}/case-identity.txt" \
   "${run_list}" \
   "${run_source_audit}" \
+  "${run_kernel_hashes}" \
   "${destination_evidence}/"
 
 if grep -ER --include='environment.txt' \
@@ -828,6 +854,8 @@ int32_pipeline_changing_l2_bypass=${submission_int32_pipeline_changing_l2_bypass
 int32_cross_outer_output_group=${submission_int32_cross_outer_output_group}
 fp32_dense_tile_elements=${submission_fp32_dense_tile}
 fp32_dense_l2_bypass_mask=${submission_fp32_dense_l2_bypass_mask}
+int32_kernel_object_sha256=${int32_kernel_sha256}
+fp32_kernel_object_sha256=${fp32_kernel_sha256}
 correctness=${correctness_summary}
 official_total_us=${official_total_us}
 official_cases=${official_cases_resolved}
