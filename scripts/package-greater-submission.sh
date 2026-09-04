@@ -31,6 +31,7 @@ submission_int32_pipeline_changing_l2_bypass="${ASCEND_S9_GREATER_INT32_PIPELINE
 submission_int32_cross_outer_output_group="${ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP:-1}"
 submission_fp32_dense_tile="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
 submission_fp32_dense_l2_bypass_mask="${ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK:-0}"
+submission_int8_compact_priority="${ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY:-OFF}"
 expected_int32_kernel_sha256="${ASCEND_S9_EXPECTED_GREATER_INT32_KERNEL_SHA256:-}"
 submission_work_root="${ASCEND_S9_SUBMISSION_WORK_ROOT:-${TMPDIR:-/tmp}}"
 
@@ -92,6 +93,9 @@ Options:
   --int32-cross-outer-output-group N
                      group 1, 2, or 4 outer rows in the bounded key27/key28
                      output-local schedule (default: 1)
+  --int8-compact-priority
+                     let padded INT8 materialized-period plans yield to an
+                     already-legal compact-gather plan
   --keep-worktree    preserve the isolated worktree after success
   -h, --help         show this help
 EOF
@@ -146,6 +150,10 @@ while [[ $# -gt 0 ]]; do
     --int32-cross-outer-output-group)
       submission_int32_cross_outer_output_group="${2:-}"
       shift 2
+      ;;
+    --int8-compact-priority)
+      submission_int8_compact_priority=ON
+      shift
       ;;
     --keep-worktree)
       keep_worktree=1
@@ -229,6 +237,11 @@ if [[ "${submission_fp32_dense_tile}" != "4096" && \
 fi
 if [[ ! "${submission_fp32_dense_l2_bypass_mask}" =~ ^(0|1|2|3)$ ]]; then
   echo "ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK must be 0, 1, 2, or 3" >&2
+  exit 2
+fi
+if [[ "${submission_int8_compact_priority}" != "ON" && \
+      "${submission_int8_compact_priority}" != "OFF" ]]; then
+  echo "ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY must be ON or OFF" >&2
   exit 2
 fi
 if [[ ! "${submission_int32_max_tile_elements}" =~ ^[0-9]+$ || \
@@ -373,6 +386,7 @@ echo "submission_int32_pipeline_changing_l2_bypass=${submission_int32_pipeline_c
 echo "submission_int32_cross_outer_output_group=${submission_int32_cross_outer_output_group}"
 echo "submission_fp32_dense_tile=${submission_fp32_dense_tile}"
 echo "submission_fp32_dense_l2_bypass_mask=${submission_fp32_dense_l2_bypass_mask}"
+echo "submission_int8_compact_priority=${submission_int8_compact_priority}"
 echo "isolated_worktree=${clean_repo}"
 
 git -C "${repo_root}" worktree add --detach "${clean_repo}" "${resolved_commit}"
@@ -427,6 +441,9 @@ fi
 if [[ "${submission_fp32_dense_l2_bypass_mask}" != "0" ]]; then
   submission_configuration+="-f32l2b${submission_fp32_dense_l2_bypass_mask}"
 fi
+if [[ "${submission_int8_compact_priority}" == "ON" ]]; then
+  submission_configuration+="-i8compact1"
+fi
 
 (
   cd "${clean_repo}"
@@ -445,6 +462,7 @@ fi
   ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP="${submission_int32_cross_outer_output_group}" \
   ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS="${submission_fp32_dense_tile}" \
   ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK="${submission_fp32_dense_l2_bypass_mask}" \
+  ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY="${submission_int8_compact_priority}" \
     ./scripts/build-greater-experiment.sh 0 8 ON ON ON
 ) 2>&1 | tee "${build_log}"
 
@@ -512,6 +530,9 @@ grep -Eq \
 grep -Eq \
   "^ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK:[^=]+=${submission_fp32_dense_l2_bypass_mask}$" \
   "${cache}"
+grep -Eq \
+  "^ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY:[^=]+=${submission_int8_compact_priority}$" \
+  "${cache}"
 grep -Fx "commit=${resolved_commit}" "${build_evidence}/build-identity.txt"
 grep -Fx "configuration=${submission_configuration}" \
   "${build_evidence}/build-identity.txt"
@@ -542,6 +563,8 @@ grep -Fx "int32_cross_outer_output_group=${submission_int32_cross_outer_output_g
 grep -Fx "fp32_dense_tile_elements=${submission_fp32_dense_tile}" \
   "${build_evidence}/build-identity.txt"
 grep -Fx "fp32_dense_l2_bypass_mask=${submission_fp32_dense_l2_bypass_mask}" \
+  "${build_evidence}/build-identity.txt"
+grep -Fx "int8_compact_priority=${submission_int8_compact_priority}" \
   "${build_evidence}/build-identity.txt"
 test -s "${build_evidence}/run.sha256"
 test -s "${build_evidence}/source-files.sha256"
@@ -860,6 +883,7 @@ int32_pipeline_changing_l2_bypass=${submission_int32_pipeline_changing_l2_bypass
 int32_cross_outer_output_group=${submission_int32_cross_outer_output_group}
 fp32_dense_tile_elements=${submission_fp32_dense_tile}
 fp32_dense_l2_bypass_mask=${submission_fp32_dense_l2_bypass_mask}
+int8_compact_priority=${submission_int8_compact_priority}
 int32_kernel_object_sha256=${int32_kernel_sha256}
 fp32_kernel_object_sha256=${fp32_kernel_sha256}
 correctness=${correctness_summary}

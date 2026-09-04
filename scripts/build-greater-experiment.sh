@@ -319,6 +319,9 @@ fi
 if [[ "${fp32_dense_l2_bypass_mask}" != "0" ]]; then
   config_label+="-f32l2b${fp32_dense_l2_bypass_mask}"
 fi
+if [[ "${int8_compact_priority}" == "ON" ]]; then
+  config_label+="-i8compact1"
+fi
 experiment_base="${ASCEND_S9_EXPERIMENT_LABEL:-${config_label}}"
 if [[ ! "${experiment_base}" =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "ASCEND_S9_EXPERIMENT_LABEL contains unsafe path characters" >&2
@@ -531,6 +534,7 @@ fi
   echo "int32_cross_outer_output_group=${int32_cross_outer_output_group}"
   echo "fp32_dense_tile_elements=${fp32_dense_tile_elements}"
   echo "fp32_dense_l2_bypass_mask=${fp32_dense_l2_bypass_mask}"
+  echo "int8_compact_priority=${int8_compact_priority}"
   echo "materialized_period=${materialized_period}"
   echo "cross_scalar_period=${cross_scalar_period}"
   echo "save_kernel_temps=${save_kernel_temps}"
