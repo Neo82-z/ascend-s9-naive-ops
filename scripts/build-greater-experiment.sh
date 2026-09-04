@@ -28,6 +28,7 @@ int32_pipeline_contiguous_changing="${ASCEND_S9_GREATER_INT32_PIPELINE_CONTIGUOU
 int32_cross_outer_output_group="${ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP:-1}"
 fp32_dense_tile_elements="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
 fp32_dense_l2_bypass_mask="${ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK:-0}"
+int8_compact_priority="${ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY:-OFF}"
 save_kernel_temps="${ASCEND_S9_SAVE_KERNEL_TEMPS:-ON}"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
@@ -184,6 +185,11 @@ if [[ "${fp32_dense_tile_elements}" != "4096" && \
 fi
 if [[ ! "${fp32_dense_l2_bypass_mask}" =~ ^(0|1|2|3)$ ]]; then
   echo "ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK must be 0, 1, 2, or 3" >&2
+  exit 2
+fi
+if [[ "${int8_compact_priority}" != "ON" && \
+      "${int8_compact_priority}" != "OFF" ]]; then
+  echo "ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY must be ON or OFF" >&2
   exit 2
 fi
 if [[ "${int32_max_tile_elements}" -gt 10752 || \
@@ -378,6 +384,7 @@ fi
   echo "  -DASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP=${int32_cross_outer_output_group}"
   echo "  -DASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS=${fp32_dense_tile_elements}"
   echo "  -DASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK=${fp32_dense_l2_bypass_mask}"
+  echo "  -DASCEND_S9_GREATER_INT8_COMPACT_PRIORITY=${int8_compact_priority}"
   echo "  -DASCEND_S9_GREATER_MATERIALIZED_PERIOD=${materialized_period}"
   echo "  -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD=${cross_scalar_period}"
   echo "  -DASCEND_S9_SAVE_KERNEL_TEMPS=${save_kernel_temps}"
@@ -403,6 +410,7 @@ fi
     -DASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP="${int32_cross_outer_output_group}" \
     -DASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS="${fp32_dense_tile_elements}" \
     -DASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK="${fp32_dense_l2_bypass_mask}" \
+    -DASCEND_S9_GREATER_INT8_COMPACT_PRIORITY="${int8_compact_priority}" \
     -DASCEND_S9_GREATER_MATERIALIZED_PERIOD="${materialized_period}" \
     -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD="${cross_scalar_period}" \
     -DASCEND_S9_SAVE_KERNEL_TEMPS="${save_kernel_temps}"

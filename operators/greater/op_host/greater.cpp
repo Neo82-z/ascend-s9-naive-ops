@@ -39,6 +39,9 @@
 #ifndef CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP
 #define CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP 1
 #endif
+#ifndef CONFIG_INT8_COMPACT_PRIORITY
+#define CONFIG_INT8_COMPACT_PRIORITY 0
+#endif
 
 namespace {
 
@@ -76,6 +79,8 @@ constexpr uint64_t CROSS_OUTER_SINGLE_PERIOD_MIN_DMA_BYTES = 12000;
 constexpr uint32_t CROSS_OUTER_MAX_BATCHES_PER_PERIOD = 2;
 constexpr uint32_t INT32_CROSS_OUTER_OUTPUT_GROUP =
     CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP;
+constexpr bool USE_INT8_COMPACT_PRIORITY =
+    CONFIG_INT8_COMPACT_PRIORITY != 0;
 constexpr uint32_t INT32_DIRECT_COUNT_ELEMENTS =
     2 * INT32_MAX_REPEAT_ELEMENTS;
 // dav-c220 exposes 192 KiB of physical UB, but CANN 8.5 reserves the top
@@ -2443,6 +2448,26 @@ void ConfigureNarrowResidentRowBatch(
     tiling.batchRows = batchRows;
 }
 
+bool CanSelectInt8CompactGather(const TargetInfo &target,
+    const BroadcastTiling &sourceTiling)
+{
+    if (!USE_INT8_COMPACT_PRIORITY) {
+        return false;
+    }
+
+    // Evaluate the established compact-gather admission on a copy. This is
+    // deliberately not a new shape predicate: the same block partition,
+    // batch planner, reciprocal proof and exact UB budget used by the real
+    // lowering must all pass before materialized-period may yield priority.
+    BroadcastTiling compactTiling = sourceTiling;
+    const uint32_t blockDim = ConfigureInnerRunMultiCoreTiling(
+        target, compactTiling);
+    ConfigureNarrowResidentRowBatch(
+        target, compactTiling, ge::DT_INT8, blockDim);
+    return ConfigureInt8CompactGather(
+        target, compactTiling, ge::DT_INT8, blockDim);
+}
+
 uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
     ge::DataType dataType, uint32_t blockDim)
 {
@@ -2701,9 +2726,16 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
         tiling.totalElements == tiling.tileElements &&
         inputBytesAligned && outputBytesAligned;
 
-    // Preserve the established specialization priority before the generic INNER_RUN plan.
+    // Preserve the established specialization priority before the generic
+    // INNER_RUN plan, except for INT8 layouts where the exact existing
+    // compact-gather plan has already proved legal on a tiling copy.
+    const bool preferInt8Compact =
+        layout.pattern == BroadcastPattern::INNER_RUN &&
+        layout.dataType == ge::DT_INT8 &&
+        CanSelectInt8CompactGather(target, tiling);
     BroadcastKey materializedKey = BroadcastKey::MATERIALIZED_PERIOD_SELF;
-    const bool useMaterializedPeriod = layout.pattern == BroadcastPattern::INNER_RUN &&
+    const bool useMaterializedPeriod = !preferInt8Compact &&
+        layout.pattern == BroadcastPattern::INNER_RUN &&
         ConfigureMaterializedPeriod(target, tiling, layout.dataType, materializedKey);
     BroadcastKey crossScalarPeriodKey = BroadcastKey::CROSS_PERIOD_SELF_SCALAR;
     const bool useCrossScalarPeriod = !useMaterializedPeriod && layout.pattern == BroadcastPattern::INNER_RUN &&
