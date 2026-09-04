@@ -256,12 +256,15 @@ private:
             0,
             0,
         };
-        // INT32 Compare consumes one 256-byte repeat (64 values). Vector
-        // filter paths pad the final chunk to that contract; the pure Scalar
-        // resident path retains ordinary 32-byte DMA padding.
+        // DataCopyPad may only fill the remainder of the final 32-byte data
+        // block.  The Vector-filter queue is physically reserved to a full
+        // 64-element Compare repeat by the Host, but asking MTE2 to append
+        // the whole repeat tail (for example 63 INT32 values for Q=1025) is
+        // an illegal MTE configuration on 910B.  Copy only through the DMA
+        // boundary here; Compare may read the reserved, uninitialised repeat
+        // tail, whose mask bits are ignored by the itemCount guard.
         const uint32_t paddedElements = AlignUpU32(
-            indexCount,
-            VectorFilter ? 64U : UB_ALIGN_BYTES / sizeof(int32_t));
+            indexCount, UB_ALIGN_BYTES / sizeof(int32_t));
         const AscendC::DataCopyPadExtParams<int32_t> padParams{
             true,
             0,
