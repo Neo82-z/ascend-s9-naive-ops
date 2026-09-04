@@ -254,6 +254,21 @@ CASES = {
             (2024, 30, 96),
             "materialized-period-self(aligned-repeat)",
         ),
+        # Boundary control for compact-gather route priority.  run=64 is
+        # legal for whole-period materialization but intentionally fails the
+        # compact-gather runElements > 64 admission gate.
+        BenchmarkCase(
+            "middle-axis-aligned-2024x30x64",
+            (2024, 30, 64),
+            (2024, 1, 64),
+            "materialized-period-other(compact-ineligible-boundary)",
+        ),
+        BenchmarkCase(
+            "reverse-middle-axis-aligned-2024x30x64",
+            (2024, 1, 64),
+            (2024, 30, 64),
+            "materialized-period-self(compact-ineligible-boundary)",
+        ),
         BenchmarkCase(
             "scalar-row-middle-2024x30x100",
             (2024, 30, 1),
@@ -601,6 +616,8 @@ CASE2_DIAGNOSTIC_CASES = (
     "reverse-middle-axis-2024x30x100",
     "middle-axis-aligned-2024x30x96",
     "reverse-middle-axis-aligned-2024x30x96",
+    "middle-axis-aligned-2024x30x64",
+    "reverse-middle-axis-aligned-2024x30x64",
     "scalar-row-middle-2024x30x100",
     "reverse-scalar-row-middle-2024x30x100",
     "scalar-row-long-256x8x3000",

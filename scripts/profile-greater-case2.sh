@@ -20,7 +20,7 @@ profile_protocol="greater-msprof-single-launch-v2"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--suite smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|narrow-cross-outer-multiperiod|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|key10-arch|cross-outer-group|materialized-period|cross-scalar-period]" \
+  echo "usage: $0 --case-dir PATH [--suite smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|narrow-cross-outer-multiperiod|int8-route-priority|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|key10-arch|cross-outer-group|materialized-period|cross-scalar-period]" \
     >&2
 }
 
@@ -69,7 +69,7 @@ if [[ -z "${expected_physical_soc}" ]]; then
   exit 2
 fi
 case "${profile_suite}" in
-  smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|narrow-cross-outer-multiperiod|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|key10-arch|cross-outer-group|materialized-period|cross-scalar-period) ;;
+  smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|narrow-cross-outer-multiperiod|int8-route-priority|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|key10-arch|cross-outer-group|materialized-period|cross-scalar-period) ;;
   *)
     usage
     exit 2
@@ -593,6 +593,18 @@ elif [[ "${profile_suite}" == "narrow-cross-outer-multiperiod" ]]; then
     "bf16-multiperiod-cross-outer-other|narrow-multiperiod-cross-outer-other-512x4x30x100|bfloat16"
     "int8-multiperiod-cross-outer-self|narrow-multiperiod-cross-outer-self-512x4x30x100|int8"
     "int8-multiperiod-cross-outer-other|narrow-multiperiod-cross-outer-other-512x4x30x100|int8"
+  )
+elif [[ "${profile_suite}" == "int8-route-priority" ]]; then
+  # run=64 is a strict negative control: materialized-period is legal while
+  # compact gather is not.  run=96 and run=100 cover aligned and padded
+  # repeats where both executors are legal, in both operand orientations.
+  specs=(
+    "int8-run64-other-control|middle-axis-aligned-2024x30x64|int8"
+    "int8-run64-self-control|reverse-middle-axis-aligned-2024x30x64|int8"
+    "int8-run96-other|middle-axis-aligned-2024x30x96|int8"
+    "int8-run96-self|reverse-middle-axis-aligned-2024x30x96|int8"
+    "int8-run100-other|middle-axis-2024x30x100|int8"
+    "int8-run100-self|reverse-middle-axis-2024x30x100|int8"
   )
 elif [[ "${profile_suite}" == "int32-row-batch" ]]; then
   # The first pair remains key 9 in both builds; feature ON changes only the
