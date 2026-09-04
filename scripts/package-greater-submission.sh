@@ -424,7 +424,7 @@ if [[ "${submission_fp32_dense_tile}" != "4096" ]]; then
   submission_configuration+="-f32tile${submission_fp32_dense_tile}"
 fi
 if [[ "${submission_fp32_dense_l2_bypass_mask}" != "0" ]]; then
-  submission_configuration+="-f32l2mask${submission_fp32_dense_l2_bypass_mask}"
+  submission_configuration+="-f32l2b${submission_fp32_dense_l2_bypass_mask}"
 fi
 
 (
