@@ -1,0 +1,5 @@
+operator,launches,task_us,scalar_us,mte2_us,vector_us,mte3_us,npu_matrix,package_root
+square_sum_v1,60,3.0150,1.1498,0.7420,0.1650,0.1260,21/21,/data/codex/four-ops-installed/square-ownership-final
+concat,60,13.7150,4.5330,4.4033,0.0150,1.3545,20/20,/data/codex/four-ops-installed/concat-active
+index_add,30,11.1200,5.8375,2.3755,0.1910,0.1190,30/30,/data/codex/four-ops-final-gated/index_add
+transpose,30,9.2500,2.1370,4.1210,0.1830,0.4050,28/28,/data/codex/four-ops-final-gated/transpose

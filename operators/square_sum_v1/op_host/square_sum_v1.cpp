@@ -176,29 +176,62 @@ bool BuildReductionLayout(
         tiling.outerElements = 1;
         tiling.reduceElements = 1;
         tiling.innerElements = 1;
+        tiling.prefixReduceElements = 1;
         layout.key = SquareSumV1Key::LAST_AXIS_ROWS;
         return true;
     }
 
-    // GENERAL also consumes this product.  Keep it independent of the
-    // contiguous [outer, reduce, inner] collapse below.
-    tiling.reduceElements = 1;
-    for (uint32_t axis : axes) {
-        if (!CheckedMultiply(
-                tiling.reduceElements,
-                tiling.inputShape[axis],
-                tiling.reduceElements)) {
-            return false;
-        }
-    }
-
     const bool contiguousAxes = axes.back() - axes.front() + 1 == axes.size();
     if (!contiguousAxes) {
+        // Lower arbitrary axes around their final contiguous reduction run:
+        //
+        //   [mixed prefix axes, contiguous reduced run, surviving inner]
+        //
+        // Device decodes one prefix output coordinate, advances the reduced
+        // prefix with additions, and sends every [run, inner] rectangle to
+        // Vector ReduceSum. It never performs div/mod per input element.
+        uint32_t runFirst = axes.back();
+        while (runFirst > 0 &&
+               (tiling.axisMask & (1U << (runFirst - 1U))) != 0) {
+            --runFirst;
+        }
+        tiling.groupedRunFirst = runFirst;
+        tiling.outerElements = 1;
+        tiling.prefixReduceElements = 1;
+        tiling.reduceElements = 1;
+        tiling.innerElements = 1;
+        for (uint32_t axis = 0; axis < runFirst; ++axis) {
+            uint64_t &product =
+                (tiling.axisMask & (1U << axis)) != 0
+                ? tiling.prefixReduceElements
+                : tiling.outerElements;
+            if (!CheckedMultiply(product, tiling.inputShape[axis], product)) {
+                return false;
+            }
+        }
+        for (uint32_t axis = runFirst; axis <= axes.back(); ++axis) {
+            if (!CheckedMultiply(
+                    tiling.reduceElements,
+                    tiling.inputShape[axis],
+                    tiling.reduceElements)) {
+                return false;
+            }
+        }
+        for (uint32_t axis = axes.back() + 1U; axis < rank; ++axis) {
+            if (!CheckedMultiply(
+                    tiling.innerElements,
+                    tiling.inputShape[axis],
+                    tiling.innerElements)) {
+                return false;
+            }
+        }
         layout.key = SquareSumV1Key::GENERAL_AXES;
         return true;
     }
 
     tiling.outerElements = 1;
+    tiling.prefixReduceElements = 1;
+    tiling.reduceElements = 1;
     tiling.innerElements = 1;
     for (uint32_t axis = 0; axis < axes.front(); ++axis) {
         if (!CheckedMultiply(
@@ -212,6 +245,15 @@ bool BuildReductionLayout(
             return false;
         }
     }
+    for (uint32_t axis = axes.front(); axis <= axes.back(); ++axis) {
+        if (!CheckedMultiply(
+                tiling.reduceElements,
+                tiling.inputShape[axis],
+                tiling.reduceElements)) {
+            return false;
+        }
+    }
+    tiling.groupedRunFirst = axes.front();
     layout.key = tiling.innerElements == 1
         ? SquareSumV1Key::LAST_AXIS_ROWS
         : SquareSumV1Key::CONTIGUOUS_AXES;
@@ -260,6 +302,23 @@ uint64_t EstimateLastAxisUbBytes(
     return inputBytes + castBytes + rowVectorBytes + outputBytes;
 }
 
+bool HasSinglePrefixReductionRun(const SquareSumV1Tiling &tiling)
+{
+    int32_t firstReduced = -1;
+    int32_t lastReduced = -1;
+    for (uint32_t axis = 0; axis < tiling.groupedRunFirst; ++axis) {
+        if ((tiling.axisMask & (1U << axis)) != 0) {
+            if (firstReduced < 0) firstReduced = static_cast<int32_t>(axis);
+            lastReduced = static_cast<int32_t>(axis);
+        }
+    }
+    if (firstReduced < 0 || tiling.prefixReduceElements <= 1) return false;
+    for (int32_t axis = firstReduced; axis <= lastReduced; ++axis) {
+        if ((tiling.axisMask & (1U << axis)) == 0) return false;
+    }
+    return true;
+}
+
 bool ConfigureTile(
     uint64_t ubBytes,
     ge::DataType dataType,
@@ -271,9 +330,8 @@ bool ConfigureTile(
         return false;
     }
 
-    // GENERAL does not allocate these queues, but a non-zero ABI value keeps
-    // Init deterministic for empty tensors and future shared helpers.
-    if (key == SquareSumV1Key::GENERAL_AXES || tiling.outputElements == 0) {
+    if (tiling.outputElements == 0) {
+        // Non-zero ABI values keep Device Init deterministic for empty output.
         tiling.tileInnerElements = 1;
         tiling.tileReduceElements = 1;
         tiling.tileRows = 1;
@@ -314,12 +372,42 @@ bool ConfigureTile(
     }
 
     const uint64_t logicalInner = std::max<uint64_t>(tiling.innerElements, 1U);
-    uint32_t tileInner = static_cast<uint32_t>(AlignUp(
-        std::min<uint64_t>(logicalInner, TARGET_TILE_INNER_ELEMENTS),
-        INPUT_ALIGN_ELEMENTS));
-    uint32_t tileReduce = static_cast<uint32_t>(std::min<uint64_t>(
-        std::max<uint64_t>(tiling.reduceElements, 1U),
-        TARGET_TILE_REDUCE_ELEMENTS));
+    const bool flatGeneralReduction =
+        key == SquareSumV1Key::GENERAL_AXES && tiling.innerElements == 1;
+    // The flat GENERAL_AXES leaf consumes one physically contiguous AR row;
+    // it does not instantiate the 16-element RA inner pitch.  Keeping the
+    // generic alignment here made the Host reserve 16 times the input/cast
+    // storage that Device actually addresses and capped long reductions far
+    // below the 192 KiB UB capacity.
+    // CONTIGUOUS_AXES never consumes more surviving-inner elements than one
+    // core owns.  Sizing UB from the old 1024-element logical cap can reserve
+    // storage that Device never addresses (for example, only 208 outputs per
+    // core) and correspondingly shorten the reduction tile.  Prefer one
+    // physical inner segment per core and then fill the rest of UB vertically.
+    const uint64_t targetInner = key == SquareSumV1Key::CONTIGUOUS_AXES
+        ? std::min<uint64_t>(
+            logicalInner, std::max<uint64_t>(tiling.blockElements, 1U))
+        : TARGET_TILE_INNER_ELEMENTS;
+    uint32_t tileInner = flatGeneralReduction
+        ? 1U
+        : static_cast<uint32_t>(AlignUp(
+            std::min<uint64_t>(logicalInner, targetInner),
+            INPUT_ALIGN_ELEMENTS));
+    // GENERAL_AXES with no surviving inner dimension is consumed by the
+    // Device as one contiguous AR reduction row. Give that path the largest
+    // reduction tile the UB model permits; keeping the old target of eight
+    // would preserve thousands of avoidable queue/Vector/Scalar iterations
+    // even after the physical rows have been flattened.
+    const uint64_t targetTileReduce =
+        flatGeneralReduction
+        ? std::min<uint64_t>(
+            std::max<uint64_t>(tiling.reduceElements, 1U), 65535U)
+        : std::min<uint64_t>(
+            std::max<uint64_t>(tiling.reduceElements, 1U),
+            TARGET_TILE_REDUCE_ELEMENTS);
+    uint32_t tileReduce = key == SquareSumV1Key::CONTIGUOUS_AXES
+        ? 1U
+        : static_cast<uint32_t>(targetTileReduce);
 
     while (EstimateTileUbBytes(typeBytes, tileInner, tileReduce) > usableUbBytes) {
         if (tileInner > INPUT_ALIGN_ELEMENTS) {
@@ -332,9 +420,40 @@ bool ConfigureTile(
             return false;
         }
     }
+    // A GENERAL_AXES reduction with no surviving inner dimension may still
+    // contain many equally-strided prefix rows.  When those reduced prefix
+    // axes form one contiguous group, one 2-D MTE2 descriptor can materialize
+    // several complete rows and one flat AR reduction can consume them.  Fill
+    // the remaining UB with prefix rows instead of issuing one queue/Vector
+    // lifetime per prefix coordinate.
+    uint32_t tileRows = 1;
+    if (flatGeneralReduction && HasSinglePrefixReductionRun(tiling)) {
+        const uint32_t maxRows = static_cast<uint32_t>(std::min<uint64_t>(
+            tiling.prefixReduceElements, 65535U));
+        while (tileRows < maxRows &&
+               EstimateLastAxisUbBytes(
+                   typeBytes, tileRows + 1U, tileReduce) <= usableUbBytes) {
+            ++tileRows;
+        }
+    }
+    // The contiguous-axes executor pays one queue lifetime, one RA reduction
+    // and one accumulator update per reduction tile.  The old fixed target of
+    // eight rows left most of the 192 KiB UB unused (about 44 KiB for FP32 at
+    // tileInner=1024).  Once the full-width inner tile is legal, consume the
+    // remaining UB with a taller reduction rectangle so long reductions issue
+    // fewer physical MTE/Vector groups without changing output ownership.
+    if (key == SquareSumV1Key::CONTIGUOUS_AXES) {
+        const uint32_t maxReduce = static_cast<uint32_t>(
+            std::min<uint64_t>(tiling.reduceElements, 65535U));
+        while (tileReduce < maxReduce &&
+               EstimateTileUbBytes(
+                   typeBytes, tileInner, tileReduce + 1U) <= usableUbBytes) {
+            ++tileReduce;
+        }
+    }
     tiling.tileInnerElements = tileInner;
     tiling.tileReduceElements = tileReduce;
-    tiling.tileRows = 1;
+    tiling.tileRows = tileRows;
     return true;
 }
 
@@ -361,24 +480,38 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
     uint64_t ubBytes = 0;
     platform.GetCoreMemSize(platform_ascendc::CoreMemType::UB, ubBytes);
+
+    uint32_t blockDim = FALLBACK_BLOCK_DIM;
+    if (tiling.outputElements != 0) {
+        const uint32_t hardwareAiv = std::max<uint32_t>(
+            platform.GetCoreNumAiv(), FALLBACK_BLOCK_DIM);
+        const uint32_t typeBytes = TypeSize(context->GetInputDesc(0)->GetDataType());
+        const uint64_t outputAlignmentElements = UB_ALIGN_BYTES / typeBytes;
+        // GM block ownership is independent from the maximum number of rows
+        // batched in one UB tile. Requiring a block range to be a tileRows
+        // multiple needlessly collapses short last-axis reductions to fewer
+        // AIVs; ReduceRows already accepts a partial row batch.
+        const uint64_t ownershipGranularity = outputAlignmentElements;
+        const uint64_t workUnits = CeilDiv(
+            tiling.outputElements, ownershipGranularity);
+        blockDim = static_cast<uint32_t>(
+            std::min<uint64_t>(hardwareAiv, workUnits));
+        tiling.blockElements = AlignUp(
+            CeilDiv(tiling.outputElements, blockDim), ownershipGranularity);
+        blockDim = static_cast<uint32_t>(
+            std::min<uint64_t>(
+                blockDim,
+                CeilDiv(tiling.outputElements, tiling.blockElements)));
+    }
+    // The contiguous reduction tile must be sized from the physical output
+    // segment owned by one AIV, so finalize blockElements before allocating
+    // the [reduce, inner] UB rectangle.
     if (!ConfigureTile(
             ubBytes,
             context->GetInputDesc(0)->GetDataType(),
             layout.key,
             tiling)) {
         return ge::GRAPH_FAILED;
-    }
-
-    uint32_t blockDim = FALLBACK_BLOCK_DIM;
-    if (tiling.outputElements != 0) {
-        const uint32_t hardwareAiv = std::max<uint32_t>(
-            platform.GetCoreNumAiv(), FALLBACK_BLOCK_DIM);
-        const uint64_t workUnits = layout.key == SquareSumV1Key::LAST_AXIS_ROWS
-            ? CeilDiv(tiling.outputElements, tiling.tileRows)
-            : tiling.outputElements;
-        blockDim = static_cast<uint32_t>(
-            std::min<uint64_t>(hardwareAiv, workUnits));
-        tiling.blockElements = CeilDiv(tiling.outputElements, blockDim);
     }
 
     *context->GetTilingData<SquareSumV1Tiling>() = tiling;

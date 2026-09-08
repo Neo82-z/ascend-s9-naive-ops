@@ -1,0 +1,22 @@
+[W831 17:44:54.329927564 NPUCachingAllocator.cpp:198] Warning: The current CANN and Soc Version require processing for 32 padding size, with memory allocation. (function operator())
+[PASS] index_add dim=0 duplicates shape=(32, 128) dtype=torch.float16
+[PASS] index_add dim=1 duplicates shape=(3, 5, 7) dtype=torch.float16
+[PASS] index_add dim=-1 duplicates shape=(2, 4, 3) dtype=torch.float16
+[PASS] index_add dim=0 duplicates shape=(1, 17) dtype=torch.float16
+[PASS] index_add dim=0 duplicates shape=(32, 128) dtype=torch.float32
+[PASS] index_add dim=1 duplicates shape=(3, 5, 7) dtype=torch.float32
+[PASS] index_add dim=-1 duplicates shape=(2, 4, 3) dtype=torch.float32
+[PASS] index_add dim=0 duplicates shape=(1, 17) dtype=torch.float32
+[PASS] index_add dim=0 duplicates shape=(32, 128) dtype=torch.bfloat16
+[PASS] index_add dim=1 duplicates shape=(3, 5, 7) dtype=torch.bfloat16
+[PASS] index_add dim=-1 duplicates shape=(2, 4, 3) dtype=torch.bfloat16
+[PASS] index_add dim=0 duplicates shape=(1, 17) dtype=torch.bfloat16
+[PASS] index_add dim=0 duplicates shape=(32, 128) dtype=torch.int32
+[PASS] index_add dim=1 duplicates shape=(3, 5, 7) dtype=torch.int32
+[PASS] index_add dim=-1 duplicates shape=(2, 4, 3) dtype=torch.int32
+[PASS] index_add dim=0 duplicates shape=(1, 17) dtype=torch.int32
+[PASS] index_add dim=0 duplicates shape=(32, 128) dtype=torch.int8
+[PASS] index_add dim=1 duplicates shape=(3, 5, 7) dtype=torch.int8
+[PASS] index_add dim=-1 duplicates shape=(2, 4, 3) dtype=torch.int8
+[PASS] index_add dim=0 duplicates shape=(1, 17) dtype=torch.int8
+index_add correctness matrix passed: 20 cases

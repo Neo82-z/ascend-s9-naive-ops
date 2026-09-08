@@ -10,15 +10,19 @@ output = torch.sum(input * input, dim=axis, keepdim=keep_dims)
 
 1. Host 规范化负轴、拒绝重复/越界轴，并完成 `keep_dims` shape inference；
    `axis=[]` 按 PyTorch 语义归约全部维度；0-D scalar 接受 `axis=0/-1`。
-2. 连续归约轴折叠为 `[outer, reduce, inner]`；非连续轴保留 GENERAL key。
+2. 连续归约轴折叠为 `[outer, reduce, inner]`；非连续轴围绕最后一个连续
+   reduction run，lowering 为 `[mixed prefix, reduce run, inner]`。
 3. `LAST_AXIS_ROWS` 覆盖 `inner == 1`：按最多 32 条输出 row 分批，MTE2
    用一个二维 descriptor 搬入多条连续 reduction row，FP32 平方后以 AR
    `ReduceSum` 一次生成多条输出，减少短行上的 descriptor 与 queue 生命周期。
 4. `CONTIGUOUS_AXES` 保留给 `inner > 1`，按输出 inner segment 分核，MTE2 将
    `[reduce_chunk, inner_segment]` 搬入 UB；FP16/BF16 转为 FP32 后平方，
    使用 RA `ReduceSum` 归约并跨 chunk 累加，最后转回输入类型写出。
-5. `GENERAL_AXES` 逐坐标解码，作为任意非连续 axis 组合的正确性兜底；
-   它有明确的 Scalar 性能代价，不会被包装成优化路径。
+5. `GENERAL_AXES` 的 key 值为保持 ABI 不变而保留，但执行方式已不是逐元素
+   Scalar fallback：每条 prefix-output row 只解码一次，prefix-reduction 用
+   加法 odometer 前进，每个 `[reduce_run, inner_tile]` 进入同一套 MTE2 +
+   Vector `Mul/ReduceSum`。Scalar 成本现在与 prefix 组合数相关，而不是与输入
+   元素数等量的除法/取模。
 6. UB tile 从目标 `UB` 容量与 dtype 推导；当前 queue depth 固定为 1，
    尚未启用 double buffer。
 

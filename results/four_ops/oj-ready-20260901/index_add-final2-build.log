@@ -1,0 +1,126 @@
+Preset CMake variables:
+
+  ASCEND_COMPUTE_UNIT:STRING="ascend910b"
+  ASCEND_S9_METADATA_ONLY:BOOL="FALSE"
+  vendor_name:STRING="customize"
+
+-- The C compiler identification is GNU 12.3.1
+-- The CXX compiler identification is GNU 12.3.1
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- set package config: ENABLE_SOURCE_PACKAGE;True;ENABLE_BINARY_PACKAGE;True;INSTALL_PATH;/data/codex/ascend-s9-four-ops-oj/build/index_add-910b-final2
+-- Opbuild generating sources
+-- Opbuild generating sources - done
+INFO target name: index_add_opapi
+INFO target name: index_add_opproto
+INFO target name: index_add_optiling
+INFO target name: index_add_kernels
+-- Configuring done (2.7s)
+-- Generating done (0.0s)
+-- Build files have been written to: /data/codex/ascend-s9-four-ops-oj/build/index_add-910b-final2
+[ 50%] Building CXX object operators/index_add/op_host/CMakeFiles/index_add_optiling.dir/index_add.cpp.o
+[ 50%] Generating ../../../autogen/copy_kernel_src.timestamp
+[ 50%] Built target index_add_kernels_copy_kernel_srcs
+[ 75%] Generating index_add_kernels/tbe/op_info_cfg/ai_core/ascend910b/aic-ascend910b-ops-info.json
+
+
+==============check valid for ops info start==============
+==============check valid for ops info end================
+
+
+Compile op info cfg successfully.
+[ 75%] Built target index_add_kernels_ops_info_gen_ascend910b
+[ 75%] Built target index_add_optiling
+[100%] Linking CXX shared library libcust_opmaster_rt2.0.so
+[100%] Built target customize_ascendc_index_add_optiling
+[ascend910b] Generating IndexAdd_5d5f3f765dfe94761d105af19283c7c6 ...
+[ascend910b] Generating IndexAdd_e735abe6f0d8dc8eb2e4413bfbee4278 ...
+[ascend910b] Generating IndexAdd_3d54409f42995d3fab861d8514277846 ...
+[ascend910b] Generating IndexAdd_88decba67554781389d69a3a7e1cae5f ...
+[ascend910b] Generating IndexAdd_41bc2d6078a61e1211c23dce30d79a2b ...
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating IndexAdd_5d5f3f765dfe94761d105af19283c7c6 Done
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating IndexAdd_88decba67554781389d69a3a7e1cae5f Done
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating IndexAdd_3d54409f42995d3fab861d8514277846 Done
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating IndexAdd_41bc2d6078a61e1211c23dce30d79a2b Done
+Opc tool start working now, please wait for a moment.
+[ascend910b] Generating IndexAdd_e735abe6f0d8dc8eb2e4413bfbee4278 Done
+[100%] Built target IndexAdd_ascend910b
+[100%] Built target index_add_kernels_ascendc_bin_ascend910b_gen_ops_config
+[100%] Built target binary
+[  9%] Generating scripts/install.sh, scripts/upgrade.sh, scripts/uninstall.sh
+[ 18%] Built target index_add_kernels_copy_kernel_srcs
+[ 27%] Building CXX object operators/index_add/op_host/CMakeFiles/index_add_opproto.dir/index_add.cpp.o
+[ 36%] Building CXX object operators/index_add/op_host/CMakeFiles/index_add_opproto.dir/__/__/__/autogen/op_proto.cc.o
+[ 54%] Generating index_add_kernels/tbe/op_info_cfg/ai_core/npu_supported_ops.json
+[ 54%] Building CXX object operators/index_add/op_host/CMakeFiles/index_add_opapi.dir/__/__/__/autogen/aclnn_index_add.cpp.o
+[ 54%] Built target optiling_compat
+[ 63%] Built target index_add_optiling
+[ 63%] Built target gen_version_info
+/data/codex/ascend-s9-four-ops-oj/build/index_add-910b-final2/autogen /data/codex/ascend-s9-four-ops-oj/build/index_add-910b-final2/operators/index_add/op_kernel/index_add_kernels/tbe/op_info_cfg/ai_core
+[INFO] Succeeded generated /data/codex/ascend-s9-four-ops-oj/build/index_add-910b-final2/operators/index_add/op_kernel/index_add_kernels/tbe/op_info_cfg/ai_core/npu_supported_ops.json
+[ 72%] Built target index_add_kernels_ops_info_gen_ascend910b
+[ 72%] Built target modify_vendor
+[ 81%] Built target customize_ascendc_index_add_optiling
+[ 81%] Built target customize_npu_supported_ops
+[ 81%] Built target index_add_opapi
+[ 90%] Linking CXX shared library libcust_opapi.so
+[ 90%] Built target customize_ascendc_cust_opapi
+[ 90%] Built target index_add_opproto
+[100%] Linking CXX shared library libcust_opsproto_rt2.0.so
+[100%] Built target customize_ascendc_cust_op_proto
+Run CPack packaging tool...
+CPack: Create package using External
+CPack: Install projects
+CPack: - Run preinstall target for: ascend_s9_naive_ops
+CPack: - Install project: ascend_s9_naive_ops []
+CPack: Create package
+
+About to compress 2352 KB of data...
+Adding files to archive named "custom_opp_openEuler_aarch64.run"...
+./help.info
+./install.sh
+./packages/vendors/customize/framework/tensorflow/npu_supported_ops.json
+./packages/vendors/customize/op_api/include/aclnn_index_add.h
+./packages/vendors/customize/op_api/lib/libcust_opapi.so
+./packages/vendors/customize/op_impl/ai_core/tbe/config/ascend910b/aic-ascend910b-ops-info.json
+./packages/vendors/customize/op_impl/ai_core/tbe/customize_impl/dynamic/index_add.cpp
+./packages/vendors/customize/op_impl/ai_core/tbe/customize_impl/dynamic/index_add.py
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/index_add/IndexAdd_3d54409f42995d3fab861d8514277846.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/index_add/IndexAdd_3d54409f42995d3fab861d8514277846.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/index_add/IndexAdd_41bc2d6078a61e1211c23dce30d79a2b.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/index_add/IndexAdd_41bc2d6078a61e1211c23dce30d79a2b.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/index_add/IndexAdd_5d5f3f765dfe94761d105af19283c7c6.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/index_add/IndexAdd_5d5f3f765dfe94761d105af19283c7c6.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/index_add/IndexAdd_88decba67554781389d69a3a7e1cae5f.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/index_add/IndexAdd_88decba67554781389d69a3a7e1cae5f.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/index_add/IndexAdd_e735abe6f0d8dc8eb2e4413bfbee4278.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/index_add/IndexAdd_e735abe6f0d8dc8eb2e4413bfbee4278.o
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/config/ascend910b/binary_info_config.json
+./packages/vendors/customize/op_impl/ai_core/tbe/kernel/config/ascend910b/index_add.json
+./packages/vendors/customize/op_impl/ai_core/tbe/op_tiling/lib/linux/aarch64/libcust_opmaster_rt2.0.so
+./packages/vendors/customize/op_impl/ai_core/tbe/op_tiling/liboptiling.so
+./packages/vendors/customize/op_proto/inc/op_proto.h
+./packages/vendors/customize/op_proto/lib/linux/aarch64/libcust_opsproto_rt2.0.so
+./packages/vendors/customize/version.info
+./uninstall.sh
+./upgrade.sh
+CRC: 889807440
+SHA256: 9b98a21b5d0956b0934c5ae906e2a4a732e6f778e05e34d615ac6817fcb4ba1b
+Skipping md5sum at user request
+
+Self-extractable archive "custom_opp_openEuler_aarch64.run" successfully created.
+Copy /data/codex/ascend-s9-four-ops-oj/build/index_add-910b-final2/_CPack_Packages/Linux/External/custom_opp_openEuler_aarch64.run/custom_opp_openEuler_aarch64.run to /data/codex/ascend-s9-four-ops-oj/build/index_add-910b-final2/
+CPack: - package: /data/codex/ascend-s9-four-ops-oj/build/index_add-910b-final2/custom_opp_openEuler_aarch64.run.json generated.
+CPack: - package: /data/codex/ascend-s9-four-ops-oj/build/index_add-910b-final2/custom_opp_openEuler_aarch64.run generated.

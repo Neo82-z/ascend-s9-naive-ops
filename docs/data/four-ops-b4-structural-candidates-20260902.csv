@@ -1,0 +1,3 @@
+operator,candidate_commit,proxy,dtype,baseline_task_us,candidate_task_us,delta_percent,correctness,decision
+square_sum_v1,fa4d7e5,"shape=[32,512,1024];axes=(0,2);keep_dims=false",FP16,17364.947266,260.105194,-98.502,21/21+12/12,package-for-oj
+index_add,87b9194,"outer=1;axis=2048;inner=128;index=8192",INT8,656.853,217.664,-66.862,30/30+10/10,package-for-oj

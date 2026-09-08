@@ -5,7 +5,7 @@ project(ascend_s9_naive_ops LANGUAGES C CXX)
 set(ASCEND_S9_OPERATOR "greater" CACHE STRING "Operator to configure")
 set_property(
   CACHE ASCEND_S9_OPERATOR
-  PROPERTY STRINGS greater square_sum_v1
+  PROPERTY STRINGS greater concat index_add transpose square_sum_v1
 )
 
 option(
@@ -22,6 +22,24 @@ option(
   ASCEND_S9_SQUARE_SUM_V1_KEY2_ROUTE_PROBE
   "Repeat the SquareSumV1 key-2 executor for OJ route attribution"
   OFF
+)
+set(
+  ASCEND_S9_INDEX_ADD_ROUTE_PROBE_MASK
+  "0"
+  CACHE STRING
+  "Repeat selected IndexAdd physical keys (bit N selects key N)"
+)
+set(
+  ASCEND_S9_SQUARE_SUM_V1_ROUTE_PROBE_MASK
+  "0"
+  CACHE STRING
+  "Repeat selected SquareSumV1 physical keys (bit N selects key N)"
+)
+set(
+  ASCEND_S9_TRANSPOSE_ROUTE_PROBE_MASK
+  "0"
+  CACHE STRING
+  "Repeat selected Transpose physical keys (bit N selects key N)"
 )
 set(
   ASCEND_S9_GREATER_INNER_RUN_CORE_CAP
@@ -225,10 +243,13 @@ endif()
 set(CONFIG_MATERIALIZED_PERIOD_VALUE ${ASCEND_S9_GREATER_MATERIALIZED_PERIOD_VALUE})
 set(CONFIG_CROSS_SCALAR_PERIOD_VALUE ${ASCEND_S9_GREATER_CROSS_SCALAR_PERIOD_VALUE})
 set(CONFIG_SAVE_KERNEL_TEMPS ${ASCEND_S9_SAVE_KERNEL_TEMPS})
-if(ASCEND_S9_SQUARE_SUM_V1_KEY2_ROUTE_PROBE)
-  set(CONFIG_SQUARE_SUM_KEY2_PROBE_VALUE 1)
-else()
-  set(CONFIG_SQUARE_SUM_KEY2_PROBE_VALUE 0)
+set(CONFIG_INDEX_ADD_ROUTE_PROBE_MASK ${ASCEND_S9_INDEX_ADD_ROUTE_PROBE_MASK})
+set(CONFIG_SQUARE_SUM_ROUTE_PROBE_MASK ${ASCEND_S9_SQUARE_SUM_V1_ROUTE_PROBE_MASK})
+set(CONFIG_TRANSPOSE_ROUTE_PROBE_MASK ${ASCEND_S9_TRANSPOSE_ROUTE_PROBE_MASK})
+if(ASCEND_S9_SQUARE_SUM_V1_KEY2_ROUTE_PROBE AND
+   ASCEND_S9_SQUARE_SUM_V1_ROUTE_PROBE_MASK STREQUAL "0")
+  # Backward compatibility for the already-used key-2 diagnostic switch.
+  set(CONFIG_SQUARE_SUM_ROUTE_PROBE_MASK 4)
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AscendS9Operators.cmake")
@@ -408,6 +429,16 @@ if(ASCEND_S9_OPERATOR STREQUAL "greater")
       "ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK must be 0, 1, 2, or 3"
     )
   endif()
+endif()
+
+if(NOT ASCEND_S9_INDEX_ADD_ROUTE_PROBE_MASK MATCHES "^([0-9]|[12][0-9]|3[01])$")
+  message(FATAL_ERROR "IndexAdd route probe mask must be in [0, 31]")
+endif()
+if(NOT ASCEND_S9_SQUARE_SUM_V1_ROUTE_PROBE_MASK MATCHES "^[0-7]$")
+  message(FATAL_ERROR "SquareSumV1 route probe mask must be in [0, 7]")
+endif()
+if(NOT ASCEND_S9_TRANSPOSE_ROUTE_PROBE_MASK MATCHES "^([0-9]|1[0-5])$")
+  message(FATAL_ERROR "Transpose route probe mask must be in [0, 15]")
 endif()
 
 foreach(required_path

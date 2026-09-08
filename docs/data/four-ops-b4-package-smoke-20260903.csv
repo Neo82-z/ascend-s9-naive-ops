@@ -1,0 +1,4 @@
+operator,path,dtype,shape_or_geometry,baseline_task_us,baseline_block_dim,candidate_task_us,candidate_block_dim,delta_percent,commit
+transpose,key1_strided_rows,fp16,"shape=[16,257,64,65] dims=(2,0,3,1)",45900.816406,40,2548.331055,40,-94.45,b8d7bfb
+transpose,key2_unaligned_matrix_rows,fp16,"shape=[4097,8192] dims=(1,0)",6111.122559,1,271.165436,40,-95.56,b8d7bfb
+transpose,key3_suffix_run_groups,int8,"shape=[1024,1024,128] dims=(1,0,2)",9729.774414,40,603.572083,40,-93.80,b8d7bfb

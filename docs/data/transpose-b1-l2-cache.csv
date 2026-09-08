@@ -1,0 +1,4 @@
+window,r0_hit,r0_miss_allocate,r0_hit_percent,r1_hit,r1_miss_allocate,r1_hit_percent,write_hit,write_miss_allocate,write_hit_percent
+launch0,1902,95,95.2429,1919,91,95.4726,944,128,88.0597
+launch1,1174,7,99.4073,1170,9,99.2366,944,128,88.0597
+steady_launch2_29,31971,66,99.7940,31961,66,99.7939,30016,0,100.0000
