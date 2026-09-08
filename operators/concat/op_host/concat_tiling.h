@@ -6,10 +6,12 @@
 // CANN 8.5 rejects a dynamic TensorList with more than 256 entries before
 // custom tiling. Match that runtime ceiling exactly.
 constexpr uint32_t CONCAT_MAX_INPUTS = 256;
+constexpr uint32_t CONCAT_INPUT_GROUP_SIZE = 32;
 
 enum class ConcatTaskKind : uint32_t {
     OUTPUT_ROW = 0,
     ALIGNED_INPUT_SEGMENT = 1,
+    ALIGNED_INPUT_GROUP = 2,
 };
 
 struct ConcatTiling {
@@ -18,6 +20,7 @@ struct ConcatTiling {
     uint64_t taskCount;
     uint64_t blockTasks;
     uint32_t inputCount;
+    uint32_t inputGroupCount;
     uint32_t ubBytes;
     uint32_t copyChunkBytes;
     uint32_t taskKind;

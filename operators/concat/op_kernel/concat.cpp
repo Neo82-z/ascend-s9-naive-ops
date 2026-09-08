@@ -14,6 +14,7 @@ public:
         pipe_.InitBuffer(inputQueue_, 1, tiling_.ubBytes);
     }
 
+    template <bool InputGroups>
     __aicore__ inline void Process()
     {
         const uint64_t block = AscendC::GetBlockIdx();
@@ -21,11 +22,15 @@ public:
         const uint64_t end = Min(start + tiling_.blockTasks, tiling_.taskCount);
         if (start >= end) return;
 
-        if (tiling_.taskKind == static_cast<uint32_t>(
-                ConcatTaskKind::ALIGNED_INPUT_SEGMENT)) {
-            ProcessAlignedSegments(start, end);
+        if constexpr (InputGroups) {
+            ProcessInputGroups(start, end);
         } else {
-            ProcessOutputRows(start, end);
+            if (tiling_.taskKind == static_cast<uint32_t>(
+                    ConcatTaskKind::ALIGNED_INPUT_SEGMENT)) {
+                ProcessAlignedSegments(start, end);
+            } else {
+                ProcessOutputRows(start, end);
+            }
         }
     }
 
@@ -94,6 +99,44 @@ private:
                 tiling_.outputRowBytes,
                 rowCount,
                 bytes);
+        }
+    }
+
+    __aicore__ inline void ProcessInputGroups(
+        uint64_t taskStart,
+        uint64_t taskEnd)
+    {
+        for (uint64_t task = taskStart; task < taskEnd; ++task) {
+            const uint64_t outerIndex = task / tiling_.inputGroupCount;
+            const uint32_t groupIndex = static_cast<uint32_t>(
+                task % tiling_.inputGroupCount);
+            const uint32_t inputStart =
+                groupIndex * CONCAT_INPUT_GROUP_SIZE;
+            const uint32_t inputEnd = static_cast<uint32_t>(Min(
+                static_cast<uint64_t>(inputStart) +
+                    CONCAT_INPUT_GROUP_SIZE,
+                tiling_.inputCount));
+            for (uint32_t inputIndex = inputStart;
+                 inputIndex < inputEnd;
+                 ++inputIndex) {
+                const uint64_t bytes =
+                    tiling_.outputPrefixBytes[inputIndex + 1] -
+                    tiling_.outputPrefixBytes[inputIndex];
+                if (bytes == 0) continue;
+
+                AscendC::GlobalTensor<uint8_t> input;
+                input.SetGlobalBuffer(
+                    inputs_.GetDataPtr<uint8_t>(inputIndex));
+                CopyRows(
+                    input,
+                    outerIndex * bytes,
+                    bytes,
+                    outerIndex * tiling_.outputRowBytes +
+                        tiling_.outputPrefixBytes[inputIndex],
+                    tiling_.outputRowBytes,
+                    1,
+                    bytes);
+            }
         }
     }
 
@@ -198,5 +241,9 @@ extern "C" __global__ __aicore__ void concat(
     GET_TILING_DATA(tilingData, tiling);
     device::KernelConcat op;
     op.Init(inputs, output, tilingData);
-    op.Process();
+    if (TILING_KEY_IS(1)) {
+        op.Process<true>();
+    } else if (TILING_KEY_IS(0)) {
+        op.Process<false>();
+    }
 }
