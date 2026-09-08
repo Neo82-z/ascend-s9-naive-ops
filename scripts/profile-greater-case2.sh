@@ -20,7 +20,7 @@ profile_protocol="greater-msprof-single-launch-v2"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
 usage() {
-  echo "usage: $0 --case-dir PATH [--suite smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|narrow-cross-outer-multiperiod|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|materialized-period|cross-scalar-period]" \
+  echo "usage: $0 --case-dir PATH [--suite smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|narrow-cross-outer-multiperiod|int8-route-priority|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|key10-arch|cross-outer-group|materialized-period|cross-scalar-period]" \
     >&2
 }
 
@@ -69,7 +69,7 @@ if [[ -z "${expected_physical_soc}" ]]; then
   exit 2
 fi
 case "${profile_suite}" in
-  smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|narrow-cross-outer-multiperiod|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|materialized-period|cross-scalar-period) ;;
+  smoke|case2|case2-attribution|fp32-dense|inner-run|pipeline|balance|core|mte3|double-buffer|narrow-dtype-atlas|narrow-cross-outer-multiperiod|int8-route-priority|int32-row-batch|int32-tile-batch|int32-joint-tile-batch|key10-arch|cross-outer-group|materialized-period|cross-scalar-period) ;;
   *)
     usage
     exit 2
@@ -502,6 +502,7 @@ elif [[ "${profile_suite}" == "fp32-dense" ]]; then
     "fp32-dense-key0-160tiles|fp32-dense-key0-160tiles|float32"
     "fp32-dense-key0-large|same-2024x3000|float32"
     "fp32-dense-key0-large-tail|fp32-dense-key0-large-tail|float32"
+    "fp32-dense-key0-capacity|fp32-dense-key0-l2-capacity|float32"
   )
 elif [[ "${profile_suite}" == "inner-run" ]]; then
   specs=(
@@ -593,6 +594,28 @@ elif [[ "${profile_suite}" == "narrow-cross-outer-multiperiod" ]]; then
     "int8-multiperiod-cross-outer-self|narrow-multiperiod-cross-outer-self-512x4x30x100|int8"
     "int8-multiperiod-cross-outer-other|narrow-multiperiod-cross-outer-other-512x4x30x100|int8"
   )
+elif [[ "${profile_suite}" == "int8-route-priority" ]]; then
+  # run=64 is a strict negative control: materialized-period is legal while
+  # compact gather is not.  run=96 and run=100 cover aligned and padded
+  # repeats where both executors are legal.  The remaining logical runs form
+  # a padding-inflation envelope from 3.76x down to 1.02x.  Every point is
+  # mirrored across operand orientation.
+  specs=(
+    "int8-run64-other-control|middle-axis-aligned-2024x30x64|int8"
+    "int8-run64-self-control|reverse-middle-axis-aligned-2024x30x64|int8"
+    "int8-run96-other|middle-axis-aligned-2024x30x96|int8"
+    "int8-run96-self|reverse-middle-axis-aligned-2024x30x96|int8"
+    "int8-run100-other|middle-axis-2024x30x100|int8"
+    "int8-run100-self|reverse-middle-axis-2024x30x100|int8"
+    "int8-run68-other|middle-axis-2024x30x68|int8"
+    "int8-run68-self|reverse-middle-axis-2024x30x68|int8"
+    "int8-run124-other|middle-axis-2024x30x124|int8"
+    "int8-run124-self|reverse-middle-axis-2024x30x124|int8"
+    "int8-run126-other|middle-axis-2024x30x126|int8"
+    "int8-run252-other|middle-axis-2024x30x252|int8"
+    "int8-run250-other|middle-axis-2024x30x250|int8"
+    "int8-run250-self|reverse-middle-axis-2024x30x250|int8"
+  )
 elif [[ "${profile_suite}" == "int32-row-batch" ]]; then
   # The first pair remains key 9 in both builds; feature ON changes only the
   # reused leaf from one row/slot to two.  The per-row key9 and dense key0
@@ -656,6 +679,27 @@ elif [[ "${profile_suite}" == "int32-joint-tile-batch" ]]; then
   specs=(
     "int32-joint-reuse-other|int32-joint-reuse-other-40x30x4097|int32"
     "int32-joint-reuse-self|int32-joint-reuse-self-40x30x4097|int32"
+  )
+elif [[ "${profile_suite}" == "key10-arch" ]]; then
+  # A/B/C architecture-tax matrix.  All key10 probes retain the production
+  # Host plan and physical schedule.  key11 and the full-period key10 leaf are
+  # negative controls and must remain byte-for-byte/runtime invariant.
+  specs=(
+    "key10-direct-short|int32-full-tile-reuse-self-run1024|int32"
+    "key10-direct-long|int32-key10-direct-long-1280x30x1024|int32"
+    "key10-materialized-short|int32-key10-materialized-short-80x30x3000|int32"
+    "key10-materialized-long|int32-key10-materialized-long-400x30x3000|int32"
+    "key10-multisegment|int32-key10-multisegment-80x30x13000|int32"
+    "key11-mirror|int32-key11-direct-mirror-80x30x1024|int32"
+    "key10-full-period-control|int32-key10-full-period-control-80x30x256|int32"
+  )
+elif [[ "${profile_suite}" == "cross-outer-group" ]]; then
+  # Same physical layouts route to key10/key11 with group=1 and to the
+  # output-local bounded key27/key28 executor with group=2.  The two operand
+  # directions must move together; asymmetry rejects the schedule.
+  specs=(
+    "cross-outer-group-self|int32-key10-cross-outer-group-self-1280x30x1024|int32"
+    "cross-outer-group-other|int32-key11-cross-outer-group-other-1280x30x1024|int32"
   )
 elif [[ "${profile_suite}" == "materialized-period" ]]; then
   # The first pair has a 32B-aligned compact repeat and must switch from

@@ -302,6 +302,21 @@ LARGE_CASES = (
         (2024, 30, 100),
         (torch.int32,),
     ),
+    # Probe E controls share physical key10 but deliberately select opposite
+    # leaves.  run256 fits the complete 30-row period in one batch; run1024
+    # is still single-segment but the UB planner limits it to eight rows.
+    MatrixCase(
+        "int32-key10-full-period-probe-control",
+        (80, 1, 256),
+        (80, 30, 256),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-key10-multi-batch-probe-control",
+        (80, 1, 1024),
+        (80, 30, 1024),
+        (torch.int32,),
+    ),
     # Compact-gather coverage beyond the former 27-phase proxy limit. run300
     # owns 75 lookup phases; run500 owns 125 and also requires the compact UB
     # planner to reduce the row batch below the row-pitched maximum.
@@ -427,6 +442,37 @@ LARGE_CASES = (
         (32, 1, 1, 1024),
         (torch.int32,),
     ),
+    # run256 first satisfies the full-period key10/11 pipeline gates. The
+    # reused-SELF direction may then be promoted to key27 when the changing
+    # period is invariant across the outer axis; reused-OTHER deliberately
+    # remains on key11 until it has an independent positive performance A/B.
+    MatrixCase(
+        "int32-key10-cross-outer-promotion-reuse-self",
+        (2024, 1, 1, 256),
+        (1, 1, 30, 256),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-key11-cross-outer-promotion-control",
+        (1, 1, 30, 256),
+        (2024, 1, 1, 256),
+        (torch.int32,),
+    ),
+    # group=2 builds promote these K=3 layouts from key10/key11 to the
+    # bounded output-local key27/key28 executor. group=1 remains the exact
+    # production control on the original multi-batch paths.
+    MatrixCase(
+        "int32-bounded-cross-outer-reuse-self",
+        (96, 1, 1, 1024),
+        (1, 1, 30, 1024),
+        (torch.int32,),
+    ),
+    MatrixCase(
+        "int32-bounded-cross-outer-reuse-other",
+        (1, 1, 30, 1024),
+        (96, 1, 1, 1024),
+        (torch.int32,),
+    ),
     # Narrow compact cross-outer keeps the one 30 x 100 changing period in UB
     # while streaming all 2024 reused rows.  Both exact narrow lowerings and
     # both Greater operand orders must preserve their established semantics.
@@ -455,6 +501,22 @@ LARGE_CASES = (
         (1, 4, 30, 100),
         (512, 1, 1, 100),
         (torch.bfloat16, torch.int8),
+    ),
+    # INT8 compact gather needs a 16-row group here so each 126-byte row group
+    # begins at a 32-byte UB address.  Host allocation and Device execution
+    # must consume the same planned group.  Keep both operand orientations
+    # because they dispatch to independent keys 29 and 21.
+    MatrixCase(
+        "int8-compact-planned-group-reuse-other-run126",
+        (2024, 30, 126),
+        (2024, 1, 126),
+        (torch.int8,),
+    ),
+    MatrixCase(
+        "int8-compact-planned-group-reuse-self-run126",
+        (2024, 1, 126),
+        (2024, 30, 126),
+        (torch.int8,),
     ),
     MatrixCase(
         "int32-cross-period-resident-reuse-self-multisegment",

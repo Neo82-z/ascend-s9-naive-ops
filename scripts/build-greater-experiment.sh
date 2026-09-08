@@ -21,7 +21,14 @@ int32_max_eq_compare="${ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE:-OFF}"
 int32_ub_broadcast_flat="${ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT:-OFF}"
 int32_max_tile_elements="${ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS:-0}"
 int32_route_probe_mask="${ASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK:-0}"
+int32_key10_full_period_probe="${ASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE:-OFF}"
+key10_arch="${ASCEND_S9_GREATER_KEY10_ARCH:-CURRENT}"
+int32_pipeline_changing_l2_bypass="${ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS:-OFF}"
+int32_pipeline_contiguous_changing="${ASCEND_S9_GREATER_INT32_PIPELINE_CONTIGUOUS_CHANGING:-OFF}"
+int32_cross_outer_output_group="${ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP:-1}"
 fp32_dense_tile_elements="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
+fp32_dense_l2_bypass_mask="${ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK:-0}"
+int8_compact_priority="${ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY:-OFF}"
 save_kernel_temps="${ASCEND_S9_SAVE_KERNEL_TEMPS:-ON}"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
 
@@ -79,9 +86,110 @@ if [[ ! "${int32_route_probe_mask}" =~ ^(0|1024|144704000|170917888|180355072)$ 
   echo "ASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK must be 0 or an audited A/B/C/key10 mask" >&2
   exit 2
 fi
+if [[ "${int32_key10_full_period_probe}" != "ON" && \
+      "${int32_key10_full_period_probe}" != "OFF" ]]; then
+  echo "ASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE must be ON or OFF" >&2
+  exit 2
+fi
+if [[ "${int32_key10_full_period_probe}" == "ON" && \
+      "${int32_route_probe_mask}" != "0" ]]; then
+  echo "key10 full-period probe requires route-probe mask 0" >&2
+  exit 2
+fi
+if [[ "${key10_arch}" != "CURRENT" && \
+      "${key10_arch}" != "FIXED_CONTROL" && \
+      "${key10_arch}" != "STATIC_EVENTS" ]]; then
+  echo "ASCEND_S9_GREATER_KEY10_ARCH must be CURRENT, FIXED_CONTROL, or STATIC_EVENTS" >&2
+  exit 2
+fi
+if [[ "${int32_pipeline_changing_l2_bypass}" != "ON" && \
+      "${int32_pipeline_changing_l2_bypass}" != "OFF" ]]; then
+  echo "ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS must be ON or OFF" >&2
+  exit 2
+fi
+if [[ "${int32_pipeline_changing_l2_bypass}" == "ON" && \
+      ( "${inner_run_double_buffer}" != "ON" || \
+        "${int32_reused_row_batch}" != "ON" || \
+        "${int32_max_eq_compare}" != "ON" || \
+        "${int32_ub_broadcast_flat}" != "ON" ) ]]; then
+  echo "INT32 pipeline changing-input L2 bypass requires the audited exact INT32 pipeline configuration" >&2
+  exit 2
+fi
+if [[ "${int32_pipeline_changing_l2_bypass}" == "ON" && \
+      ( "${int32_route_probe_mask}" != "0" || \
+        "${int32_key10_full_period_probe}" != "OFF" || \
+        "${key10_arch}" != "CURRENT" ) ]]; then
+  echo "INT32 pipeline changing-input L2 bypass cannot be combined with key10 probes or architecture variants" >&2
+  exit 2
+fi
+if [[ "${int32_pipeline_contiguous_changing}" != "ON" && \
+      "${int32_pipeline_contiguous_changing}" != "OFF" ]]; then
+  echo "ASCEND_S9_GREATER_INT32_PIPELINE_CONTIGUOUS_CHANGING must be ON or OFF" >&2
+  exit 2
+fi
+if [[ "${int32_pipeline_contiguous_changing}" == "ON" && \
+      ( "${int32_pipeline_changing_l2_bypass}" != "ON" || \
+        "${inner_run_double_buffer}" != "ON" || \
+        "${int32_reused_row_batch}" != "ON" || \
+        "${int32_max_eq_compare}" != "ON" || \
+        "${int32_ub_broadcast_flat}" != "ON" ) ]]; then
+  echo "INT32 pipeline contiguous changing MTE2 requires the L2-bypass exact INT32 pipeline baseline" >&2
+  exit 2
+fi
+if [[ ! "${int32_cross_outer_output_group}" =~ ^(1|2|4)$ ]]; then
+  echo "ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP must be 1, 2, or 4" >&2
+  exit 2
+fi
+if [[ "${int32_cross_outer_output_group}" != "1" && \
+      ( "${int32_pipeline_changing_l2_bypass}" != "ON" || \
+        "${int32_pipeline_contiguous_changing}" != "OFF" || \
+        "${inner_run_double_buffer}" != "ON" || \
+        "${int32_reused_row_batch}" != "ON" || \
+        "${int32_max_eq_compare}" != "ON" || \
+        "${int32_ub_broadcast_flat}" != "ON" || \
+        "${int32_route_probe_mask}" != "0" || \
+        "${int32_key10_full_period_probe}" != "OFF" || \
+        "${key10_arch}" != "CURRENT" ) ]]; then
+  echo "grouped INT32 cross-outer requires the unprobed L2-bypass exact INT32 pipeline baseline and packed-MTE2 OFF" >&2
+  exit 2
+fi
+if [[ "${int32_pipeline_contiguous_changing}" == "ON" && \
+      ( "${int32_route_probe_mask}" != "0" || \
+        "${int32_key10_full_period_probe}" != "OFF" || \
+        "${key10_arch}" != "CURRENT" ) ]]; then
+  echo "INT32 pipeline contiguous changing MTE2 cannot be combined with key10 probes or architecture variants" >&2
+  exit 2
+fi
+if [[ "${key10_arch}" != "CURRENT" && \
+      "${int32_route_probe_mask}" != "0" ]]; then
+  echo "key10 architecture variants require route-probe mask 0" >&2
+  exit 2
+fi
+if [[ "${key10_arch}" != "CURRENT" && \
+      "${int32_key10_full_period_probe}" != "OFF" ]]; then
+  echo "key10 architecture variants do not combine with the full-period probe" >&2
+  exit 2
+fi
+if [[ "${key10_arch}" != "CURRENT" && \
+      ( "${inner_run_double_buffer}" != "ON" || \
+        "${int32_reused_row_batch}" != "ON" || \
+        "${int32_max_eq_compare}" != "ON" || \
+        "${int32_ub_broadcast_flat}" != "ON" ) ]]; then
+  echo "key10 architecture variants require the audited exact INT32 pipeline configuration" >&2
+  exit 2
+fi
 if [[ "${fp32_dense_tile_elements}" != "4096" && \
       "${fp32_dense_tile_elements}" != "8192" ]]; then
   echo "ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS must be 4096 or 8192" >&2
+  exit 2
+fi
+if [[ ! "${fp32_dense_l2_bypass_mask}" =~ ^(0|1|2|3)$ ]]; then
+  echo "ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK must be 0, 1, 2, or 3" >&2
+  exit 2
+fi
+if [[ "${int8_compact_priority}" != "ON" && \
+      "${int8_compact_priority}" != "OFF" ]]; then
+  echo "ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY must be ON or OFF" >&2
   exit 2
 fi
 if [[ "${int32_max_tile_elements}" -gt 10752 || \
@@ -188,8 +296,31 @@ fi
 if [[ "${int32_route_probe_mask}" != "0" ]]; then
   config_label+="-routepm${int32_route_probe_mask}"
 fi
+if [[ "${int32_key10_full_period_probe}" == "ON" ]]; then
+  config_label+="-k10fullp1"
+fi
+if [[ "${key10_arch}" == "FIXED_CONTROL" ]]; then
+  config_label+="-k10arch-fixed"
+elif [[ "${key10_arch}" == "STATIC_EVENTS" ]]; then
+  config_label+="-k10arch-static-events"
+fi
+if [[ "${int32_pipeline_changing_l2_bypass}" == "ON" ]]; then
+  config_label+="-i32pipel2bypass"
+fi
+if [[ "${int32_pipeline_contiguous_changing}" == "ON" ]]; then
+  config_label+="-i32pipecontigmte2"
+fi
+if [[ "${int32_cross_outer_output_group}" != "1" ]]; then
+  config_label+="-i32crossgroup${int32_cross_outer_output_group}"
+fi
 if [[ "${fp32_dense_tile_elements}" != "4096" ]]; then
   config_label+="-f32tile${fp32_dense_tile_elements}"
+fi
+if [[ "${fp32_dense_l2_bypass_mask}" != "0" ]]; then
+  config_label+="-f32l2b${fp32_dense_l2_bypass_mask}"
+fi
+if [[ "${int8_compact_priority}" == "ON" ]]; then
+  config_label+="-i8compact1"
 fi
 experiment_base="${ASCEND_S9_EXPERIMENT_LABEL:-${config_label}}"
 if [[ ! "${experiment_base}" =~ ^[A-Za-z0-9._-]+$ ]]; then
@@ -249,7 +380,14 @@ fi
   echo "  -DASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT=${int32_ub_broadcast_flat}"
   echo "  -DASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS=${int32_max_tile_elements}"
   echo "  -DASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK=${int32_route_probe_mask}"
+  echo "  -DASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE=${int32_key10_full_period_probe}"
+  echo "  -DASCEND_S9_GREATER_KEY10_ARCH=${key10_arch}"
+  echo "  -DASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS=${int32_pipeline_changing_l2_bypass}"
+  echo "  -DASCEND_S9_GREATER_INT32_PIPELINE_CONTIGUOUS_CHANGING=${int32_pipeline_contiguous_changing}"
+  echo "  -DASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP=${int32_cross_outer_output_group}"
   echo "  -DASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS=${fp32_dense_tile_elements}"
+  echo "  -DASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK=${fp32_dense_l2_bypass_mask}"
+  echo "  -DASCEND_S9_GREATER_INT8_COMPACT_PRIORITY=${int8_compact_priority}"
   echo "  -DASCEND_S9_GREATER_MATERIALIZED_PERIOD=${materialized_period}"
   echo "  -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD=${cross_scalar_period}"
   echo "  -DASCEND_S9_SAVE_KERNEL_TEMPS=${save_kernel_temps}"
@@ -268,7 +406,14 @@ fi
     -DASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT="${int32_ub_broadcast_flat}" \
     -DASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS="${int32_max_tile_elements}" \
     -DASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK="${int32_route_probe_mask}" \
+    -DASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE="${int32_key10_full_period_probe}" \
+    -DASCEND_S9_GREATER_KEY10_ARCH="${key10_arch}" \
+    -DASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS="${int32_pipeline_changing_l2_bypass}" \
+    -DASCEND_S9_GREATER_INT32_PIPELINE_CONTIGUOUS_CHANGING="${int32_pipeline_contiguous_changing}" \
+    -DASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP="${int32_cross_outer_output_group}" \
     -DASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS="${fp32_dense_tile_elements}" \
+    -DASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK="${fp32_dense_l2_bypass_mask}" \
+    -DASCEND_S9_GREATER_INT8_COMPACT_PRIORITY="${int8_compact_priority}" \
     -DASCEND_S9_GREATER_MATERIALIZED_PERIOD="${materialized_period}" \
     -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD="${cross_scalar_period}" \
     -DASCEND_S9_SAVE_KERNEL_TEMPS="${save_kernel_temps}"
@@ -382,7 +527,14 @@ fi
   echo "int32_ub_broadcast_flat=${int32_ub_broadcast_flat}"
   echo "int32_max_tile_elements=${int32_max_tile_elements}"
   echo "int32_route_probe_mask=${int32_route_probe_mask}"
+  echo "int32_key10_full_period_probe=${int32_key10_full_period_probe}"
+  echo "key10_arch=${key10_arch}"
+  echo "int32_pipeline_changing_l2_bypass=${int32_pipeline_changing_l2_bypass}"
+  echo "int32_pipeline_contiguous_changing=${int32_pipeline_contiguous_changing}"
+  echo "int32_cross_outer_output_group=${int32_cross_outer_output_group}"
   echo "fp32_dense_tile_elements=${fp32_dense_tile_elements}"
+  echo "fp32_dense_l2_bypass_mask=${fp32_dense_l2_bypass_mask}"
+  echo "int8_compact_priority=${int8_compact_priority}"
   echo "materialized_period=${materialized_period}"
   echo "cross_scalar_period=${cross_scalar_period}"
   echo "save_kernel_temps=${save_kernel_temps}"

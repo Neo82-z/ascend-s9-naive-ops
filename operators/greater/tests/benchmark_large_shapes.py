@@ -97,10 +97,34 @@ CASES = {
             "fp32-contiguous-key0-40core-large-control",
         ),
         BenchmarkCase(
+            "fp32-dense-key0-256tiles",
+            (256, 4096),
+            (256, 4096),
+            "fp32-contiguous-key0-9mib-working-set-control",
+        ),
+        BenchmarkCase(
+            "fp32-dense-key0-512tiles",
+            (512, 4096),
+            (512, 4096),
+            "fp32-contiguous-key0-18mib-working-set-control",
+        ),
+        BenchmarkCase(
+            "fp32-dense-key0-1024tiles",
+            (1024, 4096),
+            (1024, 4096),
+            "fp32-contiguous-key0-36mib-working-set-control",
+        ),
+        BenchmarkCase(
             "fp32-dense-key0-large-tail",
             (6072001,),
             (6072001,),
             "fp32-contiguous-key0-large-tail",
+        ),
+        BenchmarkCase(
+            "fp32-dense-key0-l2-capacity",
+            (16384, 1024),
+            (16384, 1024),
+            "fp32-contiguous-key0-two-inputs-exceed-b4-l2",
         ),
         BenchmarkCase(
             "row-aligned-2024x3008",
@@ -229,6 +253,73 @@ CASES = {
             (2024, 1, 96),
             (2024, 30, 96),
             "materialized-period-self(aligned-repeat)",
+        ),
+        # Boundary control for compact-gather route priority.  run=64 is
+        # legal for whole-period materialization but intentionally fails the
+        # compact-gather runElements > 64 admission gate.
+        BenchmarkCase(
+            "middle-axis-aligned-2024x30x64",
+            (2024, 30, 64),
+            (2024, 1, 64),
+            "materialized-period-other(compact-ineligible-boundary)",
+        ),
+        BenchmarkCase(
+            "reverse-middle-axis-aligned-2024x30x64",
+            (2024, 1, 64),
+            (2024, 30, 64),
+            "materialized-period-self(compact-ineligible-boundary)",
+        ),
+        # INT8 padding-cost envelope.  All four logical runs are unaligned to
+        # the 256-element Vector repeat, but their materialization inflation
+        # falls from 3.76x to 1.02x.  These cases prevent route priority from
+        # treating every padded materialization as equally expensive.
+        BenchmarkCase(
+            "middle-axis-2024x30x68",
+            (2024, 30, 68),
+            (2024, 1, 68),
+            "int8-route-envelope-other(pad-3.76x)",
+        ),
+        BenchmarkCase(
+            "reverse-middle-axis-2024x30x68",
+            (2024, 1, 68),
+            (2024, 30, 68),
+            "int8-route-envelope-self(pad-3.76x)",
+        ),
+        BenchmarkCase(
+            "middle-axis-2024x30x124",
+            (2024, 30, 124),
+            (2024, 1, 124),
+            "int8-route-envelope-other(pad-2.06x)",
+        ),
+        BenchmarkCase(
+            "reverse-middle-axis-2024x30x124",
+            (2024, 1, 124),
+            (2024, 30, 124),
+            "int8-route-envelope-self(pad-2.06x)",
+        ),
+        BenchmarkCase(
+            "middle-axis-2024x30x126",
+            (2024, 30, 126),
+            (2024, 1, 126),
+            "int8-compact-group-boundary-other(required-group-16)",
+        ),
+        BenchmarkCase(
+            "middle-axis-2024x30x252",
+            (2024, 30, 252),
+            (2024, 1, 252),
+            "int8-compact-group-boundary-other(group-8)",
+        ),
+        BenchmarkCase(
+            "middle-axis-2024x30x250",
+            (2024, 30, 250),
+            (2024, 1, 250),
+            "int8-route-envelope-other(pad-1.02x)",
+        ),
+        BenchmarkCase(
+            "reverse-middle-axis-2024x30x250",
+            (2024, 1, 250),
+            (2024, 30, 250),
+            "int8-route-envelope-self(pad-1.02x)",
         ),
         BenchmarkCase(
             "scalar-row-middle-2024x30x100",
@@ -381,6 +472,71 @@ CASES = {
             (80, 30, 1024),
             "inner-run(int32,reuse-self;full-tile-16-phases)",
         ),
+        # Architecture-tax controls for physical key10.  The long cases keep
+        # the same period and per-batch geometry as their short counterparts;
+        # only the number of complete outer periods increases.  run3000 makes
+        # the row stride too wide for the direct repeat-stride leaf, while
+        # run13000 exercises the same key10 executor over multiple segments.
+        BenchmarkCase(
+            "int32-key10-direct-long-1280x30x1024",
+            (1280, 1, 1024),
+            (1280, 30, 1024),
+            "inner-run(int32,reuse-self;key10-direct-long-steady)",
+        ),
+        BenchmarkCase(
+            "int32-key10-materialized-short-80x30x3000",
+            (80, 1, 3000),
+            (80, 30, 3000),
+            "inner-run(int32,reuse-self;key10-materialized-short)",
+        ),
+        BenchmarkCase(
+            "int32-key10-materialized-long-400x30x3000",
+            (400, 1, 3000),
+            (400, 30, 3000),
+            "inner-run(int32,reuse-self;key10-materialized-long-steady)",
+        ),
+        BenchmarkCase(
+            "int32-key10-multisegment-80x30x13000",
+            (80, 1, 13000),
+            (80, 30, 13000),
+            "inner-run(int32,reuse-self;key10-multisegment)",
+        ),
+        BenchmarkCase(
+            "int32-key11-direct-mirror-80x30x1024",
+            (80, 30, 1024),
+            (80, 1, 1024),
+            "inner-run(int32,reuse-other;key11-mirror-control)",
+        ),
+        BenchmarkCase(
+            "int32-key11-direct-long-1280x30x1024",
+            (1280, 30, 1024),
+            (1280, 1, 1024),
+            "inner-run(int32,reuse-other;key11-mirror-long-steady)",
+        ),
+        BenchmarkCase(
+            "int32-key10-full-period-control-80x30x256",
+            (80, 1, 256),
+            (80, 30, 256),
+            "inner-run(int32,reuse-self;key10-full-period-control)",
+        ),
+        BenchmarkCase(
+            "int32-key10-cross-outer-reuse-self-run256",
+            (2024, 1, 1, 256),
+            (1, 1, 30, 256),
+            "inner-run(int32,reuse-self;key10-cross-outer-candidate)",
+        ),
+        BenchmarkCase(
+            "int32-key10-cross-outer-group-self-1280x30x1024",
+            (1280, 1, 1, 1024),
+            (1, 1, 30, 1024),
+            "inner-run(int32,reuse-self;key10-to-bounded-key27)",
+        ),
+        BenchmarkCase(
+            "int32-key11-cross-outer-group-other-1280x30x1024",
+            (1, 1, 30, 1024),
+            (1280, 1, 1, 1024),
+            "inner-run(int32,reuse-other;key11-to-bounded-key28)",
+        ),
         BenchmarkCase(
             "int32-full-tile-reuse-self-run1984",
             (80, 1, 1984),
@@ -512,6 +668,8 @@ CASE2_DIAGNOSTIC_CASES = (
     "reverse-middle-axis-2024x30x100",
     "middle-axis-aligned-2024x30x96",
     "reverse-middle-axis-aligned-2024x30x96",
+    "middle-axis-aligned-2024x30x64",
+    "reverse-middle-axis-aligned-2024x30x64",
     "scalar-row-middle-2024x30x100",
     "reverse-scalar-row-middle-2024x30x100",
     "scalar-row-long-256x8x3000",
@@ -685,11 +843,13 @@ def run_case(
     wall_samples_us = None
     task_samples_us = None
     if single_launch_profile:
+        cache_guard = precondition() if precondition else None
         actual_npu, elapsed_us = run_validated_single_launch(
             lambda: custom_ops_lib.custom_op(self_npu, other_npu),
             torch.npu.synchronize,
             validate,
         )
+        del cache_guard
         reported_warmup = 0
         reported_iterations = 1
         profile_scope = "single-launch"
@@ -803,8 +963,15 @@ def main() -> int:
         args.single_launch_profile or args.sample_each_launch
     ):
         raise ValueError("task event sampling is mutually exclusive with other protocols")
-    if args.cache_state != "greater-only" and not args.task_event_samples:
-        raise ValueError("Mul cache preconditioning requires --task-event-samples")
+    if (
+        args.cache_state != "greater-only"
+        and not args.task_event_samples
+        and not args.single_launch_profile
+    ):
+        raise ValueError(
+            "Mul cache preconditioning requires --task-event-samples "
+            "or --single-launch-profile"
+        )
 
     custom_opapi = load_custom_opapi()
     custom_ops_lib = load_case_extension()

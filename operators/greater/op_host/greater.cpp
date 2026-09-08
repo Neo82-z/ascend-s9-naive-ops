@@ -36,6 +36,12 @@
 #ifndef CONFIG_CROSS_SCALAR_PERIOD
 #define CONFIG_CROSS_SCALAR_PERIOD 0
 #endif
+#ifndef CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP
+#define CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP 1
+#endif
+#ifndef CONFIG_INT8_COMPACT_PRIORITY
+#define CONFIG_INT8_COMPACT_PRIORITY 0
+#endif
 
 namespace {
 
@@ -71,6 +77,10 @@ constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
 constexpr uint64_t CROSS_OUTER_MIN_DMA_BYTES = 16 * 1024;
 constexpr uint64_t CROSS_OUTER_SINGLE_PERIOD_MIN_DMA_BYTES = 12000;
 constexpr uint32_t CROSS_OUTER_MAX_BATCHES_PER_PERIOD = 2;
+constexpr uint32_t INT32_CROSS_OUTER_OUTPUT_GROUP =
+    CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP;
+constexpr bool USE_INT8_COMPACT_PRIORITY =
+    CONFIG_INT8_COMPACT_PRIORITY != 0;
 constexpr uint32_t INT32_DIRECT_COUNT_ELEMENTS =
     2 * INT32_MAX_REPEAT_ELEMENTS;
 // dav-c220 exposes 192 KiB of physical UB, but CANN 8.5 reserves the top
@@ -96,6 +106,11 @@ static_assert(
 static_assert(
     FP32_DENSE_TILE == 4096 || FP32_DENSE_TILE == 8192,
     "FP32 dense tile must be 4096 or 8192 elements");
+static_assert(
+    INT32_CROSS_OUTER_OUTPUT_GROUP == 1 ||
+        INT32_CROSS_OUTER_OUTPUT_GROUP == 2 ||
+        INT32_CROSS_OUTER_OUTPUT_GROUP == 4,
+    "INT32 cross-outer output group must be 1, 2, or 4");
 
 // Host 侧先按广播形态分类，再通过 tiling key 让 device 侧只执行对应路径。
 // 这样常见形态不必全部退化到逐元素地址计算的 GENERAL 路径。
@@ -1268,6 +1283,47 @@ uint64_t EstimateInt32DoubleBufferFlatUbBytes(
         flatInputBytes;
 }
 
+uint64_t EstimateInt32GroupedCrossOuterUbBytes(
+    const BroadcastTiling &tiling, uint32_t batchRows,
+    uint32_t outputGroupRows)
+{
+    // The bounded cross-outer executor owns one row-pitched reused group,
+    // one packed changing batch and one complete packed output panel.  Its
+    // exact INT32 chain keeps a disjoint extrema tensor, packed mask and half
+    // result; unlike key10, the output panel cannot alias extrema because it
+    // survives across every changing batch in the period.
+    const uint64_t inputRowBytes =
+        static_cast<uint64_t>(tiling.tileElements) * sizeof(int32_t);
+    const uint64_t computeElements =
+        static_cast<uint64_t>(batchRows) * tiling.tileElements;
+    const uint64_t reusedQueueBytes =
+        static_cast<uint64_t>(outputGroupRows) * inputRowBytes;
+    const uint64_t changingQueueBytes =
+        static_cast<uint64_t>(batchRows) * inputRowBytes;
+    // G=2 can retain a complete output panel and issue one contiguous MTE3.
+    // G=4 would spend most of UB on that lifetime, so it retains only one
+    // G x batch panel and writes it with one bounded-stride MTE3 per batch.
+    // Both layouts preserve the final (outer,row,column) order.
+    const bool streamOutputByBatch = outputGroupRows >= 4;
+    const uint64_t outputRows = static_cast<uint64_t>(outputGroupRows) *
+        (streamOutputByBatch ? batchRows : tiling.periodRows);
+    const uint64_t outputQueueBytes = outputRows *
+        AlignUp(tiling.tileElements, DATA_COPY_ALIGN_BYTES);
+    const uint64_t extremaBytes = computeElements * sizeof(int32_t);
+    const uint64_t maskBytes = AlignUp(
+        CeilDiv(computeElements, 8), DATA_COPY_ALIGN_BYTES);
+    const uint64_t halfBytes = computeElements * sizeof(uint16_t);
+    const bool reuseSelf =
+        tiling.selfRowStep == 0 && tiling.otherRowStep != 0;
+    const uint64_t selectOneBytes =
+        reuseSelf ? DATA_COPY_ALIGN_BYTES : 0;
+    // Reused-OTHER policies retain the established 256-byte SELF bank phase.
+    const uint64_t reusedOtherPhaseBytes = reuseSelf ? 0 : 256;
+    return reusedQueueBytes + changingQueueBytes + outputQueueBytes +
+        extremaBytes + maskBytes + halfBytes + selectOneBytes +
+        reusedOtherPhaseBytes;
+}
+
 uint64_t EstimateInt32CompactGatherUbBytes(
     const BroadcastTiling &tiling, uint32_t batchRows,
     uint32_t gatherIndexCount)
@@ -1626,8 +1682,12 @@ bool ConfigureInt8CompactGather(const TargetInfo &target,
 
     const uint32_t runElements = static_cast<uint32_t>(tiling.runElements);
     const uint32_t periodRows = static_cast<uint32_t>(tiling.periodRows);
+    // A compact group boundary must also be a 32-byte boundary in the packed
+    // changing/output tensors.  Unlike row-pitched batching, this group may
+    // not be capped at BATCH_ROWS: run=126 needs 16 rows (2016 bytes), while
+    // a 12-row cap would place the next Vector input at byte 1512.
     const uint32_t computeGroupRows = std::min<uint32_t>(
-        BATCH_ROWS,
+        periodRows,
         DATA_COPY_ALIGN_BYTES / GreatestCommonDivisor(
             runElements, DATA_COPY_ALIGN_BYTES));
     const uint32_t computeAlignment =
@@ -1701,7 +1761,8 @@ bool HasAdjacentCompactPeriodReuse(
 }
 
 bool ShouldUseCrossOuterReuse(
-    const BroadcastTiling &tiling, ge::DataType dataType, uint32_t blockDim)
+    BroadcastTiling &tiling, ge::DataType dataType, uint32_t blockDim,
+    uint64_t usableUbBytes)
 {
     if (dataType != ge::DT_INT32 || blockDim == 0 ||
         !USE_INT32_ROW_BATCH || !USE_INT32_MAX_EQ ||
@@ -1766,8 +1827,106 @@ bool ShouldUseCrossOuterReuse(
         return false;
     }
     const uint64_t uniquePeriodCount = rowsPerOuter / tiling.periodRows;
-    const uint64_t batchesPerPeriod =
+    uint64_t batchesPerPeriod =
         CeilDiv(tiling.periodRows, tiling.batchRows);
+
+    if (INT32_CROSS_OUTER_OUTPUT_GROUP > 1) {
+        const uint64_t groupCount = CeilDiv(
+            outerCount,
+            static_cast<uint64_t>(INT32_CROSS_OUTER_OUTPUT_GROUP));
+        const uint64_t changingRowStep = reuseSelf
+            ? tiling.otherRowStep
+            : tiling.selfRowStep;
+        const uint64_t reusedOuterStride = reuseSelf
+            ? tiling.selfStride[crossAxis]
+            : tiling.otherStride[crossAxis];
+        const uint64_t rowStrideBlocks =
+            static_cast<uint64_t>(tiling.tileElements) * sizeof(int32_t) /
+            DATA_COPY_ALIGN_BYTES;
+        if (uniquePeriodCount != 1 ||
+            batchesPerPeriod <= CROSS_OUTER_MAX_BATCHES_PER_PERIOD ||
+            batchesPerPeriod > 16 ||
+            groupCount < blockDim ||
+            tiling.runElements != tiling.tileElements ||
+            changingRowStep != tiling.runElements ||
+            reusedOuterStride < tiling.runElements ||
+            (reusedOuterStride - tiling.runElements) >
+                std::numeric_limits<uint32_t>::max() / sizeof(int32_t) ||
+            tiling.tileElements % INT32_MAX_REPEAT_ELEMENTS != 0 ||
+            rowStrideBlocks > MAX_BINARY_REPEAT_STRIDE_BLOCKS ||
+            tiling.periodRows >
+                std::numeric_limits<uint32_t>::max() /
+                    INT32_CROSS_OUTER_OUTPUT_GROUP) {
+            return false;
+        }
+
+        // A grouped panel may spend UB on output lifetime, but it may not buy
+        // that lifetime by increasing the number of exact compute leaves.
+        // Search the largest legal batch so the candidate's K is never above
+        // the already-selected key10/key11 baseline K.
+        const uint64_t baselineBatchesPerPeriod = batchesPerPeriod;
+        uint32_t selectedBatchRows = 0;
+        uint64_t selectedBatchesPerPeriod = 0;
+        const uint32_t maximumCandidateRows = static_cast<uint32_t>(
+            std::min<uint64_t>(tiling.batchRows, tiling.periodRows));
+        for (uint32_t candidateRows = maximumCandidateRows;
+             candidateRows >= 2;
+             --candidateRows) {
+            const uint64_t candidateBatches =
+                CeilDiv(tiling.periodRows, candidateRows);
+            if (candidateBatches <= CROSS_OUTER_MAX_BATCHES_PER_PERIOD ||
+                candidateBatches > 16 ||
+                candidateBatches > baselineBatchesPerPeriod) {
+                continue;
+            }
+            const uint64_t tailRows = tiling.periodRows -
+                (candidateBatches - 1) * candidateRows;
+            const uint64_t minimumRows = std::min<uint64_t>(
+                candidateRows, tailRows);
+            const uint64_t maximumOutputGapBytes =
+                (tiling.periodRows - minimumRows) * tiling.tileElements;
+            if ((static_cast<uint64_t>(candidateRows) *
+                    tiling.tileElements) %
+                        INT32_DIRECT_COUNT_ELEMENTS != 0 ||
+                (tailRows * tiling.tileElements) %
+                        INT32_DIRECT_COUNT_ELEMENTS != 0 ||
+                maximumOutputGapBytes >
+                    std::numeric_limits<uint32_t>::max() ||
+                minimumRows * tiling.runElements * sizeof(int32_t) <
+                    CROSS_OUTER_SINGLE_PERIOD_MIN_DMA_BYTES ||
+                EstimateInt32GroupedCrossOuterUbBytes(
+                    tiling, candidateRows,
+                    INT32_CROSS_OUTER_OUTPUT_GROUP) > usableUbBytes) {
+                continue;
+            }
+            selectedBatchRows = candidateRows;
+            selectedBatchesPerPeriod = candidateBatches;
+            break;
+        }
+        if (selectedBatchRows == 0) {
+            return false;
+        }
+
+        // Baseline key10/key11: one reused MTE2 plus K changing MTE2 and K
+        // output MTE3 commands per outer coordinate. G=2 retains a complete
+        // output panel and needs one packed MTE3 per group. G=4 retains only
+        // one batch panel and uses K bounded-stride MTE3 commands per group.
+        // Demand a 25% total command reduction before promotion.
+        const uint64_t baselineCommands = outerCount *
+            (1 + 2 * baselineBatchesPerPeriod);
+        const uint64_t outputCommandsPerGroup =
+            INT32_CROSS_OUTER_OUTPUT_GROUP >= 4
+            ? selectedBatchesPerPeriod : 1;
+        const uint64_t candidateCommands = groupCount *
+            (1 + selectedBatchesPerPeriod + outputCommandsPerGroup);
+        if (candidateCommands * 4 > baselineCommands * 3) {
+            return false;
+        }
+
+        tiling.batchRows = selectedBatchRows;
+        return true;
+    }
+
     if (batchesPerPeriod > CROSS_OUTER_MAX_BATCHES_PER_PERIOD) {
         return false;
     }
@@ -2293,6 +2452,26 @@ void ConfigureNarrowResidentRowBatch(
     tiling.batchRows = batchRows;
 }
 
+bool CanSelectInt8CompactGather(const TargetInfo &target,
+    const BroadcastTiling &sourceTiling)
+{
+    if (!USE_INT8_COMPACT_PRIORITY) {
+        return false;
+    }
+
+    // Evaluate the established compact-gather admission on a copy. This is
+    // deliberately not a new shape predicate: the same block partition,
+    // batch planner, reciprocal proof and exact UB budget used by the real
+    // lowering must all pass before materialized-period may yield priority.
+    BroadcastTiling compactTiling = sourceTiling;
+    const uint32_t blockDim = ConfigureInnerRunMultiCoreTiling(
+        target, compactTiling);
+    ConfigureNarrowResidentRowBatch(
+        target, compactTiling, ge::DT_INT8, blockDim);
+    return ConfigureInt8CompactGather(
+        target, compactTiling, ge::DT_INT8, blockDim);
+}
+
 uint64_t GetInnerRunTilingKey(const TargetInfo &target, BroadcastTiling &tiling,
     ge::DataType dataType, uint32_t blockDim)
 {
@@ -2551,10 +2730,28 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
         tiling.totalElements == tiling.tileElements &&
         inputBytesAligned && outputBytesAligned;
 
-    // Preserve the established specialization priority before the generic INNER_RUN plan.
+    // Evaluate materialized-period on a copy so its metadata is committed
+    // only after route competition.  Aligned INT8 materialization remains
+    // substantially cheaper than compact gather; only the padded executor
+    // may yield when the exact existing compact plan also proves legal.
+    BroadcastTiling materializedTiling = tiling;
     BroadcastKey materializedKey = BroadcastKey::MATERIALIZED_PERIOD_SELF;
-    const bool useMaterializedPeriod = layout.pattern == BroadcastPattern::INNER_RUN &&
-        ConfigureMaterializedPeriod(target, tiling, layout.dataType, materializedKey);
+    const bool hasMaterializedPeriod =
+        layout.pattern == BroadcastPattern::INNER_RUN &&
+        ConfigureMaterializedPeriod(
+            target, materializedTiling, layout.dataType, materializedKey);
+    const bool isPaddedMaterialized =
+        materializedKey == BroadcastKey::PADDED_MATERIALIZED_PERIOD_SELF ||
+        materializedKey == BroadcastKey::PADDED_MATERIALIZED_PERIOD_OTHER;
+    const bool preferInt8Compact =
+        hasMaterializedPeriod && isPaddedMaterialized &&
+        layout.dataType == ge::DT_INT8 &&
+        CanSelectInt8CompactGather(target, tiling);
+    const bool useMaterializedPeriod =
+        hasMaterializedPeriod && !preferInt8Compact;
+    if (useMaterializedPeriod) {
+        tiling = materializedTiling;
+    }
     BroadcastKey crossScalarPeriodKey = BroadcastKey::CROSS_PERIOD_SELF_SCALAR;
     const bool useCrossScalarPeriod = !useMaterializedPeriod && layout.pattern == BroadcastPattern::INNER_RUN &&
         ConfigureCrossScalarPeriod(target, tiling, layout.dataType, crossScalarPeriodKey);
@@ -2592,8 +2789,21 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
         const bool hasGenericReusedOtherBase =
             plan.tilingKey == KeyValue(BroadcastKey::INNER_RUN) &&
             tiling.otherRowStep == 0 && tiling.selfRowStep != 0;
+        // Pipeline admission is not a terminal schedule decision. A layout
+        // may satisfy key10's reused-SELF row-pipeline gates and still expose
+        // an outer axis on which the changing period is invariant. Let the
+        // existing legality/cost test compare that loop interchange as well;
+        // otherwise the first legal pipeline key silently hides key27. The
+        // production group=1 contract still keeps key11 on its established
+        // schedule; the bounded experiment admits the exact key28 mirror so
+        // operand symmetry is part of the A/B rather than an assumption.
         const bool hasCrossOuterBaseKey =
             hasGenericReusedOtherBase || plan.tilingKey == KeyValue(
+                BroadcastKey::INNER_RUN_REUSED_SELF_PIPELINE) ||
+            (INT32_CROSS_OUTER_OUTPUT_GROUP > 1 &&
+             plan.tilingKey == KeyValue(
+                 BroadcastKey::INNER_RUN_REUSED_OTHER_PIPELINE)) ||
+            plan.tilingKey == KeyValue(
                 BroadcastKey::INNER_RUN_REUSED_SELF_RESIDENT_SINGLE_BUFFER) ||
             plan.tilingKey == KeyValue(
                 BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_SINGLE_BUFFER) ||
@@ -2607,7 +2817,8 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
                 BroadcastKey::INNER_RUN_REUSED_OTHER_RESIDENT_GATHER);
         if (hasCrossOuterBaseKey &&
             (ShouldUseCrossOuterReuse(
-                 tiling, layout.dataType, plan.blockDim) ||
+                 tiling, layout.dataType, plan.blockDim,
+                 UsableTpipeUbBytes(target.ubBytes)) ||
              ShouldUseNarrowCompactCrossOuterReuse(
                  tiling, layout.dataType, plan.blockDim))) {
             plan.tilingKey = tiling.selfRowStep == 0

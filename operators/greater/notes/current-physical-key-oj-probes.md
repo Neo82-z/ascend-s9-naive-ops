@@ -76,6 +76,79 @@ Do not submit D unless A/B/C produce `000`.  Then:
   was not effective.  Audit dispatch/observability before any performance
   inference.
 
+## Observed result: hidden Case2 is physical key10
+
+The primary A/B/C census returned `000`. Probe D then produced:
+
+| Case | D result (us) |
+|---:|---:|
+| 1 | 3.73 |
+| 2 | 1185.65 |
+| 3 | 45.81 |
+| 4 | 75.31 |
+| 5 | 196.12 |
+
+Nearby non-key10 probes placed Case2 around 412--433 us.  D therefore added
+about 753 us only to Case2, while the other Cases remained within the known OJ
+fast/slow-state range.  This is a high-confidence route result:
+
+```text
+hidden Case2
+  -> INT32
+  -> reused SELF
+  -> changing OTHER, contiguous, nonzero row step
+  -> INNER_RUN_REUSED_SELF_PIPELINE (physical key10)
+```
+
+The 2.74x result is not a linear performance model.  The second and third
+executions can observe different cache state and share launch-level fixed
+costs.  It proves executor identity only.
+
+## Probe E: distinguish the two key10 leaves
+
+Physical key10 contains two execution graphs:
+
+```text
+segmentCount == 1 && batchRows == periodRows
+    -> ProcessPipelinedInt32FullPeriods (full-period leaf)
+otherwise
+    -> per-period, per-segment multi-batch leaf
+```
+
+Probe E keeps the physical route mask at zero and repeats only the reused-SELF
+full-period leaf two extra times.  It does not repeat key11 or key10's
+multi-batch leaf.  Two correctness controls pin the boundary:
+
+| control | SELF / OTHER | segment | period rows | batch rows | leaf |
+|---|---|---:|---:|---:|---|
+| full | `(80,1,256)` / `(80,30,256)` | 1 | 30 | 30 | full-period |
+| multi | `(80,1,1024)` / `(80,30,1024)` | 1 | 30 | 8 | multi-batch |
+
+Interpret one OJ submission conservatively:
+
+- Case2 near Probe D (about 1185 us): full-period dominates;
+- Case2 near baseline (about 412--433 us): multi-batch dominates;
+- an intermediate result: the official Case may aggregate calls or work from
+  both leaves.  Only then estimate a rough full-period share with
+  `(E - baseline) / (D - baseline)`.
+
+Build Probe E from one clean commit with:
+
+```bash
+./scripts/package-greater-submission.sh \
+  --case-dir /path/to/official/case_910b \
+  --commit HEAD \
+  --expected-soc Ascend910B4 \
+  --destination /data/greater-key10-full-period-probe \
+  --int32-tile-elements 0 \
+  --route-probe-mask 0 \
+  --key10-full-period-probe
+```
+
+The package identity records
+`int32_key10_full_period_probe=ON`. This ZIP is diagnostic only and must never
+replace the mask-zero, Probe-E-off production package.
+
 ## Re-entrancy and correctness gate
 
 `Kernel::Run()` uses per-call work iterators/cursors.  Its queue allocations

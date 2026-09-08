@@ -12,7 +12,7 @@ output_root=""
 suite="all"
 
 usage() {
-  echo "usage: $0 [--build-dir PATH] [--soc-version SOC] [--suite all|compact-batch|window|dense-transport] [--trace] [--warmup N] [--iterations N] [--output-dir PATH]" >&2
+  echo "usage: $0 [--build-dir PATH] [--soc-version SOC] [--suite all|compact-batch|window|dense-transport|key10-roofline] [--trace] [--warmup N] [--iterations N] [--output-dir PATH]" >&2
 }
 
 while [[ $# -gt 0 ]]; do
@@ -37,7 +37,8 @@ if [[ ! "${warmup}" =~ ^[0-9]+$ || ! "${iterations}" =~ ^[1-9][0-9]*$ ]]; then
   exit 2
 fi
 if [[ "${suite}" != "all" && "${suite}" != "compact-batch" &&
-      "${suite}" != "window" && "${suite}" != "dense-transport" ]]; then
+      "${suite}" != "window" && "${suite}" != "dense-transport" &&
+      "${suite}" != "key10-roofline" ]]; then
   usage
   exit 2
 fi
@@ -72,6 +73,20 @@ elif [[ "${suite}" == "dense-transport" ]]; then
     dense_fp32_count
     dense_fp32_repeat
   )
+elif [[ "${suite}" == "key10-roofline" ]]; then
+  variants=(
+    key10_rect_mte2
+    key10_contig_mte2
+    key10_rect_mte3
+    key10_contig_mte3
+    key10_rect_duplex
+    key10_contig_duplex
+    key10_rect_duplex_independent
+    key10_contig_duplex_independent
+    key10_rect_duplex_input_bypass
+    key10_rect_duplex_output_bypass
+    key10_rect_duplex_both_bypass
+  )
 else
   variants=(
     row_loop
@@ -88,6 +103,17 @@ else
     dense_transport_full
     dense_fp32_count
     dense_fp32_repeat
+    key10_rect_mte2
+    key10_contig_mte2
+    key10_rect_mte3
+    key10_contig_mte3
+    key10_rect_duplex
+    key10_contig_duplex
+    key10_rect_duplex_independent
+    key10_contig_duplex_independent
+    key10_rect_duplex_input_bypass
+    key10_rect_duplex_output_bypass
+    key10_rect_duplex_both_bypass
     window_quotient40
     window_bidirectional40
     window_round_robin40

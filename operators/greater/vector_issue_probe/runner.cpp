@@ -31,6 +31,7 @@ constexpr uint32_t kWindowPeriodsPerDomain = 64;
 constexpr uint32_t kWindowRowLength = 100;
 constexpr uint32_t kDenseTransportBlockCount = 48;
 constexpr uint32_t kDenseTransportElements = 6072000;
+constexpr uint32_t kKey10RooflineElements = 39321600;
 constexpr uint32_t kCompactTransportPeriodCount = 2024;
 constexpr uint32_t kCompactTransportRowLength = 300;
 constexpr uint32_t kCompactTransportPeriodRows = 30;
@@ -187,6 +188,17 @@ ProbeData BuildCompactTransportData()
     };
 }
 
+ProbeData BuildKey10RooflineData()
+{
+    return {
+        std::vector<uint8_t>(32, 0),
+        std::vector<uint8_t>(
+            static_cast<size_t>(kKey10RooflineElements) * sizeof(int32_t),
+            0x5a),
+        std::vector<uint8_t>(kKey10RooflineElements, 0xff),
+    };
+}
+
 bool IsCompactTransportVariant(const std::string &variant)
 {
     return variant == "compact_run300_mte2_roofline";
@@ -202,6 +214,21 @@ bool IsDenseVariant(const std::string &variant)
 bool IsDenseTransportVariant(const std::string &variant)
 {
     return variant == "dense_transport_full";
+}
+
+bool IsKey10RooflineVariant(const std::string &variant)
+{
+    return variant == "key10_rect_mte2" ||
+        variant == "key10_contig_mte2" ||
+        variant == "key10_rect_mte3" ||
+        variant == "key10_contig_mte3" ||
+        variant == "key10_rect_duplex" ||
+        variant == "key10_contig_duplex" ||
+        variant == "key10_rect_duplex_independent" ||
+        variant == "key10_contig_duplex_independent" ||
+        variant == "key10_rect_duplex_input_bypass" ||
+        variant == "key10_rect_duplex_output_bypass" ||
+        variant == "key10_rect_duplex_both_bypass";
 }
 
 bool IsWindowVariant(const std::string &variant)
@@ -252,6 +279,7 @@ std::string KernelName(const std::string &variant)
         variant != "dense_transport_full" &&
         variant != "dense_fp32_count" &&
         variant != "dense_fp32_repeat" &&
+        !IsKey10RooflineVariant(variant) &&
         variant != "window_quotient40" &&
         variant != "window_bidirectional40" &&
         variant != "window_round_robin40" &&
@@ -270,6 +298,9 @@ ProbeData BuildProbeData(const std::string &variant)
     }
     if (IsDenseVariant(variant)) {
         return BuildDenseData(!IsDenseTransportVariant(variant));
+    }
+    if (IsKey10RooflineVariant(variant)) {
+        return BuildKey10RooflineData();
     }
     if (IsWindowVariant(variant)) {
         return BuildWindowData();
@@ -398,8 +429,11 @@ int main(int argc, char **argv)
             } else if (IsWindowVariant(variant)) {
                 blockDim = kWindowDomainCount;
             } else if (IsDenseVariant(variant) ||
+                       IsKey10RooflineVariant(variant) ||
                        IsCompactTransportVariant(variant)) {
-                blockDim = kDenseTransportBlockCount;
+                blockDim = IsKey10RooflineVariant(variant)
+                    ? 40
+                    : kDenseTransportBlockCount;
             }
             CHECK_ACL(aclrtLaunchKernelWithConfig(
                 function, blockDim, stream, nullptr, arguments, nullptr));
@@ -425,6 +459,7 @@ int main(int argc, char **argv)
         for (size_t index = 0;
              !IsWindowVariant(variant) &&
                  !IsDenseTransportVariant(variant) &&
+                 !IsKey10RooflineVariant(variant) &&
                  !IsCompactTransportVariant(variant) &&
                  index < actual.size(); ++index) {
             if (actual[index] != data.expected[index]) {

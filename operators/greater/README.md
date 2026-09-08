@@ -14,6 +14,11 @@ y = x1 > x2
 > 决策见 [`RETROSPECTIVE.md`](RETROSPECTIVE.md)。隐藏 Case2 当前 physical key
 > 的三位二进制 OJ census 与批量打包流程见
 > [`notes/current-physical-key-oj-probes.md`](notes/current-physical-key-oj-probes.md)。
+> 文章第 5/7/8/9 节在 B1 上的逐项审计见
+> [`notes/article-sections-5-7-8-9-b1-audit.md`](notes/article-sections-5-7-8-9-b1-audit.md)；
+> 多层交错双向广播的 key25/26 与 key27/28 镜像实验、动态指令账本和
+> 当前成本模型缺口见
+> [`notes/bidirectional-hierarchical-reuse-b1.md`](notes/bidirectional-hierarchical-reuse-b1.md)。
 
 首个 v0 的验收顺序：
 

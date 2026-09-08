@@ -25,7 +25,14 @@ submission_int32_ub_broadcast_flat="${ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT:
 # schedule must Pareto-reduce exact-Vector, MTE2 and MTE3 issue counts.
 submission_int32_max_tile_elements="${ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS:-10752}"
 submission_int32_route_probe_mask="${ASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK:-0}"
+submission_int32_key10_full_period_probe="${ASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE:-OFF}"
+submission_key10_arch="${ASCEND_S9_GREATER_KEY10_ARCH:-CURRENT}"
+submission_int32_pipeline_changing_l2_bypass="${ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS:-OFF}"
+submission_int32_cross_outer_output_group="${ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP:-1}"
 submission_fp32_dense_tile="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
+submission_fp32_dense_l2_bypass_mask="${ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK:-0}"
+submission_int8_compact_priority="${ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY:-OFF}"
+expected_int32_kernel_sha256="${ASCEND_S9_EXPECTED_GREATER_INT32_KERNEL_SHA256:-}"
 submission_work_root="${ASCEND_S9_SUBMISSION_WORK_ROOT:-${TMPDIR:-/tmp}}"
 
 # The official runner starts msprof during the package acceptance check.  On
@@ -74,6 +81,21 @@ Options:
   --route-probe-mask MASK
                      repeat the audited INT32 physical-key set encoded by
                      MASK; 0 disables the probe (default: 0)
+  --key10-full-period-probe
+                     Probe E: repeat only key10's full-period leaf; requires
+                     route-probe mask 0
+  --key10-arch VARIANT
+                     key10 architecture A/B/C: CURRENT, FIXED_CONTROL, or
+                     STATIC_EVENTS
+  --int32-pipeline-changing-l2-bypass
+                     bypass L2 only for the no-reuse changing input of exact
+                     INT32 key10/key11; requires production pipeline settings
+  --int32-cross-outer-output-group N
+                     group 1, 2, or 4 outer rows in the bounded key27/key28
+                     output-local schedule (default: 1)
+  --int8-compact-priority
+                     let padded INT8 materialized-period plans yield to an
+                     already-legal compact-gather plan
   --keep-worktree    preserve the isolated worktree after success
   -h, --help         show this help
 EOF
@@ -112,6 +134,26 @@ while [[ $# -gt 0 ]]; do
     --route-probe-mask)
       submission_int32_route_probe_mask="${2:-}"
       shift 2
+      ;;
+    --key10-full-period-probe)
+      submission_int32_key10_full_period_probe=ON
+      shift
+      ;;
+    --key10-arch)
+      submission_key10_arch="${2:-}"
+      shift 2
+      ;;
+    --int32-pipeline-changing-l2-bypass)
+      submission_int32_pipeline_changing_l2_bypass=ON
+      shift
+      ;;
+    --int32-cross-outer-output-group)
+      submission_int32_cross_outer_output_group="${2:-}"
+      shift 2
+      ;;
+    --int8-compact-priority)
+      submission_int8_compact_priority=ON
+      shift
       ;;
     --keep-worktree)
       keep_worktree=1
@@ -193,6 +235,15 @@ if [[ "${submission_fp32_dense_tile}" != "4096" && \
   echo "ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS must be 4096 or 8192" >&2
   exit 2
 fi
+if [[ ! "${submission_fp32_dense_l2_bypass_mask}" =~ ^(0|1|2|3)$ ]]; then
+  echo "ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK must be 0, 1, 2, or 3" >&2
+  exit 2
+fi
+if [[ "${submission_int8_compact_priority}" != "ON" && \
+      "${submission_int8_compact_priority}" != "OFF" ]]; then
+  echo "ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY must be ON or OFF" >&2
+  exit 2
+fi
 if [[ ! "${submission_int32_max_tile_elements}" =~ ^[0-9]+$ || \
       "${submission_int32_max_tile_elements}" -gt 10752 || \
       ( "${submission_int32_max_tile_elements}" -ne 0 && \
@@ -202,6 +253,73 @@ if [[ ! "${submission_int32_max_tile_elements}" =~ ^[0-9]+$ || \
 fi
 if [[ ! "${submission_int32_route_probe_mask}" =~ ^(0|1024|144704000|170917888|180355072)$ ]]; then
   echo "route probe mask must be 0 or an audited A/B/C/key10 mask" >&2
+  exit 2
+fi
+if [[ "${submission_int32_key10_full_period_probe}" != "ON" && \
+      "${submission_int32_key10_full_period_probe}" != "OFF" ]]; then
+  echo "key10 full-period probe must be ON or OFF" >&2
+  exit 2
+fi
+if [[ "${submission_int32_key10_full_period_probe}" == "ON" && \
+      "${submission_int32_route_probe_mask}" != "0" ]]; then
+  echo "key10 full-period probe requires route-probe mask 0" >&2
+  exit 2
+fi
+if [[ "${submission_key10_arch}" != "CURRENT" && \
+      "${submission_key10_arch}" != "FIXED_CONTROL" && \
+      "${submission_key10_arch}" != "STATIC_EVENTS" ]]; then
+  echo "key10 architecture must be CURRENT, FIXED_CONTROL, or STATIC_EVENTS" >&2
+  exit 2
+fi
+if [[ "${submission_key10_arch}" != "CURRENT" && \
+      "${submission_int32_route_probe_mask}" != "0" ]]; then
+  echo "key10 architecture variants require route-probe mask 0" >&2
+  exit 2
+fi
+if [[ "${submission_key10_arch}" != "CURRENT" && \
+      "${submission_int32_key10_full_period_probe}" != "OFF" ]]; then
+  echo "key10 architecture variants do not combine with the full-period probe" >&2
+  exit 2
+fi
+if [[ "${submission_key10_arch}" != "CURRENT" && \
+      ( "${submission_int32_reused_row_batch}" != "ON" || \
+        "${submission_int32_max_eq_compare}" != "ON" || \
+        "${submission_int32_ub_broadcast_flat}" != "ON" ) ]]; then
+  echo "key10 architecture variants require the audited exact INT32 pipeline configuration" >&2
+  exit 2
+fi
+if [[ "${submission_int32_pipeline_changing_l2_bypass}" != "ON" && \
+      "${submission_int32_pipeline_changing_l2_bypass}" != "OFF" ]]; then
+  echo "INT32 pipeline changing-input L2 bypass must be ON or OFF" >&2
+  exit 2
+fi
+if [[ "${submission_int32_pipeline_changing_l2_bypass}" == "ON" && \
+      ( "${submission_int32_reused_row_batch}" != "ON" || \
+        "${submission_int32_max_eq_compare}" != "ON" || \
+        "${submission_int32_ub_broadcast_flat}" != "ON" ) ]]; then
+  echo "INT32 pipeline changing-input L2 bypass requires the audited exact INT32 pipeline configuration" >&2
+  exit 2
+fi
+if [[ "${submission_int32_pipeline_changing_l2_bypass}" == "ON" && \
+      ( "${submission_int32_route_probe_mask}" != "0" || \
+        "${submission_int32_key10_full_period_probe}" != "OFF" || \
+        "${submission_key10_arch}" != "CURRENT" ) ]]; then
+  echo "INT32 pipeline changing-input L2 bypass cannot be combined with key10 probes or architecture variants" >&2
+  exit 2
+fi
+if [[ ! "${submission_int32_cross_outer_output_group}" =~ ^(1|2|4)$ ]]; then
+  echo "INT32 cross-outer output group must be 1, 2, or 4" >&2
+  exit 2
+fi
+if [[ "${submission_int32_cross_outer_output_group}" != "1" && \
+      ( "${submission_int32_pipeline_changing_l2_bypass}" != "ON" || \
+        "${submission_int32_reused_row_batch}" != "ON" || \
+        "${submission_int32_max_eq_compare}" != "ON" || \
+        "${submission_int32_ub_broadcast_flat}" != "ON" || \
+        "${submission_int32_route_probe_mask}" != "0" || \
+        "${submission_int32_key10_full_period_probe}" != "OFF" || \
+        "${submission_key10_arch}" != "CURRENT" ) ]]; then
+  echo "grouped INT32 cross-outer submission requires the unprobed L2-bypass exact INT32 pipeline" >&2
   exit 2
 fi
 case_dir="$(realpath "${case_dir}")"
@@ -263,7 +381,12 @@ echo "submission_int32_reused_row_batch=${submission_int32_reused_row_batch}"
 echo "submission_int32_max_eq_compare=${submission_int32_max_eq_compare}"
 echo "submission_int32_ub_broadcast_flat=${submission_int32_ub_broadcast_flat}"
 echo "submission_int32_max_tile_elements=${submission_int32_max_tile_elements}"
+echo "submission_key10_arch=${submission_key10_arch}"
+echo "submission_int32_pipeline_changing_l2_bypass=${submission_int32_pipeline_changing_l2_bypass}"
+echo "submission_int32_cross_outer_output_group=${submission_int32_cross_outer_output_group}"
 echo "submission_fp32_dense_tile=${submission_fp32_dense_tile}"
+echo "submission_fp32_dense_l2_bypass_mask=${submission_fp32_dense_l2_bypass_mask}"
+echo "submission_int8_compact_priority=${submission_int8_compact_priority}"
 echo "isolated_worktree=${clean_repo}"
 
 git -C "${repo_root}" worktree add --detach "${clean_repo}" "${resolved_commit}"
@@ -298,8 +421,28 @@ fi
 if [[ "${submission_int32_route_probe_mask}" != "0" ]]; then
   submission_configuration+="-routepm${submission_int32_route_probe_mask}"
 fi
+if [[ "${submission_int32_key10_full_period_probe}" == "ON" ]]; then
+  submission_configuration+="-k10fullp1"
+fi
+if [[ "${submission_key10_arch}" == "FIXED_CONTROL" ]]; then
+  submission_configuration+="-k10arch-fixed"
+elif [[ "${submission_key10_arch}" == "STATIC_EVENTS" ]]; then
+  submission_configuration+="-k10arch-static-events"
+fi
+if [[ "${submission_int32_pipeline_changing_l2_bypass}" == "ON" ]]; then
+  submission_configuration+="-i32pipel2bypass"
+fi
+if [[ "${submission_int32_cross_outer_output_group}" != "1" ]]; then
+  submission_configuration+="-i32crossgroup${submission_int32_cross_outer_output_group}"
+fi
 if [[ "${submission_fp32_dense_tile}" != "4096" ]]; then
   submission_configuration+="-f32tile${submission_fp32_dense_tile}"
+fi
+if [[ "${submission_fp32_dense_l2_bypass_mask}" != "0" ]]; then
+  submission_configuration+="-f32l2b${submission_fp32_dense_l2_bypass_mask}"
+fi
+if [[ "${submission_int8_compact_priority}" == "ON" ]]; then
+  submission_configuration+="-i8compact1"
 fi
 
 (
@@ -313,7 +456,13 @@ fi
   ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT="${submission_int32_ub_broadcast_flat}" \
   ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS="${submission_int32_max_tile_elements}" \
   ASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK="${submission_int32_route_probe_mask}" \
+  ASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE="${submission_int32_key10_full_period_probe}" \
+  ASCEND_S9_GREATER_KEY10_ARCH="${submission_key10_arch}" \
+  ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS="${submission_int32_pipeline_changing_l2_bypass}" \
+  ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP="${submission_int32_cross_outer_output_group}" \
   ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS="${submission_fp32_dense_tile}" \
+  ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK="${submission_fp32_dense_l2_bypass_mask}" \
+  ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY="${submission_int8_compact_priority}" \
     ./scripts/build-greater-experiment.sh 0 8 ON ON ON
 ) 2>&1 | tee "${build_log}"
 
@@ -364,7 +513,25 @@ grep -Eq \
   "^ASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK:[^=]+=${submission_int32_route_probe_mask}$" \
   "${cache}"
 grep -Eq \
+  "^ASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE:[^=]+=${submission_int32_key10_full_period_probe}$" \
+  "${cache}"
+grep -Eq \
+  "^ASCEND_S9_GREATER_KEY10_ARCH:[^=]+=${submission_key10_arch}$" \
+  "${cache}"
+grep -Eq \
+  "^ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS:[^=]+=${submission_int32_pipeline_changing_l2_bypass}$" \
+  "${cache}"
+grep -Eq \
+  "^ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP:[^=]+=${submission_int32_cross_outer_output_group}$" \
+  "${cache}"
+grep -Eq \
   "^ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:[^=]+=${submission_fp32_dense_tile}$" \
+  "${cache}"
+grep -Eq \
+  "^ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK:[^=]+=${submission_fp32_dense_l2_bypass_mask}$" \
+  "${cache}"
+grep -Eq \
+  "^ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY:[^=]+=${submission_int8_compact_priority}$" \
   "${cache}"
 grep -Fx "commit=${resolved_commit}" "${build_evidence}/build-identity.txt"
 grep -Fx "configuration=${submission_configuration}" \
@@ -385,7 +552,19 @@ grep -Fx "int32_max_tile_elements=${submission_int32_max_tile_elements}" \
   "${build_evidence}/build-identity.txt"
 grep -Fx "int32_route_probe_mask=${submission_int32_route_probe_mask}" \
   "${build_evidence}/build-identity.txt"
+grep -Fx "int32_key10_full_period_probe=${submission_int32_key10_full_period_probe}" \
+  "${build_evidence}/build-identity.txt"
+grep -Fx "key10_arch=${submission_key10_arch}" \
+  "${build_evidence}/build-identity.txt"
+grep -Fx "int32_pipeline_changing_l2_bypass=${submission_int32_pipeline_changing_l2_bypass}" \
+  "${build_evidence}/build-identity.txt"
+grep -Fx "int32_cross_outer_output_group=${submission_int32_cross_outer_output_group}" \
+  "${build_evidence}/build-identity.txt"
 grep -Fx "fp32_dense_tile_elements=${submission_fp32_dense_tile}" \
+  "${build_evidence}/build-identity.txt"
+grep -Fx "fp32_dense_l2_bypass_mask=${submission_fp32_dense_l2_bypass_mask}" \
+  "${build_evidence}/build-identity.txt"
+grep -Fx "int8_compact_priority=${submission_int8_compact_priority}" \
   "${build_evidence}/build-identity.txt"
 test -s "${build_evidence}/run.sha256"
 test -s "${build_evidence}/source-files.sha256"
@@ -405,7 +584,12 @@ run_list="${controller_root}/run-list.txt"
 run_kernel_raw="${controller_root}/greater-from-run.raw"
 run_kernel="${controller_root}/greater-from-run.cpp"
 run_source_audit="${controller_root}/run-source-audit.txt"
+run_kernel_hashes="${controller_root}/kernel-objects.sha256"
+run_extract_dir="${controller_root}/run-extracted"
+run_extract_log="${controller_root}/run-extract.log"
 embedded_kernel='./packages/vendors/customize/op_impl/ai_core/tbe/customize_impl/dynamic/greater.cpp'
+embedded_int32_object='./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_2cec37622a47709f5b48a10a51f94f27.o'
+embedded_fp32_object='./packages/vendors/customize/op_impl/ai_core/tbe/kernel/ascend910b/greater/Greater_56b04f7ea5e989ffce72088a3879e561.o'
 
 bash "${ASCEND_S9_EXPERIMENT_RUN_FILE}" --list > "${run_list}"
 bash "${ASCEND_S9_EXPERIMENT_RUN_FILE}" --tar xOf "${embedded_kernel}" \
@@ -417,6 +601,30 @@ awk '
   "${run_kernel_raw}" > "${run_kernel}"
 
 cmp "${clean_repo}/operators/greater/op_kernel/greater.cpp" "${run_kernel}"
+mkdir -p "${run_extract_dir}"
+bash "${ASCEND_S9_EXPERIMENT_RUN_FILE}" \
+  --noexec --extract="${run_extract_dir}" > "${run_extract_log}"
+run_int32_object="${run_extract_dir}/${embedded_int32_object#./}"
+run_fp32_object="${run_extract_dir}/${embedded_fp32_object#./}"
+test -s "${run_int32_object}"
+test -s "${run_fp32_object}"
+int32_kernel_sha256="$(
+  sha256sum "${run_int32_object}" | awk '{print $1}'
+)"
+fp32_kernel_sha256="$(
+  sha256sum "${run_fp32_object}" | awk '{print $1}'
+)"
+{
+  echo "${int32_kernel_sha256}  ${embedded_int32_object}"
+  echo "${fp32_kernel_sha256}  ${embedded_fp32_object}"
+} > "${run_kernel_hashes}"
+if [[ -n "${expected_int32_kernel_sha256}" && \
+      "${int32_kernel_sha256}" != "${expected_int32_kernel_sha256}" ]]; then
+  echo "packaged INT32 kernel does not match the required known-good object" >&2
+  echo "expected=${expected_int32_kernel_sha256}" >&2
+  echo "actual=${int32_kernel_sha256}" >&2
+  exit 1
+fi
 grep -q 'batchRows' "${run_kernel}"
 grep -q 'CanUseBatchedMte3FastPath' "${run_kernel}"
 if grep -Eq \
@@ -639,6 +847,8 @@ cp \
   "${controller_root}/case-identity.txt" \
   "${run_list}" \
   "${run_source_audit}" \
+  "${run_extract_log}" \
+  "${run_kernel_hashes}" \
   "${destination_evidence}/"
 
 if grep -ER --include='environment.txt' \
@@ -667,7 +877,15 @@ int32_max_eq_compare=${submission_int32_max_eq_compare}
 int32_ub_broadcast_flat=${submission_int32_ub_broadcast_flat}
 int32_max_tile_elements=${submission_int32_max_tile_elements}
 int32_route_probe_mask=${submission_int32_route_probe_mask}
+int32_key10_full_period_probe=${submission_int32_key10_full_period_probe}
+key10_arch=${submission_key10_arch}
+int32_pipeline_changing_l2_bypass=${submission_int32_pipeline_changing_l2_bypass}
+int32_cross_outer_output_group=${submission_int32_cross_outer_output_group}
 fp32_dense_tile_elements=${submission_fp32_dense_tile}
+fp32_dense_l2_bypass_mask=${submission_fp32_dense_l2_bypass_mask}
+int8_compact_priority=${submission_int8_compact_priority}
+int32_kernel_object_sha256=${int32_kernel_sha256}
+fp32_kernel_object_sha256=${fp32_kernel_sha256}
 correctness=${correctness_summary}
 official_total_us=${official_total_us}
 official_cases=${official_cases_resolved}
