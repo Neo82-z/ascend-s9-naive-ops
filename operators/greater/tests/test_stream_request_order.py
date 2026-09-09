@@ -113,18 +113,25 @@ class RequestOrderBuildTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stdout + result.stderr)
 
-    def test_b4_recipe_pins_gold_and_enables_exactly_one_experiment(self):
-        for variant in ("key10", "fp32"):
+    def test_b4_recipe_pins_gold_with_off_or_one_experiment(self):
+        settings = {}
+        for variant in ("off", "key10", "fp32"):
             result = subprocess.run([
                 "bash", str(ROOT / "scripts/build-greater-request-order.sh"),
                 variant, "--print",
             ], check=True, capture_output=True, text=True)
             values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+            settings[variant] = values
             self.assertEqual(values["ASCEND_S9_EXPECTED_PHYSICAL_SOC"], "Ascend910B4")
             self.assertEqual(values["ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS"], "ON")
             self.assertEqual(values["ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK"], "3")
             self.assertEqual(values["ASCEND_S9_GREATER_KEY10_BATCH_PHASE"], "ON" if variant == "key10" else "OFF")
             self.assertEqual(values["ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER"], "ON" if variant == "fp32" else "OFF")
+        for variant, changed_flag in (
+            ("key10", "ASCEND_S9_GREATER_KEY10_BATCH_PHASE"),
+            ("fp32", "ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER"),
+        ):
+            self.assertEqual(settings[variant], {**settings["off"], changed_flag: "ON"})
 
 
 if __name__ == "__main__":

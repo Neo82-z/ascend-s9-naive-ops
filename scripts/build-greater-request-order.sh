@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# B4 candidates only. The control is the original e143 ZIP, never a rebuild.
+# e143 is the immutable performance anchor. "off" builds a same-commit
+# diagnostic control; it must not be relabeled as the original golden package.
 # Artifact location and CANN/device environment are supplied by the caller.
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 variant="${1:-}"
 mode="${2:-build}"
-if [[ ( "${variant}" != "key10" && "${variant}" != "fp32" ) ||
+if [[ ( "${variant}" != "off" && "${variant}" != "key10" && "${variant}" != "fp32" ) ||
       ( "${mode}" != "build" && "${mode}" != "--print" && "${mode}" != "--package" ) ||
       ( "${mode}" != "--package" && $# -gt 2 ) ]]; then
-  echo "usage: $0 key10|fp32 [--print | --package <package-greater-submission.sh arguments>]" >&2
+  echo "usage: $0 off|key10|fp32 [--print | --package <package-greater-submission.sh arguments>]" >&2
   exit 2
 fi
 settings=(
@@ -32,8 +33,10 @@ settings=(
 )
 if [[ "${variant}" == "key10" ]]; then
   settings+=(ASCEND_S9_GREATER_KEY10_BATCH_PHASE=ON ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER=OFF)
-else
+elif [[ "${variant}" == "fp32" ]]; then
   settings+=(ASCEND_S9_GREATER_KEY10_BATCH_PHASE=OFF ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER=ON)
+else
+  settings+=(ASCEND_S9_GREATER_KEY10_BATCH_PHASE=OFF ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER=OFF)
 fi
 if [[ "${mode}" == "--print" ]]; then
   printf '%s\n' "${settings[@]}"
