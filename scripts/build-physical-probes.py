@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plan/build isolated diagnostic RUNs; never emits an OJ ZIP before validation."""
+"""Plan/build isolated diagnostic or optimization RUNs; never emits an OJ ZIP before validation."""
 import argparse
 import hashlib
 import json
@@ -43,12 +43,17 @@ def audit(selected, control, recipe, name):
     changes=[d for d in a if a[d]!=b[d]]
     report={'changed_device_dtypes':changes,'allowed':sorted(allowed)}
     if set(changes)-allowed: raise RuntimeError(f'Non-target object changed: {report}')
+    if recipe.get('require_same_host_libraries'):
+        if selected['host_libraries']!=control['host_libraries']:
+            raise RuntimeError('Unexpected Host/API/proto library changes')
+        report['host_libraries_equal']=True
     return report
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--operator',required=True,choices=['greater','transpose'])
+    p.add_argument('--recipe',type=Path,help='explicit checked-in recipe; default physical-probes.json')
     p.add_argument('--variants',default='all',help='all, main, or comma-separated variant names')
     p.add_argument('--output-root',type=Path,required=True)
     p.add_argument('--golden-zip',type=Path)
@@ -56,8 +61,15 @@ def main():
     p.add_argument('--jobs',type=int,default=4)
     args=p.parse_args()
     root=Path(__file__).resolve().parents[1]
-    recipe_path=root/f'operators/{args.operator}/tests/physical-probes.json'
+    recipe_path=(args.recipe or root/f'operators/{args.operator}/tests/physical-probes.json').resolve()
     recipe=json.loads(recipe_path.read_text())
+    if recipe['operator']!=args.operator:p.error('Recipe/operator mismatch')
+    if recipe.get('kind')=='optimization':
+        for variant in recipe['variants'].values():
+            flags={**recipe['common_flags'],**variant['flags']}
+            for key,value in flags.items():
+                if 'PROBE' in key and 'MIN_ELEMENTS' not in key and value not in ('0','OFF'):
+                    p.error('Optimization recipe contains diagnostic repetition: '+key)
     names=list(recipe['variants']) if args.variants=='all' else (
         recipe['main_variants'] if args.variants=='main' else args.variants.split(','))
     if not names or len(names)!=len(set(names)) or any(n not in recipe['variants'] for n in names):
@@ -127,12 +139,16 @@ def main():
         embedded=vendor/f'op_impl/ai_core/tbe/customize_impl/dynamic/{args.operator}.cpp'
         if sha(embedded)!=source_hashes[f'operators/{args.operator}/op_kernel/{args.operator}.cpp']:
             raise RuntimeError('RUN embedded kernel source differs')
+        item['host_libraries']={k:v for k,v in inventory(vendor).items()
+            if k.endswith('.so') and '/kernel/' not in k}
         item.update(run=str(packages[0]),run_sha256=sha(packages[0]),vendor=str(vendor),
                     objects=objects(vendor,args.operator),installed=inventory(vendor),
                     status='built_not_device_validated_not_for_oj')
         if name=='off':
             control=item
             item['golden_object_equal']={d:h==gold_record['objects'].get(d) for d,h in item['objects'].items()}
+            if recipe.get('require_golden_device_objects') and item['objects']!=gold_record['objects']:
+                raise RuntimeError('OFF device objects differ from immutable golden RUN')
         else:
             item['object_audit']=audit(item,control,recipe,name)
         (directory/'manifest.json').write_text(json.dumps(item,indent=2)+'\n')

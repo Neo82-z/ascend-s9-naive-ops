@@ -1,0 +1,130 @@
+{
+  "kind": "optimization",
+  "operator": "greater",
+  "golden_zip_sha256": "18b81ce64c1c818f202e6ad1813aa49f8c8fb40dc0a1f6a46955c781beb95a7d",
+  "golden_build_reference": "e143ce9",
+  "common_flags": {
+    "ASCEND_S9_GREATER_CROSS_SCALAR_PERIOD": "ON",
+    "ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER": "OFF",
+    "ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK": "3",
+    "ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS": "4096",
+    "ASCEND_S9_GREATER_INNER_RUN_CORE_CAP": "0",
+    "ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER": "ON",
+    "ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP": "1",
+    "ASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE": "OFF",
+    "ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE": "ON",
+    "ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS": "10752",
+    "ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS": "ON",
+    "ASCEND_S9_GREATER_INT32_PIPELINE_CONTIGUOUS_CHANGING": "OFF",
+    "ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH": "ON",
+    "ASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK": "0",
+    "ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT": "ON",
+    "ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY": "ON",
+    "ASCEND_S9_GREATER_KEY10_ARCH": "CURRENT",
+    "ASCEND_S9_GREATER_KEY10_BATCH_PHASE": "OFF",
+    "ASCEND_S9_GREATER_MATERIALIZED_PERIOD": "ON",
+    "ASCEND_S9_GREATER_MTE3_BATCH_ROWS": "8",
+    "ASCEND_S9_GREATER_PHYSICAL_PROBE": "0",
+    "ASCEND_S9_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS": "16777216",
+    "ASCEND_S9_SAVE_KERNEL_TEMPS": "OFF",
+    "ASCEND_S9_GREATER_FP32_DENSE_HALF_CORES": "OFF"
+  },
+  "main_variants": [
+    "off",
+    "half-cores"
+  ],
+  "variants": {
+    "off": {
+      "flags": {},
+      "question": "Same-commit OFF; compare with immutable original",
+      "allowed_object_changes": [],
+      "controls": [
+        "dense",
+        "below-bypass",
+        "case2-b7",
+        "case2-b12"
+      ]
+    },
+    "half-cores": {
+      "flags": {
+        "ASCEND_S9_GREATER_FP32_DENSE_HALF_CORES": "ON"
+      },
+      "question": "Candidate for B4 validation, not a diagnostic or proven OJ improvement",
+      "allowed_object_changes": [],
+      "controls": [
+        "dense",
+        "below-bypass",
+        "case2-b7",
+        "case2-b12"
+      ]
+    }
+  },
+  "performance_cases": [
+    "dense",
+    "case2-b7"
+  ],
+  "cases": {
+    "dense": {
+      "dtype": "float32",
+      "self_shape": [
+        10485792
+      ],
+      "other_shape": [
+        10485792
+      ],
+      "expected_key": 0,
+      "expected_block_dim": {
+        "off": 40,
+        "half-cores": 20
+      }
+    },
+    "below-bypass": {
+      "dtype": "float32",
+      "self_shape": [
+        1048575
+      ],
+      "other_shape": [
+        1048575
+      ],
+      "expected_key": 0,
+      "expected_block_dim": {
+        "off": 40,
+        "half-cores": 40
+      }
+    },
+    "case2-b7": {
+      "dtype": "int32",
+      "self_shape": [
+        800,
+        1,
+        1792
+      ],
+      "other_shape": [
+        800,
+        30,
+        1792
+      ],
+      "expected_key": 10,
+      "expected_batch_rows": 7,
+      "expected_period_rows": 30
+    },
+    "case2-b12": {
+      "dtype": "int32",
+      "self_shape": [
+        800,
+        1,
+        1024
+      ],
+      "other_shape": [
+        800,
+        49,
+        1024
+      ],
+      "expected_key": 10,
+      "expected_batch_rows": 12,
+      "expected_period_rows": 49
+    }
+  },
+  "require_golden_device_objects": true,
+  "require_same_host_libraries": false
+}

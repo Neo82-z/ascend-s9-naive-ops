@@ -120,6 +120,7 @@ def summarize(output, labels, op):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--operator',required=True,choices=['greater','transpose'])
+    p.add_argument('--recipe',type=Path,help='explicit checked-in recipe; default physical-probes.json')
     p.add_argument('--variant',required=True)
     p.add_argument('--cases',help='override controls with comma-separated labels for matching OFF/ON')
     p.add_argument('--extension-dir',type=Path,required=True)
@@ -130,7 +131,8 @@ def main():
     p.add_argument('--worker',action='store_true',help=argparse.SUPPRESS)
     args=p.parse_args()
     root=Path(__file__).resolve().parents[1]
-    recipe=json.loads((root/f'operators/{args.operator}/tests/physical-probes.json').read_text())
+    recipe=json.loads((args.recipe or root/f'operators/{args.operator}/tests/physical-probes.json').read_text())
+    if recipe['operator']!=args.operator:p.error('Recipe/operator mismatch')
     if args.variant not in recipe['variants']:p.error('Unknown variant')
     labels=args.cases.split(',') if args.cases else recipe['variants'][args.variant]['controls']
     if not labels or len(labels)!=len(set(labels)) or any(x not in recipe['cases'] for x in labels):p.error('Unknown/duplicated case')
@@ -155,7 +157,12 @@ def main():
             subprocess.run(command,env=env,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=300)
         after={str(p.relative_to(args.vendor)):sha(p) for p in sorted(args.vendor.rglob('*')) if p.is_file()}
         if after!=before:raise RuntimeError('Installed artifacts changed during test')
-        if args.profile:summarize(args.output_dir,labels,args.operator)
+        if args.profile:
+            summarize(args.output_dir,labels,args.operator)
+            for result in json.loads((args.output_dir/'performance.json').read_text()):
+                expected=recipe['cases'][result['case']].get('expected_block_dim',{}).get(args.variant)
+                if expected is not None and result['block_dims']!=[str(expected)]:
+                    raise RuntimeError('Unexpected actual Block Dim: '+str(result))
         print('Application validated; compare matching OFF/ON records before interpreting signal.')
 
 
