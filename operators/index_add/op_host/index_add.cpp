@@ -3,6 +3,7 @@
 #include <limits>
 
 #include "index_add_tiling.h"
+#include "index_add_bf16_plan.h"
 #include "register/op_def_registry.h"
 #include "tiling/platform/platform_ascendc.h"
 
@@ -38,6 +39,12 @@ uint64_t AlignUp(uint64_t value, uint64_t alignment)
 constexpr uint64_t UB_ALIGN_BYTES = 32;
 constexpr uint64_t FAST_UB_BUDGET_BYTES = 160U * 1024U;
 constexpr uint64_t FAST_UB_RESERVE_BYTES = 8U * 1024U;
+// BF16 vector scratch takes 2KiB from this existing reserve. At least 6KiB
+// remains for TPipe bookkeeping, plus the physical UB above the 160KiB cap.
+// Keep every tile and route identical to the baseline, including index sizes
+// near the resident/streamed/fallback boundary.
+static_assert(index_add_plan::BF16_VECTOR_WORK_BYTES + 6U * 1024U <=
+    FAST_UB_RESERVE_BYTES, "BF16 scratch exceeds the pre-existing reserve");
 constexpr uint64_t SOURCE_TILE_BUDGET_BYTES = 16U * 1024U;
 constexpr uint64_t STREAM_INDEX_TILE_BYTES = 16U * 1024U;
 constexpr uint64_t SOURCE_REPACK_MAX_ELEMENTS = 4096U;

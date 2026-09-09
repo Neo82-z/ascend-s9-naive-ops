@@ -23,6 +23,8 @@ option(
   "Repeat the SquareSumV1 key-2 executor for OJ route attribution"
   OFF
 )
+option(ASCEND_S9_INDEX_ADD_BF16_VECTOR_ACCUMULATE
+  "Replace destination-owned BF16 scalar row updates with per-update FP32 vector arithmetic" OFF)
 set(
   ASCEND_S9_INDEX_ADD_ROUTE_PROBE_MASK
   "0"
