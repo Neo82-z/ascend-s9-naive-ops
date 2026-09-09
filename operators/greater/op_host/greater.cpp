@@ -2832,7 +2832,7 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
         }
     } else {
         TargetInfo flatTarget = target;
-        if constexpr (CONFIG_FP32_DENSE_HALF_CORES) {
+        if (CONFIG_FP32_DENSE_HALF_CORES) {
             // Match the golden kernel's >=1Mi-element input-allocation bypass
             // regime, not the inferred OJ size interval. Only request
             // concurrency changes: same key, tile, per-core UB, cache roles

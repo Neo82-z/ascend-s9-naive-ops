@@ -66,7 +66,7 @@ int main() {
                 cpp = Path(directory)/f'host-{enabled}.cpp'
                 cpp.write_text(host_source()+body)
                 exe = cpp.with_suffix('')
-                subprocess.run(['c++','-std=c++17','-O1','-fsanitize=address,undefined',
+                subprocess.run(['c++','-std=c++14','-O1','-fsanitize=address,undefined',
                     '-I',str(ROOT/'operators/greater/op_host'),
                     *(f'-D{k}={v}' for k,v in FLAGS.items()),
                     f'-DCONFIG_FP32_DENSE_HALF_CORES={enabled}',str(cpp),'-o',str(exe)],
