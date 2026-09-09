@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Plan/build isolated diagnostic RUNs; never emits an OJ ZIP before validation."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import zipfile
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def inventory(path):
+    return {str(p.relative_to(path)):sha(p) for p in sorted(path.rglob('*')) if p.is_file()}
+
+
+def run(argv, log, cwd):
+    with log.open('w') as out:
+        subprocess.run(argv,cwd=cwd,stdout=out,stderr=subprocess.STDOUT,check=True)
+
+
+def objects(vendor, op):
+    kernel=vendor/'op_impl/ai_core/tbe/kernel'
+    entries=json.loads((kernel/f'config/ascend910b/{op}.json').read_text())['binList']
+    result={}
+    for item in entries:
+        dtype=item['inputs'][0]['dtype']
+        obj=(kernel/item['binInfo']['jsonFilePath']).with_suffix('.o')
+        digest=sha(obj)
+        if dtype in result and result[dtype]!=digest:
+            raise RuntimeError(f'Multiple different objects for {dtype}')
+        result[dtype]=digest
+    return result
+
+
+def audit(selected, control, recipe, name):
+    allowed=set(recipe['variants'][name]['allowed_object_changes'])
+    a,b=selected['objects'],control['objects']
+    if a.keys()!=b.keys(): raise RuntimeError('Device dtype inventory changed')
+    changes=[d for d in a if a[d]!=b[d]]
+    report={'changed_device_dtypes':changes,'allowed':sorted(allowed)}
+    if set(changes)-allowed: raise RuntimeError(f'Non-target object changed: {report}')
+    return report
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--operator',required=True,choices=['greater','transpose'])
+    p.add_argument('--variants',default='all',help='all, main, or comma-separated variant names')
+    p.add_argument('--output-root',type=Path,required=True)
+    p.add_argument('--golden-zip',type=Path)
+    p.add_argument('--build',action='store_true',help='default is a local JSON plan only')
+    p.add_argument('--jobs',type=int,default=4)
+    args=p.parse_args()
+    root=Path(__file__).resolve().parents[1]
+    recipe_path=root/f'operators/{args.operator}/tests/physical-probes.json'
+    recipe=json.loads(recipe_path.read_text())
+    names=list(recipe['variants']) if args.variants=='all' else (
+        recipe['main_variants'] if args.variants=='main' else args.variants.split(','))
+    if not names or len(names)!=len(set(names)) or any(n not in recipe['variants'] for n in names):
+        p.error('Unknown or duplicated variant')
+    if args.jobs<1:p.error('jobs must be positive')
+    commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
+    dirty=subprocess.check_output(['git','status','--porcelain'],cwd=root,text=True).strip()
+    output=args.output_root.resolve()
+    plans=[]
+    for name in names:
+        flags={**recipe['common_flags'],**recipe['variants'][name]['flags']}
+        directory=output/name
+        configure=['cmake','-S',str(root),'-B',str(directory),
+            '-DASCEND_S9_OPERATOR='+args.operator,'-DASCEND_COMPUTE_UNIT=ascend910b',
+            '-Dvendor_name=customize',*(f'-D{k}={v}' for k,v in flags.items())]
+        cann=os.environ.get('ASCEND_CANN_PACKAGE_PATH')
+        if cann: configure+=['-DASCEND_CANN_PACKAGE_PATH='+cann]
+        plans.append({'variant':name,'commit':commit,'flags':flags,'configure':configure,
+                      'build_directory':str(directory)})
+    plan={'operator':args.operator,'dirty':bool(dirty),'recipe_sha256':sha(recipe_path),
+          'golden_zip_sha256':recipe['golden_zip_sha256'],'variants':plans,
+          'status':'plan_only_not_compiled_or_device_validated'}
+    if not args.build:
+        print(json.dumps(plan,indent=2));return
+    if dirty:p.error('Build requires a clean committed checkout')
+    if 'off' not in names:p.error('Include off in each build session for same-commit audit')
+    if names[0]!='off':p.error('Build off first')
+    if not args.golden_zip or sha(args.golden_zip)!=recipe['golden_zip_sha256']:
+        p.error('Pass the original golden ZIP matching the recipe SHA256')
+    output.mkdir(parents=True,exist_ok=False)
+    (output/'plan.json').write_text(json.dumps(plan,indent=2)+'\n')
+    device=subprocess.check_output(['npu-smi','info'],text=True)
+    (output/'device.txt').write_text(device)
+    if '910B4' not in device:raise RuntimeError('Expected physical Ascend910B4')
+    for tool in ('cmake','c++','python3'):
+        run([tool,'--version'],output/(tool.replace('+','p')+'-version.txt'),root)
+    gold=output/'golden';gold.mkdir()
+    with zipfile.ZipFile(args.golden_zip) as archive:
+        runs=[n for n in archive.namelist() if n.endswith('.run')]
+        if len(runs)!=1:raise RuntimeError('Expected one original RUN')
+        package=gold/'original.run';package.write_bytes(archive.read(runs[0]))
+    run(['bash',str(package),'--quiet','--install-path='+str(gold/'installed-opp')],gold/'install.log',root)
+    gold_vendor=gold/'installed-opp/vendors/customize'
+    gold_record={'objects':objects(gold_vendor,args.operator),'installed':inventory(gold_vendor)}
+    (gold/'identity.json').write_text(json.dumps(gold_record,indent=2)+'\n')
+    source_hashes={}
+    for folder in ('op_host','op_kernel'):
+        for file in (root/f'operators/{args.operator}/{folder}').rglob('*'):
+            if file.is_file():source_hashes[str(file.relative_to(root))]=sha(file)
+    control=None
+    for item in plans:
+        name=item['variant'];directory=Path(item['build_directory']);directory.mkdir()
+        item['sources']=source_hashes
+        (directory/'manifest.json').write_text(json.dumps(item,indent=2)+'\n')
+        run(item['configure'],directory/'configure.log',root)
+        cache=(directory/'CMakeCache.txt').read_text().splitlines()
+        parsed={line.split(':',1)[0]:line.split('=',1)[1] for line in cache if ':' in line and '=' in line and not line.startswith('//')}
+        for k,v in item['flags'].items():
+            if parsed.get(k)!=v:raise RuntimeError(f'CMake flag mismatch: {k}')
+        for target in ('binary','package'):
+            run(['cmake','--build',str(directory),'--target',target,'--parallel',str(args.jobs)],directory/(target+'.log'),root)
+        packages=list(directory.glob('custom_*.run'))
+        if len(packages)!=1:raise RuntimeError('Expected one built RUN')
+        install=directory/'installed-opp'
+        run(['bash',str(packages[0]),'--quiet','--install-path='+str(install)],directory/'install.log',root)
+        vendor=install/'vendors/customize'
+        embedded=vendor/f'op_impl/ai_core/tbe/customize_impl/dynamic/{args.operator}.cpp'
+        if sha(embedded)!=source_hashes[f'operators/{args.operator}/op_kernel/{args.operator}.cpp']:
+            raise RuntimeError('RUN embedded kernel source differs')
+        item.update(run=str(packages[0]),run_sha256=sha(packages[0]),vendor=str(vendor),
+                    objects=objects(vendor,args.operator),installed=inventory(vendor),
+                    status='built_not_device_validated_not_for_oj')
+        if name=='off':
+            control=item
+            item['golden_object_equal']={d:h==gold_record['objects'].get(d) for d,h in item['objects'].items()}
+        else:
+            item['object_audit']=audit(item,control,recipe,name)
+        (directory/'manifest.json').write_text(json.dumps(item,indent=2)+'\n')
+        print(name+': built and installed; B4 correctness/signal checks still required',flush=True)
+    if subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()!=commit or subprocess.check_output(['git','status','--porcelain'],cwd=root,text=True).strip():
+        raise RuntimeError('Checkout changed during build')
+
+
+if __name__=='__main__':main()

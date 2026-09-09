@@ -2,6 +2,18 @@ cmake_minimum_required(VERSION 3.19)
 
 project(ascend_s9_naive_ops LANGUAGES C CXX)
 
+set(ASCEND_S9_GREATER_PHYSICAL_PROBE "0" CACHE STRING
+  "Diagnostic only: 0=off, 1=key10 nominal batches>=5, 2=key10 batchRows<=6, 3=FP32 key0 size")
+set(ASCEND_S9_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS "16777216" CACHE STRING
+  "FP32 key0 size threshold for physical probe 3")
+if(NOT ASCEND_S9_GREATER_PHYSICAL_PROBE MATCHES "^[0-3]$")
+  message(FATAL_ERROR "Greater physical probe must be 0, 1, 2 or 3")
+endif()
+if(NOT ASCEND_S9_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS MATCHES "^[1-9][0-9]*$" OR
+   ASCEND_S9_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS GREATER 2147483647)
+  message(FATAL_ERROR "Greater physical probe size threshold must be in 1..2147483647")
+endif()
+
 set(ASCEND_S9_OPERATOR "greater" CACHE STRING "Operator to configure")
 set_property(
   CACHE ASCEND_S9_OPERATOR
@@ -252,6 +264,14 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AscendS9Operators.cmake")
 ascend_s9_resolve_operator("${ASCEND_S9_OPERATOR}" ASCEND_S9_OPERATOR_DIR)
 
 if(ASCEND_S9_OPERATOR STREQUAL "greater")
+  if(NOT ASCEND_S9_GREATER_PHYSICAL_PROBE STREQUAL "0" AND
+     (NOT ASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK STREQUAL "0" OR
+      ASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE OR
+      ASCEND_S9_GREATER_KEY10_BATCH_PHASE OR
+      ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER OR
+      NOT ASCEND_S9_GREATER_KEY10_ARCH STREQUAL "CURRENT"))
+    message(FATAL_ERROR "Physical probes must be built separately from route/leaf/order/architecture experiments")
+  endif()
   if(ASCEND_S9_GREATER_KEY10_BATCH_PHASE AND
      ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER)
     message(FATAL_ERROR "Build the two request-order experiments separately")

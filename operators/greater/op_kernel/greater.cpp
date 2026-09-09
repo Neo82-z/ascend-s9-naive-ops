@@ -1,6 +1,13 @@
 #include "kernel_operator.h"
 #include "../op_host/greater_tiling.h"
 
+#ifndef CONFIG_GREATER_PHYSICAL_PROBE
+#define CONFIG_GREATER_PHYSICAL_PROBE 0
+#endif
+#ifndef CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS
+#define CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS 16777216
+#endif
+
 #ifndef CONFIG_INT32_MAX_EQ
 #define CONFIG_INT32_MAX_EQ 0
 #endif
@@ -35,6 +42,47 @@
 #define CONFIG_FP32_DENSE_INPUT_ORDER 0
 #endif
 namespace device {
+
+#if CONFIG_GREATER_PHYSICAL_PROBE
+static_assert(CONFIG_GREATER_PHYSICAL_PROBE >= 1 && CONFIG_GREATER_PHYSICAL_PROBE <= 3,
+    "unknown Greater physical probe");
+static_assert(CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS > 0 &&
+    CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS <= 2147483647,
+    "invalid physical probe size threshold");
+static_assert(CONFIG_INT32_ROUTE_PROBE_MASK == 0 &&
+    !CONFIG_INT32_KEY10_FULL_PERIOD_PROBE && !CONFIG_KEY10_BATCH_PHASE &&
+    !CONFIG_FP32_DENSE_INPUT_ORDER && CONFIG_KEY10_ARCH_VARIANT == 0,
+    "physical probes cannot be combined with other diagnostic schedules");
+
+template <BroadcastKey Key, typename T>
+__aicore__ inline bool PhysicalProbeMatches(const BroadcastTiling &tiling)
+{
+    if (tiling.totalElements == 0) return false;
+#if CONFIG_GREATER_PHYSICAL_PROBE == 3
+    if constexpr (Key == BroadcastKey::CONTIGUOUS &&
+                  AscendC::IsSameType<T, float>::value) {
+        return tiling.totalElements >= CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS;
+    }
+#else
+    if constexpr (Key == BroadcastKey::INNER_RUN_REUSED_SELF_PIPELINE &&
+                  AscendC::IsSameType<T, int32_t>::value) {
+#if CONFIG_GREATER_PHYSICAL_PROBE == 1
+        if (tiling.batchRows == 0 || tiling.periodRows == 0) return false;
+        // Nominal batches per COMPLETE period, per segment. Core-boundary
+        // clipping and multiple segments can change the executed batch count.
+        // Divide before adding the remainder bit to avoid uint64 overflow.
+        return tiling.periodRows / tiling.batchRows +
+            (tiling.periodRows % tiling.batchRows != 0) >= 5;
+#elif CONFIG_GREATER_PHYSICAL_PROBE == 2
+        // Actual Host-selected batch capacity, not a deduction from the
+        // fraction of time attributed to an interior-compute perturbation.
+        return tiling.batchRows != 0 && tiling.batchRows <= 6;
+#endif
+    }
+#endif
+    return false;
+}
+#endif
 
 #if CONFIG_KEY10_BATCH_PHASE
 // Reorder only full batches within one period. The short final batch stays
@@ -5891,6 +5939,15 @@ __aicore__ inline void RunKey(
         Kernel<T, Policy> op;
         op.Init(self, other, output, tilingGm, tilingData);
         op.Run();
+#if CONFIG_GREATER_PHYSICAL_PROBE
+        if (PhysicalProbeMatches<Key, T>(tilingData)) {
+            // Diagnostic only: same complete executor and same owned output.
+            // No extra allocation, Host retiling, or change to cache roles.
+            // Re-entry and signal strength must pass B4 before OJ packaging.
+            op.Run();
+            op.Run();
+        }
+#endif
         if constexpr (
             ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
             ROUTE_PROBED<Key>) {
