@@ -68,6 +68,15 @@ def worker(args, recipe, labels):
                 flat[:n]=torch.tensor(values[:n],dtype=dtype)
                 return x
             a,b=make(case['self_shape']),make(case['other_shape'])
+            pattern=case.get('input_pattern','random')
+            if pattern!='random' and dtype!=torch.int32:
+                raise RuntimeError('Structured extreme patterns require INT32')
+            if pattern=='all-gt':
+                a.fill_(2147483647);b.fill_(-2147483648)
+            elif pattern=='all-equal':
+                a.fill_(-2147483648);b.fill_(-2147483648)
+            elif pattern!='random':
+                raise RuntimeError('Unknown input pattern: '+pattern)
             expected=torch.gt(a,b);an,bn=a.npu(),b.npu()
             actual=bridge.custom_op(an,bn)
             cpu=actual.cpu()

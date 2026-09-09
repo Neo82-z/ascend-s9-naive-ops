@@ -50,6 +50,29 @@ def audit(selected, control, recipe, name):
     return report
 
 
+def audit_pairs(records, recipe):
+    """Separate primitive changes from Host batching with exact binary pairs."""
+    checks=[]
+    for field,setting in [('objects','required_equal_device_pairs'),
+                          ('host_libraries','required_equal_host_pairs')]:
+        for left,right in recipe.get(setting,[]):
+            if left not in records or right not in records:
+                raise RuntimeError(f'Missing required control pair: {left}/{right}')
+            if records[left][field]!=records[right][field]:
+                raise RuntimeError(f'{field} differ for required pair {left}/{right}')
+            checks.append({'field':field,'pair':[left,right],'equal':True})
+    for suffix in recipe.get('required_equal_library_suffixes',[]):
+        reference=None
+        for name,record in records.items():
+            selected={k:v for k,v in record['host_libraries'].items() if k.endswith(suffix)}
+            if len(selected)!=1:
+                raise RuntimeError(f'Missing/ambiguous shared library {suffix} in {name}')
+            if reference is None:reference=selected
+            elif selected!=reference:raise RuntimeError(f'Unexpected shared library change: {suffix}')
+        checks.append({'library_suffix':suffix,'all_variants_equal':True})
+    return checks
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--operator',required=True,choices=['greater','transpose'])
@@ -95,6 +118,9 @@ def main():
     if not args.build:
         print(json.dumps(plan,indent=2));return
     if dirty:p.error('Build requires a clean committed checkout')
+    required={v for setting in ('required_equal_device_pairs','required_equal_host_pairs')
+              for pair in recipe.get(setting,[]) for v in pair}
+    if required-set(names):p.error('Include every required binary control: '+','.join(sorted(required)))
     if 'off' not in names:p.error('Include off in each build session for same-commit audit')
     if names[0]!='off':p.error('Build off first')
     if not args.golden_zip or sha(args.golden_zip)!=recipe['golden_zip_sha256']:
@@ -120,6 +146,7 @@ def main():
         for file in (root/f'operators/{args.operator}/{folder}').rglob('*'):
             if file.is_file():source_hashes[str(file.relative_to(root))]=sha(file)
     control=None
+    records={}
     for item in plans:
         name=item['variant'];directory=Path(item['build_directory']);directory.mkdir()
         item['sources']=source_hashes
@@ -152,7 +179,9 @@ def main():
         else:
             item['object_audit']=audit(item,control,recipe,name)
         (directory/'manifest.json').write_text(json.dumps(item,indent=2)+'\n')
+        records[name]=item
         print(name+': built and installed; B4 correctness/signal checks still required',flush=True)
+    (output/'pair-audit.json').write_text(json.dumps(audit_pairs(records,recipe),indent=2)+'\n')
     if subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()!=commit or subprocess.check_output(['git','status','--porcelain'],cwd=root,text=True).strip():
         raise RuntimeError('Checkout changed during build')
 

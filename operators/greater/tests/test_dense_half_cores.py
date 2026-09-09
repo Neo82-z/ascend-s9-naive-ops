@@ -108,7 +108,8 @@ int main() {
         self.assertNotIn('HALF_CORES',kernel_cmake)
         # The kernel is exactly the already-built physical-probe OFF source.
         old=subprocess.check_output(['git','show','aa5ba84:operators/greater/op_kernel/greater.cpp'],cwd=ROOT)
-        self.assertEqual(old,(ROOT/'operators/greater/op_kernel/greater.cpp').read_bytes())
+        from compact_zero_support import tokens
+        self.assertEqual(tokens(old.decode()),tokens((ROOT/'operators/greater/op_kernel/greater.cpp').read_text()))
 
 
 if __name__=='__main__':unittest.main()

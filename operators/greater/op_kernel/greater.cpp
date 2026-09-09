@@ -1,6 +1,13 @@
 #include "kernel_operator.h"
 #include "../op_host/greater_tiling.h"
 
+#ifndef CONFIG_KEY10_CURRENT_ZERO
+#define CONFIG_KEY10_CURRENT_ZERO 0
+#endif
+#if CONFIG_KEY10_CURRENT_ZERO < 0 || CONFIG_KEY10_CURRENT_ZERO > 2
+#error "invalid compact-zero mode"
+#endif
+
 #ifndef CONFIG_GREATER_PHYSICAL_PROBE
 #define CONFIG_GREATER_PHYSICAL_PROBE 0
 #endif
@@ -42,6 +49,16 @@
 #define CONFIG_FP32_DENSE_INPUT_ORDER 0
 #endif
 namespace device {
+
+#if CONFIG_KEY10_CURRENT_ZERO
+static_assert(CONFIG_INT32_MAX_EQ && CONFIG_INT32_UB_BROADCAST &&
+    CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS && CONFIG_KEY10_ARCH_VARIANT == 0 &&
+    !CONFIG_GREATER_PHYSICAL_PROBE && !CONFIG_INT32_ROUTE_PROBE_MASK &&
+    !CONFIG_INT32_KEY10_FULL_PERIOD_PROBE && !CONFIG_KEY10_BATCH_PHASE &&
+    !CONFIG_FP32_DENSE_INPUT_ORDER && !CONFIG_INT32_PIPELINE_CONTIGUOUS_CHANGING &&
+    CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP == 1,
+    "compact zero requires the isolated exact key10 pipeline");
+#endif
 
 #if CONFIG_GREATER_PHYSICAL_PROBE
 static_assert(CONFIG_GREATER_PHYSICAL_PROBE >= 1 && CONFIG_GREATER_PHYSICAL_PROBE <= 3,
@@ -2009,7 +2026,11 @@ __aicore__ inline void CompareHalfScalarGreater(
 // Vector owner：管理 Compare/Cast/Select 的全部 TBuf，并封装五 dtype 的
 // 数值语义。它不做 GM 寻址，也不拥有输入或输出 queue。
 template <typename T, bool ReloadInt32SelectOne = false,
-    bool InPlaceInt32Max = false, bool AliasInt32ScratchToOutput = false>
+    bool InPlaceInt32Max = false, bool AliasInt32ScratchToOutput = false
+#if CONFIG_KEY10_CURRENT_ZERO
+    , bool RepeatedInt32Zero = false
+#endif
+    >
 class CompareCompute {
     using Policy = ComparePolicy<T>;
     using ComputeType = typename Policy::ComputeType;
@@ -2049,7 +2070,15 @@ public:
                 if constexpr (!InPlaceInt32Max && !AliasInt32ScratchToOutput) {
                     pipe.InitBuffer(int32Scratch0Buffer, int32Bytes);
                 }
+#if CONFIG_KEY10_CURRENT_ZERO
+                if constexpr (RepeatedInt32Zero) {
+                    pipe.InitBuffer(int32ZeroHalfBuffer, VECTOR_ALIGN_BYTES);
+                } else {
+#endif
                 pipe.InitBuffer(int32ZeroHalfBuffer, halfBytes);
+#if CONFIG_KEY10_CURRENT_ZERO
+                }
+#endif
                 if constexpr (ReloadInt32SelectOne) {
                     pipe.InitBuffer(int32SelectOneBuffer, UB_ALIGN_BYTES);
                 }
@@ -2068,7 +2097,16 @@ public:
                 pipe.InitBuffer(int32SameSignResultBuffer, halfBytes);
                 pipe.InitBuffer(int32FinalResultBuffer, halfBytes);
             }
+#if CONFIG_KEY10_CURRENT_ZERO
+            if constexpr (USE_INT32_MAX_EQ && RepeatedInt32Zero) {
+                AscendC::Duplicate(int32ZeroHalfBuffer.Get<half>(),
+                    static_cast<half>(0), VECTOR_ALIGN_BYTES / sizeof(half));
+            } else {
+#endif
             AscendC::Duplicate(int32ZeroHalfBuffer.Get<half>(), static_cast<half>(0), computeElements);
+#if CONFIG_KEY10_CURRENT_ZERO
+            }
+#endif
             if constexpr (USE_INT32_MAX_EQ && ReloadInt32SelectOne) {
                 AscendC::Duplicate(
                     int32SelectOneBuffer.Get<half>(),
@@ -2355,6 +2393,12 @@ private:
     {
         AscendC::LocalTensor<half> zeroHalf =
             int32ZeroHalfBuffer.Get<half>();
+#if CONFIG_KEY10_CURRENT_ZERO
+        if constexpr (RepeatedInt32Zero) {
+            SelectInt32NotGreaterWithRepeatedZero(
+                result, notGreaterMask, zeroHalf, computeLength);
+        } else
+#endif
         if constexpr (ReloadInt32SelectOne) {
             SelectInt32NotGreaterWithReloadedOne(
                 result, notGreaterMask, zeroHalf, computeLength);
@@ -2369,6 +2413,52 @@ private:
         }
         CastInt32BooleanResult<T>(outputLocal, result, computeLength);
     }
+
+#if CONFIG_KEY10_CURRENT_ZERO
+    __aicore__ inline void SelectInt32NotGreaterWithRepeatedZero(
+        AscendC::LocalTensor<half> destination,
+        AscendC::LocalTensor<uint8_t> notGreaterMask,
+        AscendC::LocalTensor<half> zeroSource,
+        uint32_t computeLength)
+    {
+        const AscendC::BinaryRepeatParams repeatParams{1, 1, 1, 8, 0, 8};
+        constexpr uint32_t REPEAT_ELEMENTS = VECTOR_ALIGN_BYTES / sizeof(half);
+        // Half VSEL consumes 16 mask bytes per repeat.  An even chunk keeps
+        // the next mask LocalTensor 32-byte aligned; 255 repeats would not.
+        constexpr uint32_t MAX_ALIGNED_REPEATS = 254;
+        uint32_t completed = 0;
+        uint32_t remainingRepeats = computeLength / REPEAT_ELEMENTS;
+        while (remainingRepeats != 0) {
+            const uint8_t repeats = static_cast<uint8_t>(
+                remainingRepeats < MAX_ALIGNED_REPEATS
+                    ? remainingRepeats : MAX_ALIGNED_REPEATS);
+            AscendC::Select(
+                destination[completed], notGreaterMask[completed / 8U],
+                zeroSource, static_cast<half>(1),
+                AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
+                static_cast<uint64_t>(REPEAT_ELEMENTS), repeats, repeatParams);
+            completed += static_cast<uint32_t>(repeats) * REPEAT_ELEMENTS;
+            remainingRepeats -= repeats;
+        }
+        const uint32_t tail = computeLength - completed;
+        if (tail != 0) {
+            // With an odd completed-repeat count, the tail mask starts 16B
+            // into a 32B block.  Start one repeat earlier and run two masked
+            // repeats: the first rewrites already-correct values identically,
+            // the second writes only the valid tail.  No mask repack or UB
+            // overrun is required, and zeroSource still stays at its base.
+            const bool backUp = (completed / REPEAT_ELEMENTS) % 2U != 0;
+            const uint32_t base = backUp ? completed - REPEAT_ELEMENTS : completed;
+            AscendC::Select(
+                destination[base], notGreaterMask[base / 8U],
+                zeroSource, static_cast<half>(1),
+                AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
+                static_cast<uint64_t>(tail),
+                static_cast<uint8_t>(backUp ? 2 : 1), repeatParams);
+        }
+    }
+
+#endif
 
     __aicore__ inline void SelectInt32NotGreaterWithReloadedOne(
         AscendC::LocalTensor<half> destination,
@@ -5880,7 +5970,13 @@ private:
     CompareCompute<T,
         Policy::IS_REUSED_SELF_SINGLE_BUFFER ||
         (Policy::IS_RESIDENT_REUSE && Policy::IS_COMPACT_GATHER),
-        false, USE_INT32_OUTPUT_SCRATCH_ALIAS> compute;
+        false, USE_INT32_OUTPUT_SCRATCH_ALIAS
+#if CONFIG_KEY10_CURRENT_ZERO
+        // FIXED/REBATCH share this exact device specialization. Other dtype
+        // and key instances keep the original zero storage and lowering.
+        , IS_EXACT_INT32_KEY10
+#endif
+        > compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     CompactGatherIndex<
         Policy::IS_COMPACT_GATHER || Policy::IS_CROSS_OUTER_REUSE> gatherIndex;

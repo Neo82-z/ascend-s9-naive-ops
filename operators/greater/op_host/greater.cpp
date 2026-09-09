@@ -9,6 +9,12 @@
 #ifndef CONFIG_CORE_CAP
 #define CONFIG_CORE_CAP 0
 #endif
+#ifndef CONFIG_KEY10_CURRENT_ZERO
+#define CONFIG_KEY10_CURRENT_ZERO 0
+#endif
+#if CONFIG_KEY10_CURRENT_ZERO == 2
+#include "key10_current_zero_plan.h"
+#endif
 #ifndef CONFIG_BATCH_ROWS
 #define CONFIG_BATCH_ROWS 8
 #endif
@@ -2847,6 +2853,13 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
         plan.blockDim = ConfigureMultiCoreTiling(flatTarget, tiling, vectorElements);
         plan.tilingKey = GetTilingKey(layout.pattern, useAlignedOneTile);
     }
+#if CONFIG_KEY10_CURRENT_ZERO == 2
+    // Preserve every original routing decision, including cross-outer
+    // promotion. Only the final direct key10 batch capacity can change.
+    tiling.batchRows = greater_current_zero::ChooseBatch(tiling, plan.tilingKey,
+        layout.dataType == ge::DT_INT32, plan.blockDim,
+        UsableTpipeUbBytes(target.ubBytes));
+#endif
     return true;
 }
 
