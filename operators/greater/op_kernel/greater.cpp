@@ -28,7 +28,63 @@
 #ifndef CONFIG_FP32_DENSE_L2_BYPASS_MASK
 #define CONFIG_FP32_DENSE_L2_BYPASS_MASK 0
 #endif
+#ifndef CONFIG_KEY10_BATCH_PHASE
+#define CONFIG_KEY10_BATCH_PHASE 0
+#endif
+#ifndef CONFIG_FP32_DENSE_INPUT_ORDER
+#define CONFIG_FP32_DENSE_INPUT_ORDER 0
+#endif
 namespace device {
+
+#if CONFIG_KEY10_BATCH_PHASE
+// Reorder only full batches within one period. The short final batch stays
+// last, and the caller retains the original core ownership and UB allocation.
+struct Key10BatchPhase {
+    uint64_t fullRows;
+    uint64_t row;
+
+    __aicore__ inline void Init(
+        uint64_t rows, uint32_t batchRows, uint32_t core)
+    {
+        const uint64_t batches = rows / batchRows;
+        fullRows = batches * batchRows;
+        row = batches == 0 ? 0 : (core % batches) * batchRows;
+    }
+
+    __aicore__ inline void Advance(
+        uint64_t completedRows, uint32_t batchRows)
+    {
+        if (completedRows >= fullRows) {
+            row = fullRows;
+        } else {
+            row += batchRows;
+            if (row == fullRows) {
+                row = 0;
+            }
+        }
+    }
+};
+#endif
+
+static_assert(CONFIG_KEY10_BATCH_PHASE == 0 || CONFIG_KEY10_BATCH_PHASE == 1,
+    "key10 batch phase must be 0 or 1");
+static_assert(CONFIG_FP32_DENSE_INPUT_ORDER == 0 ||
+    CONFIG_FP32_DENSE_INPUT_ORDER == 1,
+    "FP32 dense input order must be 0 or 1");
+static_assert(!CONFIG_KEY10_BATCH_PHASE ||
+    (CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS &&
+     CONFIG_INT32_MAX_EQ && CONFIG_INT32_UB_BROADCAST &&
+     CONFIG_KEY10_ARCH_VARIANT == 0 &&
+     CONFIG_INT32_ROUTE_PROBE_MASK == 0 &&
+     !CONFIG_INT32_KEY10_FULL_PERIOD_PROBE &&
+     !CONFIG_INT32_PIPELINE_CONTIGUOUS_CHANGING &&
+     CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP == 1),
+    "key10 batch phase requires the unmodified streaming baseline");
+static_assert(!CONFIG_FP32_DENSE_INPUT_ORDER ||
+    CONFIG_FP32_DENSE_L2_BYPASS_MASK == 3,
+    "FP32 input order requires both input streams to bypass L2");
+static_assert(!(CONFIG_KEY10_BATCH_PHASE && CONFIG_FP32_DENSE_INPUT_ORDER),
+    "build the two request-order experiments separately");
 
 // 普通路径保持单 buffer。Host 只把满足复用、行数和 UB 门槛的流水
 // INNER_RUN 送到 key 10/11；对应 specialization 才为变化输入和输出
@@ -1247,6 +1303,22 @@ public:
         CopyPadded<OperandSide::OTHER>(local.other, offset, copyParams, padParams);
         EnQuePair(local);
     }
+
+#if CONFIG_FP32_DENSE_INPUT_ORDER
+    __aicore__ inline void LoadOtherFirstPair(
+        uint64_t offset, uint32_t validLength)
+    {
+        // Allocation, queue ownership and operand semantics stay unchanged.
+        // Only the two MTE2 issue calls are exchanged.
+        LocalPair local = AllocPair();
+        const AscendC::DataCopyExtParams copyParams =
+            OneBlockCopyParams(validLength);
+        AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
+        CopyPadded<OperandSide::OTHER>(local.other, offset, copyParams, padParams);
+        CopyPadded<OperandSide::SELF>(local.self, offset, copyParams, padParams);
+        EnQuePair(local);
+    }
+#endif
 
     template <OperandSide ScalarSide>
     __aicore__ inline void LoadScalarPair(uint64_t offset, uint32_t validLength)
@@ -2932,6 +3004,18 @@ public:
             this->template ProcessResidentReusedInnerRunPeriods<
                 Policy::SIDE>();
         } else if constexpr (Policy::MAINLOOP == MainloopKind::DENSE_TILES) {
+#if CONFIG_FP32_DENSE_INPUT_ORDER
+            if constexpr (AscendC::IsSameType<T, float>::value &&
+                          Policy::METADATA == MetadataKind::BASIC &&
+                          Policy::LOADER == LoaderKind::CONTIGUOUS) {
+                if (inputTransport.template Length<OperandSide::SELF>() >=
+                        FP32_DENSE_L2_BYPASS_MIN_ELEMENTS &&
+                    (AscendC::GetBlockIdx() & 1U) != 0) {
+                    ProcessFp32OtherFirstDenseTiles();
+                    return;
+                }
+            }
+#endif
             this->template ProcessDenseTiles<
                 Policy::LOADER, Policy::SIDE>();
         } else if constexpr (Policy::MAINLOOP == MainloopKind::ALIGNED_ONE_TILE) {
@@ -3091,6 +3175,26 @@ public:
             offset += validLength;
         }
     }
+
+#if CONFIG_FP32_DENSE_INPUT_ORDER
+    __aicore__ inline void ProcessFp32OtherFirstDenseTiles()
+    {
+        // Selected once per core. No parity or cache-policy branch is added
+        // to the tile loop; both inputs retain their original UB slots.
+        uint64_t offset = blockOffset;
+        const uint64_t blockEnd = blockOffset + coreLength;
+        while (offset < blockEnd) {
+            const uint64_t remaining = blockEnd - offset;
+            const uint32_t validLength = remaining < tileElements
+                ? static_cast<uint32_t>(remaining)
+                : tileElements;
+            inputTransport.LoadOtherFirstPair(offset, validLength);
+            Compute();
+            outputTransport.Copy(offset, validLength);
+            offset += validLength;
+        }
+    }
+#endif
 
     __aicore__ inline void ProcessAlignedOneTile()
     {
@@ -5220,6 +5324,15 @@ public:
         const InnerRunTileWork &tile,
         AscendC::LocalTensor<T> reusedLocal)
     {
+#if CONFIG_KEY10_BATCH_PHASE
+        if constexpr (IS_EXACT_INT32_KEY10 &&
+                      ReusedSide == OperandSide::SELF) {
+            if (CanUseKey10BatchPhase(tile)) {
+                ProcessKey10PhasedBatches(tile, reusedLocal);
+                return;
+            }
+        }
+#endif
 #if CONFIG_KEY10_ARCH_VARIANT == 1
         if constexpr (
             ReusedSide == OperandSide::SELF &&
@@ -5263,6 +5376,87 @@ public:
             ReusedSide, false>(tile, reusedLocal);
         }
     }
+
+#if CONFIG_KEY10_BATCH_PHASE
+    __aicore__ inline bool CanUseKey10BatchPhase(const InnerRunTileWork &tile)
+    {
+        return innerRunMetadata.segmentCount == 1 &&
+            tile.segmentOffset == 0 &&
+            tile.validLength == tileElements &&
+            innerRunMetadata.runElements == tileElements &&
+            tile.rowCount == innerRunMetadata.periodRows &&
+            innerRunMetadata.batchRows > 0 &&
+            tile.rowCount / innerRunMetadata.batchRows >= 2 &&
+            tileElements % INT32_MAX_REPEAT_ELEMENTS == 0 &&
+            tileElements * sizeof(int32_t) / UB_ALIGN_BYTES <=
+                MAX_BINARY_REPEAT_STRIDE_BLOCKS &&
+            tile.outputOffset % UB_ALIGN_BYTES == 0;
+    }
+
+    __aicore__ inline void ProcessKey10PhasedBatches(
+        const InnerRunTileWork &tile,
+        AscendC::LocalTensor<T> reusedLocal)
+    {
+        // Keep production's two changing slots, one aliased output slot,
+        // two-dimensional DMA and prefetch-before-compute queue lifecycle.
+        // The only scheduling change is the logical row attached to a slot.
+        constexpr OperandSide ChangingSide = OperandSide::OTHER;
+        const uint64_t changingRowStep =
+            innerRunMetadata.template RowStep<ChangingSide>();
+        const uint32_t batchRows = innerRunMetadata.batchRows;
+        Key10BatchPhase phase;
+        phase.Init(tile.rowCount, batchRows, AscendC::GetBlockIdx());
+        uint64_t completedRows = 0;
+        uint64_t currentRow = phase.row;
+        uint32_t currentRows = batchRows;
+        AscendC::LocalTensor<T> firstChangingProduced =
+            inputTransport.template AllocInnerRunRows<ChangingSide>(
+                tile.otherBase + currentRow * changingRowStep,
+                tile.segmentOffset, currentRows, changingRowStep,
+                tile.validLength);
+        inputTransport.template EnQue<ChangingSide>(firstChangingProduced);
+
+        const uint32_t computeLength =
+            AlignUp(tile.validLength, ComputeAlignmentElements<T>());
+        while (completedRows < tile.rowCount) {
+            const uint64_t rowsAfterCurrent =
+                tile.rowCount - completedRows - currentRows;
+            uint32_t nextRows = 0;
+            if (rowsAfterCurrent > 0) {
+                nextRows = static_cast<uint32_t>(
+                    rowsAfterCurrent < batchRows ? rowsAfterCurrent : batchRows);
+                phase.Advance(completedRows + currentRows, batchRows);
+                AscendC::LocalTensor<T> nextChangingProduced =
+                    inputTransport.template AllocInnerRunRows<ChangingSide>(
+                        tile.otherBase + phase.row * changingRowStep,
+                        tile.segmentOffset, nextRows, changingRowStep,
+                        tile.validLength);
+                inputTransport.template EnQue<ChangingSide>(nextChangingProduced);
+            }
+
+            AscendC::LocalTensor<T> changingLocal =
+                inputTransport.template DeQue<ChangingSide>();
+            AscendC::LocalTensor<uint8_t> outputLocal = outputTransport.Alloc();
+            if (currentRows == 1) {
+                ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
+                    reusedLocal, changingLocal, outputLocal, computeLength);
+            } else {
+                compute.template CompareReusedRows<OperandSide::SELF>(
+                    reusedLocal, changingLocal, outputLocal,
+                    currentRows, tileElements);
+            }
+            inputTransport.template Free<ChangingSide>(changingLocal);
+            outputTransport.EnQue(outputLocal);
+            outputTransport.CopyStridedRows(
+                tile.outputOffset + currentRow * innerRunMetadata.runElements,
+                currentRows, tile.validLength, tileElements,
+                innerRunMetadata.runElements);
+            completedRows += currentRows;
+            currentRows = nextRows;
+            currentRow = phase.row;
+        }
+    }
+#endif
 
     template <OperandSide ReusedSide, bool PackedChangingMte2>
     __aicore__ inline void ProcessPipelinedReusedInnerRunTilesWithLocalImpl(

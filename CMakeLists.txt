@@ -92,6 +92,16 @@ option(
   "Use one packed MTE2 for eligible changing-input batches of physical INT32 key10/key11"
   OFF
 )
+option(
+  ASCEND_S9_GREATER_KEY10_BATCH_PHASE
+  "Rotate full INT32 key10 batches within each core-owned period"
+  OFF
+)
+option(
+  ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER
+  "Issue OTHER before SELF on odd logical cores in FP32 dense streaming"
+  OFF
+)
 set(
   ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP
   "1"
@@ -217,6 +227,13 @@ set(CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP
 set(CONFIG_FP32_DENSE_TILE ${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS})
 set(CONFIG_FP32_DENSE_L2_BYPASS_MASK
     ${ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK})
+foreach(request_order_option KEY10_BATCH_PHASE FP32_DENSE_INPUT_ORDER)
+  if(ASCEND_S9_GREATER_${request_order_option})
+    set(CONFIG_${request_order_option}_VALUE 1)
+  else()
+    set(CONFIG_${request_order_option}_VALUE 0)
+  endif()
+endforeach()
 if(ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY)
   set(CONFIG_INT8_COMPACT_PRIORITY_VALUE 1)
 else()
@@ -235,6 +252,21 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AscendS9Operators.cmake")
 ascend_s9_resolve_operator("${ASCEND_S9_OPERATOR}" ASCEND_S9_OPERATOR_DIR)
 
 if(ASCEND_S9_OPERATOR STREQUAL "greater")
+  if(ASCEND_S9_GREATER_KEY10_BATCH_PHASE AND
+     ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER)
+    message(FATAL_ERROR "Build the two request-order experiments separately")
+  endif()
+  if(ASCEND_S9_GREATER_KEY10_BATCH_PHASE AND
+     (NOT ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS OR
+      ASCEND_S9_GREATER_INT32_PIPELINE_CONTIGUOUS_CHANGING OR
+      NOT ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP STREQUAL "1"))
+    message(FATAL_ERROR "Key10 batch phase requires the original L2-bypass pipeline")
+  endif()
+  if(ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER AND
+     (NOT ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK STREQUAL "3" OR
+      NOT ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS STREQUAL "4096"))
+    message(FATAL_ERROR "FP32 input order requires dual input bypass and tile4096")
+  endif()
   if(ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT AND
      (NOT ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH OR
       NOT ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE))

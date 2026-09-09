@@ -28,9 +28,35 @@ int32_pipeline_contiguous_changing="${ASCEND_S9_GREATER_INT32_PIPELINE_CONTIGUOU
 int32_cross_outer_output_group="${ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP:-1}"
 fp32_dense_tile_elements="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
 fp32_dense_l2_bypass_mask="${ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK:-0}"
+key10_batch_phase="${ASCEND_S9_GREATER_KEY10_BATCH_PHASE:-OFF}"
+fp32_dense_input_order="${ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER:-OFF}"
 int8_compact_priority="${ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY:-OFF}"
 save_kernel_temps="${ASCEND_S9_SAVE_KERNEL_TEMPS:-ON}"
 expected_physical_soc="${ASCEND_S9_EXPECTED_PHYSICAL_SOC:-}"
+
+for request_order_flag in "${key10_batch_phase}" "${fp32_dense_input_order}"; do
+  if [[ "${request_order_flag}" != "ON" && "${request_order_flag}" != "OFF" ]]; then
+    echo "request-order flags must be ON or OFF" >&2
+    exit 2
+  fi
+done
+if [[ "${key10_batch_phase}" == "ON" && "${fp32_dense_input_order}" == "ON" ]]; then
+  echo "build the two request-order experiments separately" >&2
+  exit 2
+fi
+if [[ "${key10_batch_phase}" == "ON" &&
+      ( "${int32_pipeline_changing_l2_bypass}" != "ON" ||
+        "${int32_pipeline_contiguous_changing}" != "OFF" ||
+        "${int32_cross_outer_output_group}" != "1" ) ]]; then
+  echo "key10 batch phase requires the original L2-bypass pipeline" >&2
+  exit 2
+fi
+if [[ "${fp32_dense_input_order}" == "ON" &&
+      ( "${fp32_dense_l2_bypass_mask}" != "3" ||
+        "${fp32_dense_tile_elements}" != "4096" ) ]]; then
+  echo "FP32 input order requires dual input bypass and tile4096" >&2
+  exit 2
+fi
 
 if [[ ! "${core_cap}" =~ ^[0-9]+$ ]]; then
   echo "core cap must be a non-negative integer" >&2
@@ -322,6 +348,12 @@ fi
 if [[ "${int8_compact_priority}" == "ON" ]]; then
   config_label+="-i8compact1"
 fi
+if [[ "${key10_batch_phase}" == "ON" ]]; then
+  config_label+="-k10batchphase"
+fi
+if [[ "${fp32_dense_input_order}" == "ON" ]]; then
+  config_label+="-f32inputorder"
+fi
 experiment_base="${ASCEND_S9_EXPERIMENT_LABEL:-${config_label}}"
 if [[ ! "${experiment_base}" =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "ASCEND_S9_EXPERIMENT_LABEL contains unsafe path characters" >&2
@@ -387,6 +419,8 @@ fi
   echo "  -DASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP=${int32_cross_outer_output_group}"
   echo "  -DASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS=${fp32_dense_tile_elements}"
   echo "  -DASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK=${fp32_dense_l2_bypass_mask}"
+  echo "  -DASCEND_S9_GREATER_KEY10_BATCH_PHASE=${key10_batch_phase}"
+  echo "  -DASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER=${fp32_dense_input_order}"
   echo "  -DASCEND_S9_GREATER_INT8_COMPACT_PRIORITY=${int8_compact_priority}"
   echo "  -DASCEND_S9_GREATER_MATERIALIZED_PERIOD=${materialized_period}"
   echo "  -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD=${cross_scalar_period}"
@@ -413,6 +447,8 @@ fi
     -DASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP="${int32_cross_outer_output_group}" \
     -DASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS="${fp32_dense_tile_elements}" \
     -DASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK="${fp32_dense_l2_bypass_mask}" \
+    -DASCEND_S9_GREATER_KEY10_BATCH_PHASE="${key10_batch_phase}" \
+    -DASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER="${fp32_dense_input_order}" \
     -DASCEND_S9_GREATER_INT8_COMPACT_PRIORITY="${int8_compact_priority}" \
     -DASCEND_S9_GREATER_MATERIALIZED_PERIOD="${materialized_period}" \
     -DASCEND_S9_GREATER_CROSS_SCALAR_PERIOD="${cross_scalar_period}" \
@@ -534,6 +570,8 @@ fi
   echo "int32_cross_outer_output_group=${int32_cross_outer_output_group}"
   echo "fp32_dense_tile_elements=${fp32_dense_tile_elements}"
   echo "fp32_dense_l2_bypass_mask=${fp32_dense_l2_bypass_mask}"
+  echo "key10_batch_phase=${key10_batch_phase}"
+  echo "fp32_dense_input_order=${fp32_dense_input_order}"
   echo "int8_compact_priority=${int8_compact_priority}"
   echo "materialized_period=${materialized_period}"
   echo "cross_scalar_period=${cross_scalar_period}"
