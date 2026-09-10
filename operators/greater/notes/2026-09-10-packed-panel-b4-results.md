@@ -1,5 +1,7 @@
 # Greater packed panel：B4 验证与交付
 
+后续OJ：用户报告同包再次提交5/5 Pass，Case2=297.53μs、总分561.19μs。见[完整OJ记录与500μs差额](2026-09-10-packed-panel-oj-results.md)。下文是交付当时的B4记录。
+
 源码、构建及实际测试提交：`a37d286d448ad079f50fefca392f364fe733cf43`（`a37d286`）。分支：`codex/greater-key10-packed-panel-20260910`。本轮没有修改上一轮 kernel；记录文档的后续提交不改变交付 RUN/ZIP 的源码身份。
 
 20/20 精度组合及12个性能应用全部通过。本地下载后独立核验1162个证据文件、ZIP全部11个文件，并从原始CSV重新计算360次Greater的采样。每个应用为原始30组Mul→Greater，丢前10次Greater、后20次取中位数；表中为两次独立应用中位数的均值。
