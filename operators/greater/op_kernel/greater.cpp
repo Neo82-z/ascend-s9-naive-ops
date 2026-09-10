@@ -1,6 +1,15 @@
 #include "kernel_operator.h"
 #include "../op_host/greater_tiling.h"
 
+#ifndef CONFIG_KEY10_PACKED_PANEL
+#define CONFIG_KEY10_PACKED_PANEL 0
+#endif
+#if CONFIG_KEY10_PACKED_PANEL
+#define GREATER_PACKED_INLINE __aicore__ inline
+#include "../op_host/key10_packed_panel_plan.h"
+#undef GREATER_PACKED_INLINE
+#endif
+
 #ifndef CONFIG_KEY10_CURRENT_ZERO
 #define CONFIG_KEY10_CURRENT_ZERO 0
 #endif
@@ -52,6 +61,16 @@
 #define CONFIG_FP32_DENSE_INPUT_ORDER 0
 #endif
 namespace device {
+
+#if CONFIG_KEY10_PACKED_PANEL
+static_assert(CONFIG_INT32_MAX_EQ && CONFIG_INT32_UB_BROADCAST &&
+    CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS && CONFIG_KEY10_ARCH_VARIANT == 0 &&
+    !CONFIG_KEY10_CURRENT_ZERO && !CONFIG_GREATER_PHYSICAL_PROBE &&
+    !CONFIG_INT32_ROUTE_PROBE_MASK && !CONFIG_INT32_KEY10_FULL_PERIOD_PROBE &&
+    !CONFIG_KEY10_BATCH_PHASE && !CONFIG_FP32_DENSE_INPUT_ORDER &&
+    !CONFIG_INT32_PIPELINE_CONTIGUOUS_CHANGING && CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP == 1,
+    "packed panel requires isolated golden key10 cache/compute settings");
+#endif
 
 #if CONFIG_KEY10_CURRENT_ZERO
 static_assert(CONFIG_INT32_MAX_EQ && CONFIG_INT32_UB_BROADCAST &&
@@ -6027,12 +6046,28 @@ private:
     MaterializedPeriodMetadata materializedPeriodMetadata;
 };
 
+#if CONFIG_KEY10_PACKED_PANEL
+#include "key10_packed_panel.h"
+#endif
+
 template <BroadcastKey Key, typename T>
 __aicore__ inline void RunKey(
     GM_ADDR self, GM_ADDR other, GM_ADDR output, GM_ADDR tilingGm,
     const BroadcastTiling &tilingData)
 {
     using Policy = KernelPolicy<Key>;
+#if CONFIG_KEY10_PACKED_PANEL
+    if constexpr (Key == BroadcastKey::INNER_RUN_REUSED_SELF_PIPELINE &&
+        AscendC::IsSameType<T, int32_t>::value) {
+        greater_packed_panel::Plan packed;
+        if (greater_packed_panel::MakePlan(tilingData, static_cast<uint64_t>(Key), true, packed)) {
+            Key10PackedPanel op;
+            op.Init(self, other, output, tilingData, packed);
+            op.Run();
+            return;
+        }
+    }
+#endif
     // key 10/11 normally use native FP16/FP32 Compare. Compact INT32 Max/EQ
     // may also instantiate them when its flat materializer and ping-pong UB
     // contract are enabled. Other dtype/key combinations remain compile-time
