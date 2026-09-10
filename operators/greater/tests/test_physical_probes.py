@@ -30,6 +30,15 @@ int main() {
  t.periodRows=UINT64_MAX; assert((PhysicalProbeMatches<K::value,int32_t>(t)));
  t.batchRows=0; assert(!(PhysicalProbeMatches<K::value,int32_t>(t)));
  t.batchRows=6; t.periodRows=0; assert(!(PhysicalProbeMatches<K::value,int32_t>(t)));
+#elif CONFIG_GREATER_PHYSICAL_PROBE == 4
+ t.tileElements=0; assert(!(PhysicalProbeMatches<K::value,int32_t>(t)));
+ t.tileElements=64; assert((PhysicalProbeMatches<K::value,int32_t>(t)));
+ t.tileElements=1024; assert((PhysicalProbeMatches<K::value,int32_t>(t)));
+ t.tileElements=1025; assert(!(PhysicalProbeMatches<K::value,int32_t>(t)));
+ t.tileElements=1088; assert(!(PhysicalProbeMatches<K::value,int32_t>(t)));
+ t.tileElements=1024;
+ assert(!(PhysicalProbeMatches<BroadcastKey::CONTIGUOUS,int32_t>(t)));
+ assert(!(PhysicalProbeMatches<K::value,float>(t)));
 #elif CONFIG_GREATER_PHYSICAL_PROBE == 2
  assert((PhysicalProbeMatches<K::value,int32_t>(t)));
  t.batchRows=7; assert(!(PhysicalProbeMatches<K::value,int32_t>(t)));
@@ -49,7 +58,7 @@ int main() {
  assert(!(PhysicalProbeMatches<BroadcastKey::CONTIGUOUS,float>(t)));
 }
 '''
-        for mode in (1, 2, 3):
+        for mode in (1, 2, 3, 4):
             with self.subTest(mode=mode):
                 self.execute(mode, body)
         for threshold in (8388608,33554432):
@@ -98,6 +107,25 @@ int main() {
   }
  }
  assert(checked>100);
+}
+''')
+
+    def test_tile_probe_separates_confirmed_regime_proxies(self):
+        self.execute(4, r'''
+int main() {
+ for (int r : {1024,1792}) {
+  int period=r==1024 ? 49 : 30;
+  LayoutIR layout{}; LoweredPlan plan{};
+  assert(BuildLayoutIR(gert::Shape{{800,1,r}},gert::Shape{{800,period,r}},
+                       ge::DT_INT32,ge::DT_INT32,layout));
+  assert(LowerLayout(layout,TargetInfo{40,192*1024},plan));
+  const auto&t=plan.tiling;
+  assert(plan.tilingKey==10 && plan.blockDim==40 && t.tileElements==r);
+  assert(t.batchRows==(r==1024 ? 12U : 7U));
+  assert(t.periodRows>4*t.batchRows && t.batchRows>6);
+  bool hit=PhysicalProbeMatches<BroadcastKey::INNER_RUN_REUSED_SELF_PIPELINE,int32_t>(t);
+  assert(hit==(r==1024));
+ }
 }
 ''')
 

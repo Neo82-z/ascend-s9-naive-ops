@@ -30,7 +30,7 @@ class PhysicalRecipeTest(unittest.TestCase):
     def test_conflicting_or_invalid_probes_are_rejected(self):
         if OP=='greater':
             key='ASCEND_S9_GREATER_PHYSICAL_PROBE'
-            bad=[{key:'4'},{key:'-1'},
+            bad=[{key:'5'},{key:'-1'},
                  {key:'1','ASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK':'1024'},
                  {key:'1','ASCEND_S9_GREATER_KEY10_BATCH_PHASE':'ON'},
                  {key:'3','ASCEND_S9_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS':'0'},
@@ -53,6 +53,19 @@ class PhysicalRecipeTest(unittest.TestCase):
             self.assertEqual(len(plan['variants']),len(RECIPE['variants']))
             for item in plan['variants']:
                 self.assertEqual(item['flags'],{**RECIPE['common_flags'],**RECIPE['variants'][item['variant']]['flags']})
+
+    def test_tile_probe_recipe_keeps_golden_host_and_rejects_rebatch(self):
+        recipe=json.loads((ROOT/'operators/greater/tests/tile-probe-round.json').read_text())
+        for name,v in recipe['variants'].items():
+            flags={**recipe['common_flags'],**v['flags']}
+            result=self.configure(flags)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            self.assertEqual(flags['ASCEND_S9_GREATER_KEY10_CURRENT_ZERO'],'OFF')
+            self.assertEqual(flags['ASCEND_S9_GREATER_INNER_RUN_CORE_CAP'],'0')
+        flags={**recipe['common_flags'],**recipe['variants']['t1k']['flags'],
+               'ASCEND_S9_GREATER_KEY10_CURRENT_ZERO':'REBATCH'}
+        self.assertNotEqual(self.configure(flags).returncode,0)
+        self.assertTrue(recipe['require_same_host_libraries'])
 
 
 

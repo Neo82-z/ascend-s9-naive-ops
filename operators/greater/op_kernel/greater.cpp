@@ -61,7 +61,7 @@ static_assert(CONFIG_INT32_MAX_EQ && CONFIG_INT32_UB_BROADCAST &&
 #endif
 
 #if CONFIG_GREATER_PHYSICAL_PROBE
-static_assert(CONFIG_GREATER_PHYSICAL_PROBE >= 1 && CONFIG_GREATER_PHYSICAL_PROBE <= 3,
+static_assert(CONFIG_GREATER_PHYSICAL_PROBE >= 1 && CONFIG_GREATER_PHYSICAL_PROBE <= 4,
     "unknown Greater physical probe");
 static_assert(CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS > 0 &&
     CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS <= 2147483647,
@@ -94,6 +94,11 @@ __aicore__ inline bool PhysicalProbeMatches(const BroadcastTiling &tiling)
         // Actual Host-selected batch capacity, not a deduction from the
         // fraction of time attributed to an interior-compute perturbation.
         return tiling.batchRows != 0 && tiling.batchRows <= 6;
+#elif CONFIG_GREATER_PHYSICAL_PROBE == 4
+        // Physical UB row/tile capacity, not the original logical row width.
+        // This diagnostic separates two regimes still compatible with K5+
+        // and b6-. It does not retile or change any cache/core policy.
+        return tiling.tileElements != 0 && tiling.tileElements <= 1024;
 #endif
     }
 #endif

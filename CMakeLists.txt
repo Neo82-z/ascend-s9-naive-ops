@@ -19,11 +19,11 @@ else()
 endif()
 
 set(ASCEND_S9_GREATER_PHYSICAL_PROBE "0" CACHE STRING
-  "Diagnostic only: 0=off, 1=key10 nominal batches>=5, 2=key10 batchRows<=6, 3=FP32 key0 size")
+  "Diagnostic only: 0=off, 1=key10 nominal batches>=5, 2=key10 batchRows<=6, 3=FP32 key0 size, 4=key10 tile<=1024")
 set(ASCEND_S9_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS "16777216" CACHE STRING
   "FP32 key0 size threshold for physical probe 3")
-if(NOT ASCEND_S9_GREATER_PHYSICAL_PROBE MATCHES "^[0-3]$")
-  message(FATAL_ERROR "Greater physical probe must be 0, 1, 2 or 3")
+if(NOT ASCEND_S9_GREATER_PHYSICAL_PROBE MATCHES "^[0-4]$")
+  message(FATAL_ERROR "Greater physical probe must be 0, 1, 2, 3 or 4")
 endif()
 if(NOT ASCEND_S9_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS MATCHES "^[1-9][0-9]*$" OR
    ASCEND_S9_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS GREATER 2147483647)
