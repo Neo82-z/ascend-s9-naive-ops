@@ -1,5 +1,7 @@
 # Greater Case2：五项独立探针一次准备
 
+B4已完成：实测源码/RUN为74b2b2b，25/25精度组合及10/10正负信号通过，五个ZIP已交付。详见[设备结果与证据](2026-09-10-case2-five-probes-b4-results.md)。下文保留原设计与门禁。
+
 T768/P64/N64M继续用于收紧数值范围；roweq/rowpad补充有效行宽与UB行间距的区别。布局问题不替代前三项。五项在同一B4会话中独立构建和验证，无需等第一项OJ返回才能生成其他包。
 
 本轮完整配方为`operators/greater/tests/case2-probe-round.json`。Host/kernel实现与cb5965f相同，只新增完整配方、CPU计划检查与交付说明；使用已有mode 5/6/7/8/9。
