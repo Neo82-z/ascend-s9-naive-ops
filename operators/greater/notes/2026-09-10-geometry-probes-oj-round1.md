@@ -87,8 +87,36 @@ totalElements >= 33,554,432       # n32m+
 
 旧n8的Case5=266.576，仍高于本次约204～205的慢态，但跨轮对比不能拿61 μs差值当作纯探针成本；此前Case5的8M～16M区间继续保留为工作假设，不升级成排除混杂后的硬边界。
 
-继续探清Case2的下一组候选是T≤768、P≤64、N≥67,108,864。它们分别细分剩余tile、period和总量范围；其中P≤64若阳性，还能结合Host计划帮助筛掉较小tile的常规代理。这里只记录下一步设计，尚未实现或构建新包。
+原定下一组候选是T≤768、P≤64、N≥67,108,864。它们分别细分剩余tile、period和总量范围；其中P≤64若阳性，还能结合Host计划帮助筛掉较小tile的常规代理。下方布局复核发现，即使T/P/B/N全部相同，仍不能确定GM与UB的行布局；因此先优先区分有效行宽与UB pitch的关系，再决定是否继续这些数值二分。这里只记录下一步设计，尚未实现或构建新包。
 
 后续每个返回都保留五项分数，以不受目标探针显著影响的Case辅助识别运行状态。异常时复投同一ZIP，不把不同状态的总分直接比较；也不以Case5的单一倍率统一归一化其他Case。若需要更严谨的阳性复核，可原样复投p128/n32m取得较快状态样本，无需改变探针代码。
 
 本轮只记录OJ反馈、复核本地包身份并检查CPU Host候选计划；没有新做B4实验、重新打包或自动提交OJ。
+
+## 补充：相同探针答案可以对应两种不同搬运布局
+
+用户提出“Case可能有两种物理布局，其中一种被漏掉”。本地用当前真实Host代码、黄金配置、TargetInfo{40,192*1024}复核了下面两个输入，CPU规划程序在ASan/UBSan下成功退出：
+
+| 属性 | 候选A | 候选B |
+|---|---|---|
+| SELF shape | [640,1,1000] | [625,1,1024] |
+| OTHER shape | [640,64,1000] | [625,64,1024] |
+| dtype / physical key / blockDim | INT32 / 10 / 40 | INT32 / 10 / 40 |
+| T / B / P / N | 1024 / 12 / 64 / 40960000 | 1024 / 12 / 64 / 40960000 |
+| runElements / changingRowStep | 1000 / 1000 | 1024 / 1024 |
+| segmentCount | 1 | 1 |
+| 每核行数 | 1024 | 1000 |
+
+这两个候选对已有K5、b6、t1k、t512、p128、n32m的答案完全相同。A的changing输入在GM中同样是连续的，但有效行宽1000，UB行pitch为1024；B的有效行宽与UB pitch相同。A不能直接把多行紧凑GM输入当成无padding的UB矩形。两者的输出行跨度、以及按行分核后的period边界位置也不同。这里仅证明现有观测无法区分两种合法候选，没有测量它们的B4性能，更没有把任何一个认定为隐藏shape。
+
+代码依据：Host将tile按64个INT32元素对齐；key10准入要求segmentCount=1；Device的ProcessInnerRunSegment按runElements生成validLength，二维搬运使用tileElements作为UB行pitch。当前dense-contiguous Host构造下，changing侧在该连续suffix外的非广播行轴步长等于runElements。因此不应凭空假设同一key10还存在任意GM逻辑gap；已证实的盲区是runElements与tileElements的差异，以及实际chunk/batch形态。
+
+要区分三个不同命题：
+
+1. **同一组T/P/B/N能对应不同布局**：上述真实Host反例已经证明。
+2. **一个OJ Case汇总多种shape/plan**：没有证据。保留的官方test_op.py为一个Case选择一对输入；custom_op.cpp对相同x1/x2执行30组Mul→Greater；get_time.py过滤Mul后取所收集Task列表第11～30项中位数。公开样例不含隐藏Case2定义，不能据此绝对排除官方隐藏脚本另有变化，也不能自行假设它在累加多种shape。
+3. **同一个launch内部有不同执行形态**：核边界可截断period，batch尾部可只剩一行；当前PhysicalProbeMatches读取整次launch统一的tiling，命中后重复整个op.Run()，并不分别观测这些内部形态。key10的单segment约束则排除了把多个宽度segment误当作当前候选的默认解释。
+
+建议下一项布局谓词为非空INT32 key10上的runElements == tileElements，必要时配互补的runElements < tileElements。两者在当前key10单segment契约内覆盖有效行宽是否占满UB pitch；不要再附加R1024、P64等代理身份条件。两个谓词用于区分launch级布局，不用于识别同一个launch内部的full/tail chunk。若需要检测后者，必须另在实际work边界上设计探针。
+
+如果保持同一输入shape、dtype、目标规格，当前Host不会仅因GM基址改变就自动切换上述两类tiling。因而T512三次快→慢→快本身仍不能证明两种逻辑搬运布局轮换；跨测次的地址/缓存/运行条件变化是另一类待验证假设。即便未来互补探针均有显著信号，也应先核对输入/包身份与评测状态，不能仅由分数断言同一Case同时包含两类。
