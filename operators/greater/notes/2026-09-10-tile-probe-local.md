@@ -1,5 +1,7 @@
 # Greater t1k：只区分物理 tile 宽度
 
+已完成B4验证并打包：正样例2.5436倍、负样例1.0093倍，详见 [B4结果与提交包](2026-09-10-tile-probe-b4-results.md)。实测源码/RUN提交为47a61cb；后续仅补文档。
+
 这是诊断探针，不是加速版本。默认 OFF。仅当最终物理 key 为10、dtype 为 INT32、输出非空且 `0 < tileElements <= 1024` 时，在原始一次 `op.Run()` 后再执行两次相同 executor。Host、blockDim、UB 分配、数据、缓存角色和输出格式都不改变。
 
 `tileElements` 是 Host 下发的物理 UB tile 容量，包含可能的对齐填充；它不是原始张量的逻辑行宽，也不恢复完整 shape。没有组合 segment、batch 或 period 的附加门禁，避免一次阴性有多个解释。
