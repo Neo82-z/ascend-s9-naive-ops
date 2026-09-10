@@ -1,0 +1,350 @@
+{
+  "kind": "diagnostic",
+  "operator": "greater",
+  "golden_zip_sha256": "18b81ce64c1c818f202e6ad1813aa49f8c8fb40dc0a1f6a46955c781beb95a7d",
+  "golden_build_reference": "e143ce9",
+  "common_flags": {
+    "ASCEND_S9_GREATER_CROSS_SCALAR_PERIOD": "ON",
+    "ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER": "OFF",
+    "ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK": "3",
+    "ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS": "4096",
+    "ASCEND_S9_GREATER_INNER_RUN_CORE_CAP": "0",
+    "ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER": "ON",
+    "ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP": "1",
+    "ASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE": "OFF",
+    "ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE": "ON",
+    "ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS": "10752",
+    "ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS": "ON",
+    "ASCEND_S9_GREATER_INT32_PIPELINE_CONTIGUOUS_CHANGING": "OFF",
+    "ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH": "ON",
+    "ASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK": "0",
+    "ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT": "ON",
+    "ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY": "ON",
+    "ASCEND_S9_GREATER_KEY10_ARCH": "CURRENT",
+    "ASCEND_S9_GREATER_KEY10_BATCH_PHASE": "OFF",
+    "ASCEND_S9_GREATER_MATERIALIZED_PERIOD": "ON",
+    "ASCEND_S9_GREATER_MTE3_BATCH_ROWS": "8",
+    "ASCEND_S9_GREATER_PHYSICAL_PROBE": "0",
+    "ASCEND_S9_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS": "16777216",
+    "ASCEND_S9_SAVE_KERNEL_TEMPS": "OFF",
+    "ASCEND_S9_GREATER_FP32_DENSE_HALF_CORES": "OFF",
+    "ASCEND_S9_GREATER_KEY10_CURRENT_ZERO": "OFF",
+    "ASCEND_S9_GREATER_PHYSICAL_PROBE_MAX_VALUE": "512"
+  },
+  "require_golden_device_objects": true,
+  "require_same_host_libraries": true,
+  "signal_gate": {
+    "minimum_positive_ratio": 1.5,
+    "maximum_negative_ratio": 1.15,
+    "maximum_off_drift_ratio": 1.1,
+    "note": "Predeclared local signal separation gates; OJ interpretation still needs its own stable control."
+  },
+  "main_variants": [
+    "off",
+    "roweq",
+    "rowpad",
+    "t768",
+    "p64",
+    "n64m"
+  ],
+  "variants": {
+    "off": {
+      "flags": {
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE": "0"
+      },
+      "question": "Same-commit golden cache/core/batch control",
+      "allowed_object_changes": [],
+      "controls": [
+        "r1000-t1024",
+        "r1024-t1024",
+        "t768-p128-n75m",
+        "dense",
+        "key11"
+      ]
+    },
+    "roweq": {
+      "flags": {
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE": "8"
+      },
+      "question": "INT32 physical key10: 0 < runElements == tileElements",
+      "allowed_object_changes": [
+        "int32"
+      ],
+      "controls": [
+        "r1000-t1024",
+        "r1024-t1024",
+        "dense",
+        "key11"
+      ]
+    },
+    "rowpad": {
+      "flags": {
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE": "9"
+      },
+      "question": "INT32 physical key10: 0 < runElements < tileElements",
+      "allowed_object_changes": [
+        "int32"
+      ],
+      "controls": [
+        "r1000-t1024",
+        "r1024-t1024",
+        "dense",
+        "key11"
+      ]
+    },
+    "t768": {
+      "flags": {
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE": "5",
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE_MAX_VALUE": "768"
+      },
+      "question": "INT32 physical key10: tileElements <= 768",
+      "allowed_object_changes": [
+        "int32"
+      ],
+      "controls": [
+        "r1024-t1024",
+        "t768-p128-n75m",
+        "dense",
+        "key11"
+      ]
+    },
+    "p64": {
+      "flags": {
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE": "6",
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE_MAX_VALUE": "64"
+      },
+      "question": "INT32 physical key10: periodRows <= 64",
+      "allowed_object_changes": [
+        "int32"
+      ],
+      "controls": [
+        "r1024-t1024",
+        "t768-p128-n75m",
+        "dense",
+        "key11"
+      ]
+    },
+    "n64m": {
+      "flags": {
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE": "7",
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS": "67108864"
+      },
+      "question": "INT32 physical key10: totalElements >= 67108864",
+      "allowed_object_changes": [
+        "int32"
+      ],
+      "controls": [
+        "r1024-t1024",
+        "t768-p128-n75m",
+        "dense",
+        "key11"
+      ]
+    }
+  },
+  "cases": {
+    "r1000-t1024": {
+      "dtype": "int32",
+      "self_shape": [
+        640,
+        1,
+        1000
+      ],
+      "other_shape": [
+        640,
+        64,
+        1000
+      ],
+      "expected_key": 10,
+      "expected_tile_elements": 1024,
+      "expected_run_elements": 1000,
+      "expected_period_rows": 64,
+      "expected_total_elements": 40960000,
+      "expected_batch_rows": {
+        "off": 12,
+        "roweq": 12,
+        "rowpad": 12,
+        "t768": 12,
+        "p64": 12,
+        "n64m": 12
+      },
+      "expected_block_dim": {
+        "off": 40,
+        "roweq": 40,
+        "rowpad": 40,
+        "t768": 40,
+        "p64": 40,
+        "n64m": 40
+      }
+    },
+    "r1024-t1024": {
+      "dtype": "int32",
+      "self_shape": [
+        625,
+        1,
+        1024
+      ],
+      "other_shape": [
+        625,
+        64,
+        1024
+      ],
+      "expected_key": 10,
+      "expected_tile_elements": 1024,
+      "expected_run_elements": 1024,
+      "expected_period_rows": 64,
+      "expected_total_elements": 40960000,
+      "expected_batch_rows": {
+        "off": 12,
+        "roweq": 12,
+        "rowpad": 12,
+        "t768": 12,
+        "p64": 12,
+        "n64m": 12
+      },
+      "expected_block_dim": {
+        "off": 40,
+        "roweq": 40,
+        "rowpad": 40,
+        "t768": 40,
+        "p64": 40,
+        "n64m": 40
+      }
+    },
+    "dense": {
+      "dtype": "float32",
+      "self_shape": [
+        10485792
+      ],
+      "other_shape": [
+        10485792
+      ],
+      "expected_key": 0,
+      "expected_block_dim": {
+        "off": 40,
+        "roweq": 40,
+        "rowpad": 40,
+        "t768": 40,
+        "p64": 40,
+        "n64m": 40
+      }
+    },
+    "key11": {
+      "dtype": "int32",
+      "self_shape": [
+        43,
+        31,
+        1024
+      ],
+      "other_shape": [
+        43,
+        1,
+        1024
+      ],
+      "expected_key": 11,
+      "expected_block_dim": {
+        "off": 40,
+        "roweq": 40,
+        "rowpad": 40,
+        "t768": 40,
+        "p64": 40,
+        "n64m": 40
+      }
+    },
+    "t768-p128-n75m": {
+      "dtype": "int32",
+      "self_shape": [
+        800,
+        1,
+        768
+      ],
+      "other_shape": [
+        800,
+        128,
+        768
+      ],
+      "expected_key": 10,
+      "expected_tile_elements": 768,
+      "expected_run_elements": 768,
+      "expected_period_rows": 128,
+      "expected_total_elements": 78643200,
+      "expected_batch_rows": {
+        "off": 17,
+        "roweq": 17,
+        "rowpad": 17,
+        "t768": 17,
+        "p64": 17,
+        "n64m": 17
+      },
+      "expected_block_dim": {
+        "off": 40,
+        "roweq": 40,
+        "rowpad": 40,
+        "t768": 40,
+        "p64": 40,
+        "n64m": 40
+      }
+    }
+  },
+  "required_equal_host_pairs": [
+    [
+      "off",
+      "roweq"
+    ],
+    [
+      "off",
+      "rowpad"
+    ],
+    [
+      "off",
+      "t768"
+    ],
+    [
+      "off",
+      "p64"
+    ],
+    [
+      "off",
+      "n64m"
+    ]
+  ],
+  "signals": {
+    "roweq": {
+      "positive": "r1024-t1024",
+      "negative": "r1000-t1024"
+    },
+    "rowpad": {
+      "positive": "r1000-t1024",
+      "negative": "r1024-t1024"
+    },
+    "t768": {
+      "positive": "t768-p128-n75m",
+      "negative": "r1024-t1024"
+    },
+    "p64": {
+      "positive": "r1024-t1024",
+      "negative": "t768-p128-n75m"
+    },
+    "n64m": {
+      "positive": "t768-p128-n75m",
+      "negative": "r1024-t1024"
+    }
+  },
+  "oj_interpretation": "T768/P64/N64M继续缩小tile、period、总输出量范围；roweq/rowpad区分有效行宽与UB行间距。五包独立，绝不把多个问题AND在一个门禁内。N64M精确为67,108,864个输出元素，不是字节。rowpad阳性不表示GM行间有gap。多个独立阳性合并解释仍以同一显著工作负载为前提；两种布局都阳性需先复核同包控制、输入及运行状态。",
+  "expected_probe_hits": {
+    "r1000-t1024": [
+      "rowpad",
+      "p64"
+    ],
+    "r1024-t1024": [
+      "roweq",
+      "p64"
+    ],
+    "t768-p128-n75m": [
+      "roweq",
+      "t768",
+      "n64m"
+    ],
+    "dense": [],
+    "key11": []
+  }
+}

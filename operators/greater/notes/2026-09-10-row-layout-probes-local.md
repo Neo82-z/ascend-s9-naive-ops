@@ -1,5 +1,7 @@
 # Greater：有效行宽与UB行间距的互补探针
 
+本页记录最初两项布局探针。用户确认T768/P64/N64M仍需同时准备后，完整B4会话已扩充为[五项独立探针](2026-09-10-case2-five-probes-local.md)，使用case2-probe-round.json。原两项配方保留可复现，不再作为本轮完整交付入口。
+
 本轮为本地准备。没有连接B4，没有Ascend设备编译、NPU精度或性能结论，也没有可提交的OJ ZIP。设备验证通过后才允许打包。
 
 本地检查已通过：25项探针相关测试（含真实Host及实际Device谓词的ASan/UBSan执行）、doctor、metadata配置/构建、diff检查。新流程预演为16个profiling应用，历史geometry默认流程仍为24个；离线入口的Python和shell语法检查通过。Host源码、tiling ABI与历史geometry配方未改变。
