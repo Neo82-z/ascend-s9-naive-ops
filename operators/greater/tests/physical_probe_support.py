@@ -63,9 +63,9 @@ namespace AscendC { template<class T, class U> using IsSameType = std::is_same<T
 ''' + block(source, "template <BroadcastKey Key, typename T>\n__aicore__ inline bool PhysicalProbeMatches(")
 
 
-def compile_cpp(directory, body, *, mode=1, threshold=16777216):
+def compile_cpp(directory, body, *, mode=1, threshold=16777216, max_value=512):
     directory = Path(directory)
-    source = directory / f"probe-{mode}-{threshold}.cpp"
+    source = directory / f"probe-{mode}-{threshold}-{max_value}.cpp"
     binary = source.with_suffix("")
     source.write_text(host_source() + predicate_source() + body)
     compiler = os.environ.get("CXX") or shutil.which("clang++") or shutil.which("g++")
@@ -77,6 +77,7 @@ def compile_cpp(directory, body, *, mode=1, threshold=16777216):
         *(f"-D{k}={v}" for k,v in FLAGS.items()),
         f"-DCONFIG_GREATER_PHYSICAL_PROBE={mode}",
         f"-DCONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS={threshold}",
+        f"-DCONFIG_GREATER_PHYSICAL_PROBE_MAX_VALUE={max_value}",
         str(source), "-o", str(binary),
     ], check=True, capture_output=True, text=True)
     return binary

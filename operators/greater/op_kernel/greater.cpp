@@ -11,6 +11,9 @@
 #ifndef CONFIG_GREATER_PHYSICAL_PROBE
 #define CONFIG_GREATER_PHYSICAL_PROBE 0
 #endif
+#ifndef CONFIG_GREATER_PHYSICAL_PROBE_MAX_VALUE
+#define CONFIG_GREATER_PHYSICAL_PROBE_MAX_VALUE 512
+#endif
 #ifndef CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS
 #define CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS 16777216
 #endif
@@ -61,8 +64,11 @@ static_assert(CONFIG_INT32_MAX_EQ && CONFIG_INT32_UB_BROADCAST &&
 #endif
 
 #if CONFIG_GREATER_PHYSICAL_PROBE
-static_assert(CONFIG_GREATER_PHYSICAL_PROBE >= 1 && CONFIG_GREATER_PHYSICAL_PROBE <= 4,
+static_assert(CONFIG_GREATER_PHYSICAL_PROBE >= 1 && CONFIG_GREATER_PHYSICAL_PROBE <= 7,
     "unknown Greater physical probe");
+static_assert(CONFIG_GREATER_PHYSICAL_PROBE_MAX_VALUE > 0 &&
+    CONFIG_GREATER_PHYSICAL_PROBE_MAX_VALUE <= 2147483647,
+    "invalid physical probe upper bound");
 static_assert(CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS > 0 &&
     CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS <= 2147483647,
     "invalid physical probe size threshold");
@@ -99,6 +105,17 @@ __aicore__ inline bool PhysicalProbeMatches(const BroadcastTiling &tiling)
         // This diagnostic separates two regimes still compatible with K5+
         // and b6-. It does not retile or change any cache/core policy.
         return tiling.tileElements != 0 && tiling.tileElements <= 1024;
+#elif CONFIG_GREATER_PHYSICAL_PROBE == 5
+        return tiling.tileElements != 0 &&
+            tiling.tileElements <= CONFIG_GREATER_PHYSICAL_PROBE_MAX_VALUE;
+#elif CONFIG_GREATER_PHYSICAL_PROBE == 6
+        // Nominal metadata period, not a chunk clipped by a core boundary.
+        return tiling.periodRows != 0 &&
+            tiling.periodRows <= CONFIG_GREATER_PHYSICAL_PROBE_MAX_VALUE;
+#elif CONFIG_GREATER_PHYSICAL_PROBE == 7
+        // Whole logical output element count, not input bytes or per-core N.
+        // No tile/period gates: each diagnostic asks one independent question.
+        return tiling.totalElements >= CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS;
 #endif
     }
 #endif
