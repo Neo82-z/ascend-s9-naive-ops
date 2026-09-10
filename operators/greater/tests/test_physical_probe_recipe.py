@@ -30,7 +30,7 @@ class PhysicalRecipeTest(unittest.TestCase):
     def test_conflicting_or_invalid_probes_are_rejected(self):
         if OP=='greater':
             key='ASCEND_S9_GREATER_PHYSICAL_PROBE'
-            bad=[{key:'8'},{key:'-1'},
+            bad=[{key:'10'},{key:'-1'},
                  {key:'1','ASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK':'1024'},
                  {key:'1','ASCEND_S9_GREATER_KEY10_BATCH_PHASE':'ON'},
                  {key:'3','ASCEND_S9_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS':'0'},

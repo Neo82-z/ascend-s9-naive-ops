@@ -22,20 +22,28 @@ def module(name, filename):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--recipe', type=Path, default=RECIPE)
     parser.add_argument('--build-root', required=True, type=Path)
     parser.add_argument('--extension-dir', required=True, type=Path)
     parser.add_argument('--wrapper-identity', required=True, type=Path)
     parser.add_argument('--output-root', required=True, type=Path)
     parser.add_argument('--run', action='store_true')
     args = parser.parse_args()
-    recipe = json.loads(RECIPE.read_text())
+    recipe_path = args.recipe.resolve()
+    recipe = json.loads(recipe_path.read_text())
+    if recipe['operator'] != 'greater' or recipe['kind'] != 'diagnostic':
+        raise RuntimeError('Requires a Greater diagnostic recipe')
     probes = recipe['main_variants'][1:]
+    if recipe['main_variants'][0] != 'off' or set(recipe['signals']) != set(probes):
+        raise RuntimeError('Requires OFF first and signals for every probe')
+    if any(set(recipe['signals'][name]) != {'positive', 'negative'} for name in probes):
+        raise RuntimeError('Each probe requires a positive and a negative case')
     orders = {name: ['off', name, name, 'off'] for name in probes}
     if not args.run:
         print(json.dumps({'kind': 'diagnostic', 'orders': orders,
             'signals': recipe['signals'],
             'accuracy_cases': {v: recipe['variants'][v]['controls'] for v in recipe['main_variants']},
-            'profile_applications': 24}, indent=2))
+            'profile_applications': 8 * len(probes)}, indent=2))
         return
     build = module('tile_build', 'build-physical-probes.py')
     audit = module('tile_runtime', 'validate-greater-compact-zero.py')
@@ -70,7 +78,7 @@ def main():
         dest = output / label
         vendor = Path(records[variant]['vendor'])
         command = [sys.executable, str(ROOT / 'scripts/check-physical-probe-device.py'),
-            '--operator', 'greater', '--recipe', str(RECIPE), '--variant', variant,
+            '--operator', 'greater', '--recipe', str(recipe_path), '--variant', variant,
             '--cases', ','.join(cases), '--extension-dir', str(args.extension_dir.resolve()),
             '--wrapper-identity', str(args.wrapper_identity.resolve()), '--vendor', str(vendor),
             '--output-dir', str(dest)]
@@ -118,7 +126,7 @@ def main():
             raise RuntimeError('Installation changed during validation: ' + name)
     result = {'kind': 'diagnostic_not_optimization',
         'status': 'validated' if all(x['signal_gate_pass'] for x in summaries) else 'signal_requires_review',
-        'source_commit': commit, 'recipe_sha256': build.sha(RECIPE),
+        'source_commit': commit, 'recipe_sha256': build.sha(recipe_path),
         'accuracy_combinations': sum(len(recipe['variants'][v]['controls']) for v in recipe['main_variants']),
         'build_manifest_sha256': {v: build.sha(args.build_root / v / 'manifest.json') for v in recipe['main_variants']},
         'summary': summaries, 'runs': runs}

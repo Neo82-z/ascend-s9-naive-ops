@@ -19,13 +19,13 @@ else()
 endif()
 
 set(ASCEND_S9_GREATER_PHYSICAL_PROBE "0" CACHE STRING
-  "Diagnostic only: 0=off, 1=key10 nominal batches>=5, 2=key10 batchRows<=6, 3=FP32 key0 size, 4=key10 tile<=1024, 5=key10 tile upper bound, 6=key10 period upper bound, 7=key10 size lower bound")
+  "Diagnostic only: 0=off, 1=key10 nominal batches>=5, 2=key10 batchRows<=6, 3=FP32 key0 size, 4=key10 tile<=1024, 5=key10 tile upper bound, 6=key10 period upper bound, 7=key10 size lower bound, 8=key10 run==tile, 9=key10 run<tile")
 set(ASCEND_S9_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS "16777216" CACHE STRING
   "Output element lower bound for physical probe 3 (FP32 key0) or 7 (INT32 key10)")
 set(ASCEND_S9_GREATER_PHYSICAL_PROBE_MAX_VALUE "512" CACHE STRING
   "Inclusive tile/period upper bound for physical probe 5/6")
-if(NOT ASCEND_S9_GREATER_PHYSICAL_PROBE MATCHES "^[0-7]$")
-  message(FATAL_ERROR "Greater physical probe must be an integer in 0..7")
+if(NOT ASCEND_S9_GREATER_PHYSICAL_PROBE MATCHES "^[0-9]$")
+  message(FATAL_ERROR "Greater physical probe must be an integer in 0..9")
 endif()
 if(NOT ASCEND_S9_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS MATCHES "^[1-9][0-9]*$" OR
    ASCEND_S9_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS GREATER 2147483647)

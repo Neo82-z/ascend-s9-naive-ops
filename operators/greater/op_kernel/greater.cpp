@@ -64,7 +64,7 @@ static_assert(CONFIG_INT32_MAX_EQ && CONFIG_INT32_UB_BROADCAST &&
 #endif
 
 #if CONFIG_GREATER_PHYSICAL_PROBE
-static_assert(CONFIG_GREATER_PHYSICAL_PROBE >= 1 && CONFIG_GREATER_PHYSICAL_PROBE <= 7,
+static_assert(CONFIG_GREATER_PHYSICAL_PROBE >= 1 && CONFIG_GREATER_PHYSICAL_PROBE <= 9,
     "unknown Greater physical probe");
 static_assert(CONFIG_GREATER_PHYSICAL_PROBE_MAX_VALUE > 0 &&
     CONFIG_GREATER_PHYSICAL_PROBE_MAX_VALUE <= 2147483647,
@@ -116,6 +116,17 @@ __aicore__ inline bool PhysicalProbeMatches(const BroadcastTiling &tiling)
         // Whole logical output element count, not input bytes or per-core N.
         // No tile/period gates: each diagnostic asks one independent question.
         return tiling.totalElements >= CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS;
+#elif CONFIG_GREATER_PHYSICAL_PROBE == 8
+        // Effective row width equals UB row pitch. Host key10 already proves
+        // segmentCount == 1. Do not add inferred tile/period/size gates.
+        return tiling.runElements != 0 &&
+            tiling.runElements == tiling.tileElements;
+#elif CONFIG_GREATER_PHYSICAL_PROBE == 9
+        // Complement of mode 8 on valid key10 plans: 0 < run <= tile.
+        // GM rows may still be contiguous; this measures padding in UB,
+        // not a GM row gap or the full/tail batch split inside one launch.
+        return tiling.runElements != 0 &&
+            tiling.runElements < tiling.tileElements;
 #endif
     }
 #endif

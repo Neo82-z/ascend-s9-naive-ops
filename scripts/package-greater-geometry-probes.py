@@ -14,6 +14,7 @@ RECIPE = ROOT / 'operators/greater/tests/geometry-probe-round.json'
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--recipe', type=Path, default=RECIPE)
     p.add_argument('--build-root', required=True, type=Path)
     p.add_argument('--measurements', required=True, type=Path)
     p.add_argument('--output-root', required=True, type=Path)
@@ -23,12 +24,23 @@ def main():
     commit = subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
     if subprocess.check_output(['git','status','--porcelain'],cwd=ROOT,text=True).strip():
         raise RuntimeError('Requires clean tested source commit')
-    recipe = json.loads(RECIPE.read_text())
+    recipe_path = args.recipe.resolve()
+    recipe = json.loads(recipe_path.read_text())
+    if recipe['operator'] != 'greater' or recipe['kind'] != 'diagnostic':
+        raise RuntimeError('Requires a Greater diagnostic recipe')
+    probes = recipe['main_variants'][1:]
+    if recipe['main_variants'][0] != 'off' or set(recipe['signals']) != set(probes):
+        raise RuntimeError('Requires OFF first and signals for every probe')
     result = json.loads((args.measurements/'result.json').read_text())
-    if result['source_commit'] != commit or result['recipe_sha256'] != build.sha(RECIPE):
+    if result['source_commit'] != commit or result['recipe_sha256'] != build.sha(recipe_path):
         raise RuntimeError('Validation source/recipe mismatch')
-    if result['status'] != 'validated' or len(result['summary']) != 6:
-        raise RuntimeError('Requires all six positive/negative signal checks')
+    expected_signals = {(name, side, case) for name, cases in recipe['signals'].items()
+                        for side, case in cases.items()}
+    actual_signals = {(r['probe'], r['expected'], r['case']) for r in result['summary']}
+    if (result['status'] != 'validated' or actual_signals != expected_signals or
+        len(result['summary']) != len(expected_signals) or
+        not all(r['signal_gate_pass'] for r in result['summary'])):
+        raise RuntimeError('Requires every declared positive/negative signal check')
     records = {}
     for name in recipe['main_variants']:
         path = args.build_root/name/'manifest.json'
@@ -68,6 +80,8 @@ def main():
             'files':actual, 'signals':signals, 'validation_sha256':build.sha(args.measurements/'result.json'),
             'golden_zip_sha256':recipe['golden_zip_sha256']}
         (dest/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
+        interpretation = recipe.get('oj_interpretation',
+            '各包独立回答一个物理范围问题；不能仅凭分数恢复完整shape。')
         (dest/'README.md').write_text(f'''# Greater {name} 诊断包
 
 判定条件：{manifest['question']}，且输出非空。
@@ -78,10 +92,9 @@ def main():
 ZIP SHA256：`{manifest['zip_sha256']}`。
 本地B4正负信号、包内源码及RUN身份见manifest.json。
 
-OJ请分别提交t512、p128、n32m并记录包名及五个Case分数。
-32M在n32m中精确定义为33,554,432个输出元素。
+OJ请分别提交{'、'.join(probes)}并记录包名及五个Case分数。
 Case2大幅放大支持对应条件；无响应需原控制稳定才能判阴性。
-这轮得到三个物理范围位，不能直接恢复完整shape；返回后再选择下一步二分阈值。
+{interpretation}
 ''')
         print(name+': '+manifest['zip_sha256'],flush=True)
 
