@@ -1,0 +1,205 @@
+{
+  "kind": "diagnostic",
+  "operator": "greater",
+  "golden_zip_sha256": "18b81ce64c1c818f202e6ad1813aa49f8c8fb40dc0a1f6a46955c781beb95a7d",
+  "golden_build_reference": "e143ce9",
+  "common_flags": {
+    "ASCEND_S9_GREATER_CROSS_SCALAR_PERIOD": "ON",
+    "ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER": "OFF",
+    "ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK": "3",
+    "ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS": "4096",
+    "ASCEND_S9_GREATER_INNER_RUN_CORE_CAP": "0",
+    "ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER": "ON",
+    "ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP": "1",
+    "ASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE": "OFF",
+    "ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE": "ON",
+    "ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS": "10752",
+    "ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS": "ON",
+    "ASCEND_S9_GREATER_INT32_PIPELINE_CONTIGUOUS_CHANGING": "OFF",
+    "ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH": "ON",
+    "ASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK": "0",
+    "ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT": "ON",
+    "ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY": "ON",
+    "ASCEND_S9_GREATER_KEY10_ARCH": "CURRENT",
+    "ASCEND_S9_GREATER_KEY10_BATCH_PHASE": "OFF",
+    "ASCEND_S9_GREATER_MATERIALIZED_PERIOD": "ON",
+    "ASCEND_S9_GREATER_MTE3_BATCH_ROWS": "8",
+    "ASCEND_S9_GREATER_PHYSICAL_PROBE": "0",
+    "ASCEND_S9_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS": "16777216",
+    "ASCEND_S9_SAVE_KERNEL_TEMPS": "OFF",
+    "ASCEND_S9_GREATER_FP32_DENSE_HALF_CORES": "OFF",
+    "ASCEND_S9_GREATER_KEY10_CURRENT_ZERO": "OFF",
+    "ASCEND_S9_GREATER_PHYSICAL_PROBE_MAX_VALUE": "512"
+  },
+  "require_golden_device_objects": true,
+  "require_same_host_libraries": true,
+  "signal_gate": {
+    "minimum_positive_ratio": 1.5,
+    "maximum_negative_ratio": 1.15,
+    "maximum_off_drift_ratio": 1.1,
+    "note": "Predeclared local signal separation gates; OJ interpretation still needs its own stable control."
+  },
+  "main_variants": [
+    "off",
+    "roweq",
+    "rowpad"
+  ],
+  "variants": {
+    "off": {
+      "flags": {
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE": "0"
+      },
+      "question": "Same-commit golden cache/core/batch control",
+      "allowed_object_changes": [],
+      "controls": [
+        "r1000-t1024",
+        "r1024-t1024",
+        "dense",
+        "key11"
+      ]
+    },
+    "roweq": {
+      "flags": {
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE": "8"
+      },
+      "question": "INT32 physical key10: 0 < runElements == tileElements",
+      "allowed_object_changes": [
+        "int32"
+      ],
+      "controls": [
+        "r1000-t1024",
+        "r1024-t1024",
+        "dense",
+        "key11"
+      ]
+    },
+    "rowpad": {
+      "flags": {
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE": "9"
+      },
+      "question": "INT32 physical key10: 0 < runElements < tileElements",
+      "allowed_object_changes": [
+        "int32"
+      ],
+      "controls": [
+        "r1000-t1024",
+        "r1024-t1024",
+        "dense",
+        "key11"
+      ]
+    }
+  },
+  "cases": {
+    "r1000-t1024": {
+      "dtype": "int32",
+      "self_shape": [
+        640,
+        1,
+        1000
+      ],
+      "other_shape": [
+        640,
+        64,
+        1000
+      ],
+      "expected_key": 10,
+      "expected_tile_elements": 1024,
+      "expected_run_elements": 1000,
+      "expected_period_rows": 64,
+      "expected_total_elements": 40960000,
+      "expected_batch_rows": {
+        "off": 12,
+        "roweq": 12,
+        "rowpad": 12
+      },
+      "expected_block_dim": {
+        "off": 40,
+        "roweq": 40,
+        "rowpad": 40
+      }
+    },
+    "r1024-t1024": {
+      "dtype": "int32",
+      "self_shape": [
+        625,
+        1,
+        1024
+      ],
+      "other_shape": [
+        625,
+        64,
+        1024
+      ],
+      "expected_key": 10,
+      "expected_tile_elements": 1024,
+      "expected_run_elements": 1024,
+      "expected_period_rows": 64,
+      "expected_total_elements": 40960000,
+      "expected_batch_rows": {
+        "off": 12,
+        "roweq": 12,
+        "rowpad": 12
+      },
+      "expected_block_dim": {
+        "off": 40,
+        "roweq": 40,
+        "rowpad": 40
+      }
+    },
+    "dense": {
+      "dtype": "float32",
+      "self_shape": [
+        10485792
+      ],
+      "other_shape": [
+        10485792
+      ],
+      "expected_key": 0,
+      "expected_block_dim": {
+        "off": 40,
+        "roweq": 40,
+        "rowpad": 40
+      }
+    },
+    "key11": {
+      "dtype": "int32",
+      "self_shape": [
+        43,
+        31,
+        1024
+      ],
+      "other_shape": [
+        43,
+        1,
+        1024
+      ],
+      "expected_key": 11,
+      "expected_block_dim": {
+        "off": 40,
+        "roweq": 40,
+        "rowpad": 40
+      }
+    }
+  },
+  "required_equal_host_pairs": [
+    [
+      "off",
+      "roweq"
+    ],
+    [
+      "off",
+      "rowpad"
+    ]
+  ],
+  "signals": {
+    "roweq": {
+      "positive": "r1024-t1024",
+      "negative": "r1000-t1024"
+    },
+    "rowpad": {
+      "positive": "r1000-t1024",
+      "negative": "r1024-t1024"
+    }
+  },
+  "oj_interpretation": "roweq/rowpad\u5728\u6709\u6548\u975e\u7a7aINT32 key10\u5355segment\u8ba1\u5212\u5185\u4e92\u8865\uff0c\u4e0d\u9644\u52a0T/P/B/N\u533a\u95f4\u3002rowpad\u9633\u6027\u8868\u793a\u6709\u6548\u884c\u5bbd\u5c0f\u4e8eUB\u884c\u95f4\u8ddd\uff0c\u4e0d\u4ee3\u8868GM\u884c\u95f4\u5b58\u5728gap\u3002\u5355launch\u5185\u6574\u6279/\u5c3e\u6279\u5171\u5b58\u4e0d\u80fd\u7531\u8fd9\u4e24\u4e2alaunch\u7ea7\u8c13\u8bcd\u533a\u5206\uff1b\u4e24\u5305\u90fd\u9633\u6027\u65f6\u5148\u590d\u6838\u540c\u5305\u63a7\u5236\u3001\u8f93\u5165\u4e0e\u8fd0\u884c\u72b6\u6001\uff0c\u4e0d\u80fd\u76f4\u63a5\u8ba4\u5b9a\u4e00\u4e2aCase\u805a\u5408\u4e24\u79cdshape\u3002"
+}

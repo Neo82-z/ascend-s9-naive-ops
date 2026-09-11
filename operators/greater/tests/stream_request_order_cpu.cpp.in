@@ -1,0 +1,310 @@
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <deque>
+#include <iostream>
+#include <limits>
+#include <memory>
+#include <random>
+#include <string>
+#include <tuple>
+#include <vector>
+#define __aicore__
+
+enum class OperandSide { SELF, OTHER };
+namespace AscendC {
+uint32_t core = 0;
+uint32_t GetBlockIdx() { return core; }
+template<class T> struct LocalTensor {
+    std::shared_ptr<std::vector<T>> storage;
+    T& at(size_t i) const { return storage->at(i); }
+};
+struct DataCopyExtParams { uint32_t length; };
+template<class T> struct DataCopyPadExtParams { bool pad; int a, b, c; };
+}
+template<class T> AscendC::LocalTensor<T> tensor(size_t n) {
+    return {std::make_shared<std::vector<T>>(n)};
+}
+constexpr uint32_t UB_ALIGN_BYTES = 32;
+constexpr uint32_t INT32_MAX_REPEAT_ELEMENTS = 64;
+constexpr uint32_t MAX_BINARY_REPEAT_STRIDE_BLOCKS = 255;
+uint32_t AlignUp(uint32_t n, uint32_t a) { return (n + a - 1) / a * a; }
+template<class T> constexpr uint32_t ComputeAlignmentElements() { return 64; }
+struct InnerRunTileWork {
+    uint64_t otherBase, outputOffset, rowCount;
+    uint32_t segmentOffset, validLength;
+};
+struct Metadata {
+    uint32_t segmentCount = 1, batchRows;
+    uint64_t runElements, periodRows, changingStep;
+    template<OperandSide S> uint64_t RowStep() const {
+        static_assert(S == OperandSide::OTHER);
+        return changingStep;
+    }
+};
+@@CURSOR@@;
+
+struct Input {
+    std::vector<int32_t> gm;
+    std::deque<AscendC::LocalTensor<int32_t>> ready;
+    std::vector<std::pair<uint64_t, uint32_t>> loads;
+    uint32_t pitch, live = 0, peak = 0;
+    template<OperandSide S> auto AllocInnerRunRows(
+        uint64_t base, uint32_t segment, uint32_t rows, uint64_t step, uint32_t width) {
+        static_assert(S == OperandSide::OTHER);
+        assert(++live <= 2);
+        peak = std::max(peak, live);
+        auto local = tensor<int32_t>(rows * pitch);
+        loads.emplace_back(base + segment, rows);
+        for (uint32_t r = 0; r < rows; ++r)
+            for (uint32_t c = 0; c < width; ++c)
+                local.at(r * pitch + c) = gm.at(base + segment + r * step + c);
+        return local;
+    }
+    template<OperandSide S> void EnQue(AscendC::LocalTensor<int32_t> t) { ready.push_back(t); }
+    template<OperandSide S> auto DeQue() {
+        assert(!ready.empty());
+        auto t = ready.front(); ready.pop_front(); return t;
+    }
+    template<OperandSide S> void Free(AscendC::LocalTensor<int32_t>) { assert(live); --live; }
+};
+struct Output {
+    std::vector<uint8_t> gm, writes;
+    std::vector<std::pair<uint64_t, uint32_t>> stores;
+    AscendC::LocalTensor<uint8_t> pending;
+    size_t capacity;
+    bool live = false;
+    auto Alloc() { assert(!live); live = true; return tensor<uint8_t>(capacity); }
+    void EnQue(AscendC::LocalTensor<uint8_t> t) { assert(live); pending = t; }
+    void CopyStridedRows(uint64_t base, uint32_t rows, uint32_t width,
+                         uint32_t pitch, uint64_t step) {
+        assert(live);
+        stores.emplace_back(base, rows);
+        for (uint32_t r = 0; r < rows; ++r) for (uint32_t c = 0; c < width; ++c) {
+            const auto pos = base + r * step + c;
+            assert(writes.at(pos)++ == 0);
+            gm.at(pos) = pending.at(r * pitch + c);
+        }
+        live = false;
+    }
+};
+struct Compare {
+    template<OperandSide S> void CompareReusedRows(
+        AscendC::LocalTensor<int32_t> a, AscendC::LocalTensor<int32_t> b,
+        AscendC::LocalTensor<uint8_t> out, uint32_t rows, uint32_t width) {
+        static_assert(S == OperandSide::SELF);
+        for (uint32_t r = 0; r < rows; ++r) for (uint32_t c = 0; c < width; ++c)
+            out.at(r * width + c) = a.at(c) > b.at(r * width + c);
+    }
+};
+struct Key10 {
+    using T = int32_t;
+    Metadata innerRunMetadata;
+    uint32_t tileElements;
+    Input inputTransport;
+    Output outputTransport;
+    Compare compute;
+    template<OperandSide S> void ComputeLoadedInputsOrderedTo(
+        AscendC::LocalTensor<int32_t> a, AscendC::LocalTensor<int32_t> b,
+        AscendC::LocalTensor<uint8_t> out, uint32_t length) {
+        compute.CompareReusedRows<S>(a, b, out, 1, length);
+    }
+    @@GATE@@
+    @@PHASED@@
+};
+
+void cursor_test() {
+    // Unlike renaming cores, the first simultaneous address set really changes.
+    for (uint32_t batches : {2, 3, 5, 7}) {
+        std::vector<uint64_t> before, after;
+        std::vector<uint32_t> phases(batches, 0);
+        for (uint32_t core = 0; core < 40; ++core) {
+            Key10BatchPhase p; p.Init(batches * 6 + 1, 6, core);
+            const uint64_t base = uint64_t(core) * 4096 * 1920;
+            before.push_back(base);
+            after.push_back(base + p.row * 1920);
+            ++phases.at(p.row / 6);
+        }
+        assert(before != after);
+        for (auto n : phases) assert(n == 40 / batches || n == 40 / batches + 1);
+    }
+    for (uint32_t batch : {1, 2, 6, 7, 8, 12, 22, 31}) {
+        for (uint64_t rows = 1; rows <= 4 * batch + 1; ++rows) {
+            for (uint32_t core = 0; core < 51; ++core) {
+                Key10BatchPhase p; p.Init(rows, batch, core);
+                std::vector<int> seen(rows, 0);
+                uint64_t done = 0;
+                while (done < rows) {
+                    const auto count = std::min<uint64_t>(batch, rows - done);
+                    assert(p.row + count <= rows);
+                    if (count < batch) assert(p.row == rows / batch * batch);
+                    for (uint64_t i = 0; i < count; ++i) assert(seen.at(p.row + i)++ == 0);
+                    done += count; p.Advance(done, batch);
+                }
+                for (auto n : seen) assert(n == 1);
+            }
+        }
+    }
+    Key10BatchPhase p;
+    const uint64_t huge = (1ULL << 34) + 27;
+    p.Init(huge, 12, 47);
+    assert(p.fullRows == huge / 12 * 12 && p.row == 47 * 12);
+    p.row = p.fullRows - 12; p.Advance(12, 12); assert(p.row == 0);
+    p.Advance(p.fullRows, 12); assert(p.row == p.fullRows);
+}
+
+void key10_test() {
+    std::mt19937 rng(17);
+    const int32_t special[] = {INT32_MIN, INT32_MIN + 1, -16777217, -1,
+                              0, 1, 16777217, INT32_MAX - 1, INT32_MAX};
+    for (uint32_t width : {64, 1024, 1536, 1792, 1856, 1920, 1984}) {
+        for (uint32_t batch : {1, 6, 8, 12}) {
+            for (uint64_t rows : {uint64_t(batch * 2), uint64_t(batch * 5 + 1),
+                                  uint64_t(batch * 3 + batch - 1)}) {
+                for (uint32_t core : {0, 1, 2, 4, 7, 31, 39, 47}) {
+                    AscendC::core = core;
+                    Key10 k;
+                    const uint64_t step = width * (1 + core % 4);
+                    k.tileElements = width;
+                    k.innerRunMetadata = {1, batch, width, rows, step};
+                    k.inputTransport.pitch = width;
+                    // Exact final input bound, including a nonzero base.
+                    k.inputTransport.gm.resize(19 + (rows - 1) * step + width);
+                    for (auto& x : k.inputTransport.gm) x = special[rng() % 9];
+                    k.outputTransport.capacity = width * batch;
+                    k.outputTransport.gm.assign(64 + rows * width + 32, 0xA5);
+                    k.outputTransport.writes.resize(k.outputTransport.gm.size());
+                    auto reused = tensor<int32_t>(width);
+                    for (auto& x : *reused.storage) x = special[rng() % 9];
+                    InnerRunTileWork tile{19, 64, rows, 0, width};
+                    assert(k.CanUseKey10BatchPhase(tile));
+                    k.ProcessKey10PhasedBatches(tile, reused);
+                    assert(k.inputTransport.live == 0 && k.inputTransport.ready.empty());
+                    assert(k.inputTransport.peak == 2 && !k.outputTransport.live);
+                    auto& loads = k.inputTransport.loads;
+                    auto& stores = k.outputTransport.stores;
+                    assert(loads.size() == (rows + batch - 1) / batch);
+                    assert(stores.size() == loads.size());
+                    for (size_t i = 0; i < loads.size(); ++i) {
+                        assert(loads[i].second == stores[i].second);
+                        assert((loads[i].first - 19) / step == (stores[i].first - 64) / width);
+                    }
+                    for (size_t i = 0; i < k.outputTransport.gm.size(); ++i) {
+                        if (i < 64 || i >= 64 + rows * width) {
+                            assert(k.outputTransport.gm[i] == 0xA5);
+                            assert(k.outputTransport.writes[i] == 0);
+                        } else {
+                            const auto r = (i - 64) / width, c = (i - 64) % width;
+                            const bool expected = reused.at(c) > k.inputTransport.gm.at(19 + r * step + c);
+                            assert(k.outputTransport.gm[i] == expected);
+                            assert(k.outputTransport.writes[i] == 1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+void gate_test() {
+    Key10 k; k.tileElements = 1920;
+    k.innerRunMetadata = {1, 6, 1920, 30, 1920};
+    InnerRunTileWork t{0, 0, 30, 0, 1920};
+    assert(k.CanUseKey10BatchPhase(t));
+    auto reject = [&](auto modify) {
+        auto copy = k; auto tile = t; modify(copy, tile);
+        assert(!copy.CanUseKey10BatchPhase(tile));
+    };
+    reject([](auto& c, auto&) { c.innerRunMetadata.segmentCount = 2; });
+    reject([](auto&, auto& v) { v.segmentOffset = 64; });
+    reject([](auto&, auto& v) { --v.validLength; });
+    reject([](auto&, auto& v) { --v.rowCount; });
+    reject([](auto& c, auto&) { c.innerRunMetadata.runElements += 64; });
+    reject([](auto& c, auto&) { c.innerRunMetadata.batchRows = 0; });
+    reject([](auto& c, auto&) { c.innerRunMetadata.batchRows = 20; });
+    reject([](auto&, auto& v) { v.outputOffset = 1; });
+    k.tileElements = k.innerRunMetadata.runElements = t.validLength = 2048;
+    assert(!k.CanUseKey10BatchPhase(t)); // 256 blocks: direct stride unsupported.
+    k.tileElements = k.innerRunMetadata.runElements = t.validLength = 1000;
+    assert(!k.CanUseKey10BatchPhase(t)); // Padded/short-row paths stay untouched.
+}
+
+struct Fp32Input {
+    using T = float;
+    struct LocalPair { AscendC::LocalTensor<T> self, other; } pending;
+    std::vector<float> selfGm, otherGm;
+    std::vector<std::tuple<OperandSide, uint64_t, uint32_t>> loads;
+    uint32_t capacity = 4096;
+    LocalPair AllocPair() { return {tensor<T>(capacity), tensor<T>(capacity)}; }
+    auto OneBlockCopyParams(uint32_t n) { return AscendC::DataCopyExtParams{n}; }
+    void EnQuePair(LocalPair p) { pending = p; }
+    template<OperandSide S> void CopyPadded(AscendC::LocalTensor<T> dst,
+        uint64_t offset, AscendC::DataCopyExtParams params, AscendC::DataCopyPadExtParams<T>) {
+        loads.emplace_back(S, offset, params.length);
+        const auto& gm = S == OperandSide::SELF ? selfGm : otherGm;
+        for (uint32_t i = 0; i < params.length; ++i) dst.at(i) = gm.at(offset + i);
+    }
+    @@LOAD_PAIR@@
+    @@LOAD_OTHER_FIRST@@
+};
+struct Fp32 {
+    uint64_t blockOffset = 32, coreLength;
+    uint32_t tileElements = 4096;
+    Fp32Input inputTransport;
+    struct Out {
+        std::vector<uint8_t> gm, local, writes;
+        void Copy(uint64_t offset, uint32_t n) {
+            for (uint32_t i = 0; i < n; ++i) {
+                assert(writes.at(offset + i)++ == 0); gm.at(offset + i) = local.at(i);
+            }
+        }
+    } outputTransport;
+    void Compute() {
+        for (uint32_t i = 0; i < tileElements; ++i)
+            outputTransport.local.at(i) = inputTransport.pending.self.at(i) >
+                                          inputTransport.pending.other.at(i);
+    }
+    @@FP32_LOOP@@
+};
+void fp32_test() {
+    const float special[] = {-INFINITY, -1.f, -0.f, 0.f, 1.f, INFINITY, NAN};
+    for (uint64_t n : {0, 1, 31, 32, 4095, 4096, 4097, 8192, 12513}) {
+        Fp32 k; k.coreLength = n;
+        auto& a = k.inputTransport.selfGm; auto& b = k.inputTransport.otherGm;
+        a.resize(32 + n); b.resize(a.size());
+        for (size_t i = 0; i < a.size(); ++i) { a[i] = special[i % 7]; b[i] = special[(i / 7) % 7]; }
+        auto& out = k.outputTransport;
+        out.gm.assign(a.size() + 32, 0xA5); out.writes.resize(out.gm.size());
+        out.local.resize(4096);
+        k.ProcessFp32OtherFirstDenseTiles();
+        const auto& loads = k.inputTransport.loads;
+        assert(loads.size() == 2 * ((n + 4095) / 4096));
+        for (size_t i = 0; i < loads.size(); i += 2) {
+            assert(std::get<0>(loads[i]) == OperandSide::OTHER);
+            assert(std::get<0>(loads[i + 1]) == OperandSide::SELF);
+            assert(std::get<1>(loads[i]) == std::get<1>(loads[i + 1]));
+            assert(std::get<2>(loads[i]) == std::get<2>(loads[i + 1]));
+        }
+        for (size_t i = 0; i < out.gm.size(); ++i) {
+            if (i < 32 || i >= 32 + n) assert(out.gm[i] == 0xA5 && out.writes[i] == 0);
+            else assert(out.gm[i] == (a[i] > b[i]) && out.writes[i] == 1);
+        }
+        if (n) {
+            k.inputTransport.loads.clear();
+            k.inputTransport.LoadPair(32, std::min<uint64_t>(n, 4096));
+            assert(std::get<0>(k.inputTransport.loads[0]) == OperandSide::SELF);
+            assert(std::get<0>(k.inputTransport.loads[1]) == OperandSide::OTHER);
+        }
+    }
+}
+int main(int argc, char** argv) {
+    assert(argc == 2);
+    std::string mode(argv[1]);
+    if (mode == "cursor") cursor_test();
+    else if (mode == "key10") key10_test();
+    else if (mode == "gate") gate_test();
+    else if (mode == "fp32") fp32_test();
+    else return 2;
+    std::cout << "PASS " << mode << '\n';
+}

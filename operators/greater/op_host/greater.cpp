@@ -9,6 +9,12 @@
 #ifndef CONFIG_CORE_CAP
 #define CONFIG_CORE_CAP 0
 #endif
+#ifndef CONFIG_KEY10_CURRENT_ZERO
+#define CONFIG_KEY10_CURRENT_ZERO 0
+#endif
+#if CONFIG_KEY10_CURRENT_ZERO == 2
+#include "key10_current_zero_plan.h"
+#endif
 #ifndef CONFIG_BATCH_ROWS
 #define CONFIG_BATCH_ROWS 8
 #endif
@@ -30,6 +36,11 @@
 #ifndef CONFIG_FP32_DENSE_TILE
 #define CONFIG_FP32_DENSE_TILE 4096
 #endif
+#ifndef CONFIG_FP32_DENSE_HALF_CORES
+#define CONFIG_FP32_DENSE_HALF_CORES 0
+#endif
+static_assert(CONFIG_FP32_DENSE_HALF_CORES == 0 || CONFIG_FP32_DENSE_HALF_CORES == 1,
+    "FP32 dense half-core option must be boolean");
 #ifndef CONFIG_MATERIALIZED_PERIOD
 #define CONFIG_MATERIALIZED_PERIOD 0
 #endif
@@ -2826,9 +2837,29 @@ bool LowerLayout(const LayoutIR &layout, const TargetInfo &target, LoweredPlan &
                 : KeyValue(BroadcastKey::INNER_RUN_REUSED_OTHER_CROSS_OUTER);
         }
     } else {
-        plan.blockDim = ConfigureMultiCoreTiling(target, tiling, vectorElements);
+        TargetInfo flatTarget = target;
+        if (CONFIG_FP32_DENSE_HALF_CORES) {
+            // Match the golden kernel's >=1Mi-element input-allocation bypass
+            // regime, not the inferred OJ size interval. Only request
+            // concurrency changes: same key, tile, per-core UB, cache roles
+            // and elementwise comparison. Existing flat partitioning retains
+            // aligned, disjoint output ownership and exact logical tails.
+            if (layout.dataType == ge::DT_FLOAT &&
+                layout.pattern == BroadcastPattern::SAME_SHAPE &&
+                !useAlignedOneTile && tiling.totalElements >= 1048576ULL) {
+                flatTarget.hardwareAiv = std::max<uint32_t>(target.hardwareAiv / 2U, 1U);
+            }
+        }
+        plan.blockDim = ConfigureMultiCoreTiling(flatTarget, tiling, vectorElements);
         plan.tilingKey = GetTilingKey(layout.pattern, useAlignedOneTile);
     }
+#if CONFIG_KEY10_CURRENT_ZERO == 2
+    // Preserve every original routing decision, including cross-outer
+    // promotion. Only the final direct key10 batch capacity can change.
+    tiling.batchRows = greater_current_zero::ChooseBatch(tiling, plan.tilingKey,
+        layout.dataType == ge::DT_INT32, plan.blockDim,
+        UsableTpipeUbBytes(target.ubBytes));
+#endif
     return true;
 }
 

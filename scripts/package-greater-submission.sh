@@ -31,6 +31,8 @@ submission_int32_pipeline_changing_l2_bypass="${ASCEND_S9_GREATER_INT32_PIPELINE
 submission_int32_cross_outer_output_group="${ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP:-1}"
 submission_fp32_dense_tile="${ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS:-4096}"
 submission_fp32_dense_l2_bypass_mask="${ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK:-0}"
+submission_key10_batch_phase="${ASCEND_S9_GREATER_KEY10_BATCH_PHASE:-OFF}"
+submission_fp32_dense_input_order="${ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER:-OFF}"
 submission_int8_compact_priority="${ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY:-OFF}"
 expected_int32_kernel_sha256="${ASCEND_S9_EXPECTED_GREATER_INT32_KERNEL_SHA256:-}"
 submission_work_root="${ASCEND_S9_SUBMISSION_WORK_ROOT:-${TMPDIR:-/tmp}}"
@@ -244,6 +246,17 @@ if [[ "${submission_int8_compact_priority}" != "ON" && \
   echo "ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY must be ON or OFF" >&2
   exit 2
 fi
+for request_order_flag in "${submission_key10_batch_phase}" "${submission_fp32_dense_input_order}"; do
+  if [[ "${request_order_flag}" != "ON" && "${request_order_flag}" != "OFF" ]]; then
+    echo "request-order flags must be ON or OFF" >&2
+    exit 2
+  fi
+done
+if [[ "${submission_key10_batch_phase}" == "ON" &&
+      "${submission_fp32_dense_input_order}" == "ON" ]]; then
+  echo "build the two request-order experiments separately" >&2
+  exit 2
+fi
 if [[ ! "${submission_int32_max_tile_elements}" =~ ^[0-9]+$ || \
       "${submission_int32_max_tile_elements}" -gt 10752 || \
       ( "${submission_int32_max_tile_elements}" -ne 0 && \
@@ -386,6 +399,8 @@ echo "submission_int32_pipeline_changing_l2_bypass=${submission_int32_pipeline_c
 echo "submission_int32_cross_outer_output_group=${submission_int32_cross_outer_output_group}"
 echo "submission_fp32_dense_tile=${submission_fp32_dense_tile}"
 echo "submission_fp32_dense_l2_bypass_mask=${submission_fp32_dense_l2_bypass_mask}"
+echo "submission_key10_batch_phase=${submission_key10_batch_phase}"
+echo "submission_fp32_dense_input_order=${submission_fp32_dense_input_order}"
 echo "submission_int8_compact_priority=${submission_int8_compact_priority}"
 echo "isolated_worktree=${clean_repo}"
 
@@ -444,6 +459,12 @@ fi
 if [[ "${submission_int8_compact_priority}" == "ON" ]]; then
   submission_configuration+="-i8compact1"
 fi
+if [[ "${submission_key10_batch_phase}" == "ON" ]]; then
+  submission_configuration+="-k10batchphase"
+fi
+if [[ "${submission_fp32_dense_input_order}" == "ON" ]]; then
+  submission_configuration+="-f32inputorder"
+fi
 
 (
   cd "${clean_repo}"
@@ -462,6 +483,8 @@ fi
   ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP="${submission_int32_cross_outer_output_group}" \
   ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS="${submission_fp32_dense_tile}" \
   ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK="${submission_fp32_dense_l2_bypass_mask}" \
+  ASCEND_S9_GREATER_KEY10_BATCH_PHASE="${submission_key10_batch_phase}" \
+  ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER="${submission_fp32_dense_input_order}" \
   ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY="${submission_int8_compact_priority}" \
     ./scripts/build-greater-experiment.sh 0 8 ON ON ON
 ) 2>&1 | tee "${build_log}"
@@ -564,6 +587,14 @@ grep -Fx "fp32_dense_tile_elements=${submission_fp32_dense_tile}" \
   "${build_evidence}/build-identity.txt"
 grep -Fx "fp32_dense_l2_bypass_mask=${submission_fp32_dense_l2_bypass_mask}" \
   "${build_evidence}/build-identity.txt"
+grep -Fx "key10_batch_phase=${submission_key10_batch_phase}" \
+  "${build_evidence}/build-identity.txt"
+grep -Fx "fp32_dense_input_order=${submission_fp32_dense_input_order}" \
+  "${build_evidence}/build-identity.txt"
+grep -E "^ASCEND_S9_GREATER_KEY10_BATCH_PHASE:[^=]+=${submission_key10_batch_phase}$" \
+  "${build_evidence}/CMakeCache.txt"
+grep -E "^ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER:[^=]+=${submission_fp32_dense_input_order}$" \
+  "${build_evidence}/CMakeCache.txt"
 grep -Fx "int8_compact_priority=${submission_int8_compact_priority}" \
   "${build_evidence}/build-identity.txt"
 test -s "${build_evidence}/run.sha256"
@@ -883,6 +914,8 @@ int32_pipeline_changing_l2_bypass=${submission_int32_pipeline_changing_l2_bypass
 int32_cross_outer_output_group=${submission_int32_cross_outer_output_group}
 fp32_dense_tile_elements=${submission_fp32_dense_tile}
 fp32_dense_l2_bypass_mask=${submission_fp32_dense_l2_bypass_mask}
+key10_batch_phase=${submission_key10_batch_phase}
+fp32_dense_input_order=${submission_fp32_dense_input_order}
 int8_compact_priority=${submission_int8_compact_priority}
 int32_kernel_object_sha256=${int32_kernel_sha256}
 fp32_kernel_object_sha256=${fp32_kernel_sha256}

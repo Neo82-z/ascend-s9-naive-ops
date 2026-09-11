@@ -1,0 +1,300 @@
+{
+  "kind": "optimization",
+  "operator": "greater",
+  "golden_zip_sha256": "18b81ce64c1c818f202e6ad1813aa49f8c8fb40dc0a1f6a46955c781beb95a7d",
+  "golden_build_reference": "e143ce9",
+  "common_flags": {
+    "ASCEND_S9_GREATER_CROSS_SCALAR_PERIOD": "ON",
+    "ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER": "OFF",
+    "ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK": "3",
+    "ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS": "4096",
+    "ASCEND_S9_GREATER_INNER_RUN_CORE_CAP": "0",
+    "ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER": "ON",
+    "ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP": "1",
+    "ASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE": "OFF",
+    "ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE": "ON",
+    "ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS": "10752",
+    "ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS": "ON",
+    "ASCEND_S9_GREATER_INT32_PIPELINE_CONTIGUOUS_CHANGING": "OFF",
+    "ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH": "ON",
+    "ASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK": "0",
+    "ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT": "ON",
+    "ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY": "ON",
+    "ASCEND_S9_GREATER_KEY10_ARCH": "CURRENT",
+    "ASCEND_S9_GREATER_KEY10_BATCH_PHASE": "OFF",
+    "ASCEND_S9_GREATER_MATERIALIZED_PERIOD": "ON",
+    "ASCEND_S9_GREATER_MTE3_BATCH_ROWS": "8",
+    "ASCEND_S9_GREATER_PHYSICAL_PROBE": "0",
+    "ASCEND_S9_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS": "16777216",
+    "ASCEND_S9_SAVE_KERNEL_TEMPS": "OFF",
+    "ASCEND_S9_GREATER_FP32_DENSE_HALF_CORES": "OFF",
+    "ASCEND_S9_GREATER_KEY10_CURRENT_ZERO": "OFF"
+  },
+  "main_variants": [
+    "off",
+    "packed"
+  ],
+  "variants": {
+    "off": {
+      "flags": {
+        "ASCEND_S9_GREATER_KEY10_PACKED_PANEL": "OFF"
+      },
+      "question": "Same-commit OFF; immutable e143 is the performance control",
+      "allowed_object_changes": [],
+      "controls": [
+        "group1",
+        "group2",
+        "group4",
+        "group8",
+        "cut-tail",
+        "all-gt",
+        "all-equal",
+        "roweq-off",
+        "key11-off",
+        "fp32-off"
+      ]
+    },
+    "packed": {
+      "flags": {
+        "ASCEND_S9_GREATER_KEY10_PACKED_PANEL": "ON"
+      },
+      "question": "Cyclic reused template, ephemeral Gather indices and bounded compute scratch",
+      "allowed_object_changes": [
+        "int32"
+      ],
+      "controls": [
+        "group1",
+        "group2",
+        "group4",
+        "group8",
+        "cut-tail",
+        "all-gt",
+        "all-equal",
+        "roweq-off",
+        "key11-off",
+        "fp32-off"
+      ]
+    }
+  },
+  "performance_cases": [
+    "group4",
+    "group8"
+  ],
+  "cases": {
+    "group1": {
+      "dtype": "int32",
+      "self_shape": [
+        432,
+        1,
+        1000
+      ],
+      "other_shape": [
+        432,
+        96,
+        1000
+      ],
+      "expected_key": 10,
+      "expected_block_dim": {
+        "off": 40,
+        "packed": 40
+      },
+      "expected_period_rows": 96,
+      "expected_batch_rows": {
+        "off": 12,
+        "packed": 12
+      },
+      "note": "Host B unchanged; packed device planner chooses transport capacity independently.",
+      "expected_packed_admission": true
+    },
+    "group2": {
+      "dtype": "int32",
+      "self_shape": [
+        432,
+        1,
+        996
+      ],
+      "other_shape": [
+        432,
+        96,
+        996
+      ],
+      "expected_key": 10,
+      "expected_block_dim": {
+        "off": 40,
+        "packed": 40
+      },
+      "expected_period_rows": 96,
+      "expected_batch_rows": {
+        "off": 12,
+        "packed": 12
+      },
+      "note": "Host B unchanged; packed device planner chooses transport capacity independently.",
+      "expected_packed_admission": true
+    },
+    "group4": {
+      "dtype": "int32",
+      "self_shape": [
+        432,
+        1,
+        998
+      ],
+      "other_shape": [
+        432,
+        96,
+        998
+      ],
+      "expected_key": 10,
+      "expected_block_dim": {
+        "off": 40,
+        "packed": 40
+      },
+      "expected_period_rows": 96,
+      "expected_batch_rows": {
+        "off": 12,
+        "packed": 12
+      },
+      "note": "Host B unchanged; packed device planner chooses transport capacity independently.",
+      "expected_packed_admission": true
+    },
+    "group8": {
+      "dtype": "int32",
+      "self_shape": [
+        432,
+        1,
+        999
+      ],
+      "other_shape": [
+        432,
+        96,
+        999
+      ],
+      "expected_key": 10,
+      "expected_block_dim": {
+        "off": 40,
+        "packed": 40
+      },
+      "expected_period_rows": 96,
+      "expected_batch_rows": {
+        "off": 12,
+        "packed": 12
+      },
+      "note": "Host B unchanged; packed device planner chooses transport capacity independently.",
+      "expected_packed_admission": true
+    },
+    "cut-tail": {
+      "dtype": "int32",
+      "self_shape": [
+        43,
+        1,
+        833
+      ],
+      "other_shape": [
+        43,
+        97,
+        833
+      ],
+      "expected_key": 10,
+      "expected_block_dim": {
+        "off": 40,
+        "packed": 40
+      },
+      "input_pattern": "random",
+      "expected_packed_admission": true
+    },
+    "all-gt": {
+      "dtype": "int32",
+      "self_shape": [
+        43,
+        1,
+        999
+      ],
+      "other_shape": [
+        43,
+        97,
+        999
+      ],
+      "expected_key": 10,
+      "expected_block_dim": {
+        "off": 40,
+        "packed": 40
+      },
+      "input_pattern": "all-gt",
+      "expected_packed_admission": true
+    },
+    "all-equal": {
+      "dtype": "int32",
+      "self_shape": [
+        43,
+        1,
+        999
+      ],
+      "other_shape": [
+        43,
+        97,
+        999
+      ],
+      "expected_key": 10,
+      "expected_block_dim": {
+        "off": 40,
+        "packed": 40
+      },
+      "input_pattern": "all-equal",
+      "expected_packed_admission": true
+    },
+    "roweq-off": {
+      "dtype": "int32",
+      "self_shape": [
+        43,
+        1,
+        1024
+      ],
+      "other_shape": [
+        43,
+        97,
+        1024
+      ],
+      "expected_key": 10,
+      "expected_block_dim": {
+        "off": 40,
+        "packed": 40
+      },
+      "expected_packed_admission": false
+    },
+    "key11-off": {
+      "dtype": "int32",
+      "self_shape": [
+        43,
+        97,
+        998
+      ],
+      "other_shape": [
+        43,
+        1,
+        998
+      ],
+      "expected_key": 11,
+      "expected_block_dim": {
+        "off": 40,
+        "packed": 40
+      },
+      "expected_packed_admission": false
+    },
+    "fp32-off": {
+      "dtype": "float32",
+      "self_shape": [
+        10485792
+      ],
+      "other_shape": [
+        10485792
+      ],
+      "expected_key": 0,
+      "expected_block_dim": {
+        "off": 40,
+        "packed": 40
+      },
+      "expected_packed_admission": false
+    }
+  },
+  "require_golden_device_objects": true,
+  "require_same_host_libraries": true
+}

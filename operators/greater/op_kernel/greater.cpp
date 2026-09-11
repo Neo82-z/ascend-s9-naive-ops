@@ -1,6 +1,44 @@
 #include "kernel_operator.h"
 #include "../op_host/greater_tiling.h"
 
+#ifndef CONFIG_KEY10_PACKED_OWNER
+#define CONFIG_KEY10_PACKED_OWNER 0
+#endif
+#if CONFIG_KEY10_PACKED_OWNER
+#if !CONFIG_KEY10_PACKED_PANEL
+#error "Packed owner requires the validated packed-panel fallback"
+#endif
+#define GREATER_PACKED_INLINE __aicore__ inline
+#include "../op_host/key10_packed_owner_plan.h"
+#undef GREATER_PACKED_INLINE
+#endif
+
+#ifndef CONFIG_KEY10_PACKED_PANEL
+#define CONFIG_KEY10_PACKED_PANEL 0
+#endif
+#if CONFIG_KEY10_PACKED_PANEL
+#define GREATER_PACKED_INLINE __aicore__ inline
+#include "../op_host/key10_packed_panel_plan.h"
+#undef GREATER_PACKED_INLINE
+#endif
+
+#ifndef CONFIG_KEY10_CURRENT_ZERO
+#define CONFIG_KEY10_CURRENT_ZERO 0
+#endif
+#if CONFIG_KEY10_CURRENT_ZERO < 0 || CONFIG_KEY10_CURRENT_ZERO > 2
+#error "invalid compact-zero mode"
+#endif
+
+#ifndef CONFIG_GREATER_PHYSICAL_PROBE
+#define CONFIG_GREATER_PHYSICAL_PROBE 0
+#endif
+#ifndef CONFIG_GREATER_PHYSICAL_PROBE_MAX_VALUE
+#define CONFIG_GREATER_PHYSICAL_PROBE_MAX_VALUE 512
+#endif
+#ifndef CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS
+#define CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS 16777216
+#endif
+
 #ifndef CONFIG_INT32_MAX_EQ
 #define CONFIG_INT32_MAX_EQ 0
 #endif
@@ -28,7 +66,154 @@
 #ifndef CONFIG_FP32_DENSE_L2_BYPASS_MASK
 #define CONFIG_FP32_DENSE_L2_BYPASS_MASK 0
 #endif
+#ifndef CONFIG_KEY10_BATCH_PHASE
+#define CONFIG_KEY10_BATCH_PHASE 0
+#endif
+#ifndef CONFIG_FP32_DENSE_INPUT_ORDER
+#define CONFIG_FP32_DENSE_INPUT_ORDER 0
+#endif
 namespace device {
+
+#if CONFIG_KEY10_PACKED_PANEL
+static_assert(CONFIG_INT32_MAX_EQ && CONFIG_INT32_UB_BROADCAST &&
+    CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS && CONFIG_KEY10_ARCH_VARIANT == 0 &&
+    !CONFIG_KEY10_CURRENT_ZERO && !CONFIG_GREATER_PHYSICAL_PROBE &&
+    !CONFIG_INT32_ROUTE_PROBE_MASK && !CONFIG_INT32_KEY10_FULL_PERIOD_PROBE &&
+    !CONFIG_KEY10_BATCH_PHASE && !CONFIG_FP32_DENSE_INPUT_ORDER &&
+    !CONFIG_INT32_PIPELINE_CONTIGUOUS_CHANGING && CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP == 1,
+    "packed panel requires isolated golden key10 cache/compute settings");
+#endif
+
+#if CONFIG_KEY10_CURRENT_ZERO
+static_assert(CONFIG_INT32_MAX_EQ && CONFIG_INT32_UB_BROADCAST &&
+    CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS && CONFIG_KEY10_ARCH_VARIANT == 0 &&
+    !CONFIG_GREATER_PHYSICAL_PROBE && !CONFIG_INT32_ROUTE_PROBE_MASK &&
+    !CONFIG_INT32_KEY10_FULL_PERIOD_PROBE && !CONFIG_KEY10_BATCH_PHASE &&
+    !CONFIG_FP32_DENSE_INPUT_ORDER && !CONFIG_INT32_PIPELINE_CONTIGUOUS_CHANGING &&
+    CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP == 1,
+    "compact zero requires the isolated exact key10 pipeline");
+#endif
+
+#if CONFIG_GREATER_PHYSICAL_PROBE
+static_assert(CONFIG_GREATER_PHYSICAL_PROBE >= 1 && CONFIG_GREATER_PHYSICAL_PROBE <= 9,
+    "unknown Greater physical probe");
+static_assert(CONFIG_GREATER_PHYSICAL_PROBE_MAX_VALUE > 0 &&
+    CONFIG_GREATER_PHYSICAL_PROBE_MAX_VALUE <= 2147483647,
+    "invalid physical probe upper bound");
+static_assert(CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS > 0 &&
+    CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS <= 2147483647,
+    "invalid physical probe size threshold");
+static_assert(CONFIG_INT32_ROUTE_PROBE_MASK == 0 &&
+    !CONFIG_INT32_KEY10_FULL_PERIOD_PROBE && !CONFIG_KEY10_BATCH_PHASE &&
+    !CONFIG_FP32_DENSE_INPUT_ORDER && CONFIG_KEY10_ARCH_VARIANT == 0,
+    "physical probes cannot be combined with other diagnostic schedules");
+
+template <BroadcastKey Key, typename T>
+__aicore__ inline bool PhysicalProbeMatches(const BroadcastTiling &tiling)
+{
+    if (tiling.totalElements == 0) return false;
+#if CONFIG_GREATER_PHYSICAL_PROBE == 3
+    if constexpr (Key == BroadcastKey::CONTIGUOUS &&
+                  AscendC::IsSameType<T, float>::value) {
+        return tiling.totalElements >= CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS;
+    }
+#else
+    if constexpr (Key == BroadcastKey::INNER_RUN_REUSED_SELF_PIPELINE &&
+                  AscendC::IsSameType<T, int32_t>::value) {
+#if CONFIG_GREATER_PHYSICAL_PROBE == 1
+        if (tiling.batchRows == 0 || tiling.periodRows == 0) return false;
+        // Nominal batches per COMPLETE period, per segment. Core-boundary
+        // clipping and multiple segments can change the executed batch count.
+        // Divide before adding the remainder bit to avoid uint64 overflow.
+        return tiling.periodRows / tiling.batchRows +
+            (tiling.periodRows % tiling.batchRows != 0) >= 5;
+#elif CONFIG_GREATER_PHYSICAL_PROBE == 2
+        // Actual Host-selected batch capacity, not a deduction from the
+        // fraction of time attributed to an interior-compute perturbation.
+        return tiling.batchRows != 0 && tiling.batchRows <= 6;
+#elif CONFIG_GREATER_PHYSICAL_PROBE == 4
+        // Physical UB row/tile capacity, not the original logical row width.
+        // This diagnostic separates two regimes still compatible with K5+
+        // and b6-. It does not retile or change any cache/core policy.
+        return tiling.tileElements != 0 && tiling.tileElements <= 1024;
+#elif CONFIG_GREATER_PHYSICAL_PROBE == 5
+        return tiling.tileElements != 0 &&
+            tiling.tileElements <= CONFIG_GREATER_PHYSICAL_PROBE_MAX_VALUE;
+#elif CONFIG_GREATER_PHYSICAL_PROBE == 6
+        // Nominal metadata period, not a chunk clipped by a core boundary.
+        return tiling.periodRows != 0 &&
+            tiling.periodRows <= CONFIG_GREATER_PHYSICAL_PROBE_MAX_VALUE;
+#elif CONFIG_GREATER_PHYSICAL_PROBE == 7
+        // Whole logical output element count, not input bytes or per-core N.
+        // No tile/period gates: each diagnostic asks one independent question.
+        return tiling.totalElements >= CONFIG_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS;
+#elif CONFIG_GREATER_PHYSICAL_PROBE == 8
+        // Effective row width equals UB row pitch. Host key10 already proves
+        // segmentCount == 1. Do not add inferred tile/period/size gates.
+        return tiling.runElements != 0 &&
+            tiling.runElements == tiling.tileElements;
+#elif CONFIG_GREATER_PHYSICAL_PROBE == 9
+        // Complement of mode 8 on valid key10 plans: 0 < run <= tile.
+        // GM rows may still be contiguous; this measures padding in UB,
+        // not a GM row gap or the full/tail batch split inside one launch.
+        return tiling.runElements != 0 &&
+            tiling.runElements < tiling.tileElements;
+#endif
+    }
+#endif
+    return false;
+}
+#endif
+
+#if CONFIG_KEY10_BATCH_PHASE
+// Reorder only full batches within one period. The short final batch stays
+// last, and the caller retains the original core ownership and UB allocation.
+struct Key10BatchPhase {
+    uint64_t fullRows;
+    uint64_t row;
+
+    __aicore__ inline void Init(
+        uint64_t rows, uint32_t batchRows, uint32_t core)
+    {
+        const uint64_t batches = rows / batchRows;
+        fullRows = batches * batchRows;
+        row = batches == 0 ? 0 : (core % batches) * batchRows;
+    }
+
+    __aicore__ inline void Advance(
+        uint64_t completedRows, uint32_t batchRows)
+    {
+        if (completedRows >= fullRows) {
+            row = fullRows;
+        } else {
+            row += batchRows;
+            if (row == fullRows) {
+                row = 0;
+            }
+        }
+    }
+};
+#endif
+
+static_assert(CONFIG_KEY10_BATCH_PHASE == 0 || CONFIG_KEY10_BATCH_PHASE == 1,
+    "key10 batch phase must be 0 or 1");
+static_assert(CONFIG_FP32_DENSE_INPUT_ORDER == 0 ||
+    CONFIG_FP32_DENSE_INPUT_ORDER == 1,
+    "FP32 dense input order must be 0 or 1");
+static_assert(!CONFIG_KEY10_BATCH_PHASE ||
+    (CONFIG_INT32_PIPELINE_CHANGING_L2_BYPASS &&
+     CONFIG_INT32_MAX_EQ && CONFIG_INT32_UB_BROADCAST &&
+     CONFIG_KEY10_ARCH_VARIANT == 0 &&
+     CONFIG_INT32_ROUTE_PROBE_MASK == 0 &&
+     !CONFIG_INT32_KEY10_FULL_PERIOD_PROBE &&
+     !CONFIG_INT32_PIPELINE_CONTIGUOUS_CHANGING &&
+     CONFIG_INT32_CROSS_OUTER_OUTPUT_GROUP == 1),
+    "key10 batch phase requires the unmodified streaming baseline");
+static_assert(!CONFIG_FP32_DENSE_INPUT_ORDER ||
+    CONFIG_FP32_DENSE_L2_BYPASS_MASK == 3,
+    "FP32 input order requires both input streams to bypass L2");
+static_assert(!(CONFIG_KEY10_BATCH_PHASE && CONFIG_FP32_DENSE_INPUT_ORDER),
+    "build the two request-order experiments separately");
 
 // 普通路径保持单 buffer。Host 只把满足复用、行数和 UB 门槛的流水
 // INNER_RUN 送到 key 10/11；对应 specialization 才为变化输入和输出
@@ -1248,6 +1433,22 @@ public:
         EnQuePair(local);
     }
 
+#if CONFIG_FP32_DENSE_INPUT_ORDER
+    __aicore__ inline void LoadOtherFirstPair(
+        uint64_t offset, uint32_t validLength)
+    {
+        // Allocation, queue ownership and operand semantics stay unchanged.
+        // Only the two MTE2 issue calls are exchanged.
+        LocalPair local = AllocPair();
+        const AscendC::DataCopyExtParams copyParams =
+            OneBlockCopyParams(validLength);
+        AscendC::DataCopyPadExtParams<T> padParams{false, 0, 0, 0};
+        CopyPadded<OperandSide::OTHER>(local.other, offset, copyParams, padParams);
+        CopyPadded<OperandSide::SELF>(local.self, offset, copyParams, padParams);
+        EnQuePair(local);
+    }
+#endif
+
     template <OperandSide ScalarSide>
     __aicore__ inline void LoadScalarPair(uint64_t offset, uint32_t validLength)
     {
@@ -1889,7 +2090,11 @@ __aicore__ inline void CompareHalfScalarGreater(
 // Vector owner：管理 Compare/Cast/Select 的全部 TBuf，并封装五 dtype 的
 // 数值语义。它不做 GM 寻址，也不拥有输入或输出 queue。
 template <typename T, bool ReloadInt32SelectOne = false,
-    bool InPlaceInt32Max = false, bool AliasInt32ScratchToOutput = false>
+    bool InPlaceInt32Max = false, bool AliasInt32ScratchToOutput = false
+#if CONFIG_KEY10_CURRENT_ZERO
+    , bool RepeatedInt32Zero = false
+#endif
+    >
 class CompareCompute {
     using Policy = ComparePolicy<T>;
     using ComputeType = typename Policy::ComputeType;
@@ -1929,7 +2134,15 @@ public:
                 if constexpr (!InPlaceInt32Max && !AliasInt32ScratchToOutput) {
                     pipe.InitBuffer(int32Scratch0Buffer, int32Bytes);
                 }
+#if CONFIG_KEY10_CURRENT_ZERO
+                if constexpr (RepeatedInt32Zero) {
+                    pipe.InitBuffer(int32ZeroHalfBuffer, VECTOR_ALIGN_BYTES);
+                } else {
+#endif
                 pipe.InitBuffer(int32ZeroHalfBuffer, halfBytes);
+#if CONFIG_KEY10_CURRENT_ZERO
+                }
+#endif
                 if constexpr (ReloadInt32SelectOne) {
                     pipe.InitBuffer(int32SelectOneBuffer, UB_ALIGN_BYTES);
                 }
@@ -1948,7 +2161,16 @@ public:
                 pipe.InitBuffer(int32SameSignResultBuffer, halfBytes);
                 pipe.InitBuffer(int32FinalResultBuffer, halfBytes);
             }
+#if CONFIG_KEY10_CURRENT_ZERO
+            if constexpr (USE_INT32_MAX_EQ && RepeatedInt32Zero) {
+                AscendC::Duplicate(int32ZeroHalfBuffer.Get<half>(),
+                    static_cast<half>(0), VECTOR_ALIGN_BYTES / sizeof(half));
+            } else {
+#endif
             AscendC::Duplicate(int32ZeroHalfBuffer.Get<half>(), static_cast<half>(0), computeElements);
+#if CONFIG_KEY10_CURRENT_ZERO
+            }
+#endif
             if constexpr (USE_INT32_MAX_EQ && ReloadInt32SelectOne) {
                 AscendC::Duplicate(
                     int32SelectOneBuffer.Get<half>(),
@@ -2235,6 +2457,12 @@ private:
     {
         AscendC::LocalTensor<half> zeroHalf =
             int32ZeroHalfBuffer.Get<half>();
+#if CONFIG_KEY10_CURRENT_ZERO
+        if constexpr (RepeatedInt32Zero) {
+            SelectInt32NotGreaterWithRepeatedZero(
+                result, notGreaterMask, zeroHalf, computeLength);
+        } else
+#endif
         if constexpr (ReloadInt32SelectOne) {
             SelectInt32NotGreaterWithReloadedOne(
                 result, notGreaterMask, zeroHalf, computeLength);
@@ -2249,6 +2477,52 @@ private:
         }
         CastInt32BooleanResult<T>(outputLocal, result, computeLength);
     }
+
+#if CONFIG_KEY10_CURRENT_ZERO
+    __aicore__ inline void SelectInt32NotGreaterWithRepeatedZero(
+        AscendC::LocalTensor<half> destination,
+        AscendC::LocalTensor<uint8_t> notGreaterMask,
+        AscendC::LocalTensor<half> zeroSource,
+        uint32_t computeLength)
+    {
+        const AscendC::BinaryRepeatParams repeatParams{1, 1, 1, 8, 0, 8};
+        constexpr uint32_t REPEAT_ELEMENTS = VECTOR_ALIGN_BYTES / sizeof(half);
+        // Half VSEL consumes 16 mask bytes per repeat.  An even chunk keeps
+        // the next mask LocalTensor 32-byte aligned; 255 repeats would not.
+        constexpr uint32_t MAX_ALIGNED_REPEATS = 254;
+        uint32_t completed = 0;
+        uint32_t remainingRepeats = computeLength / REPEAT_ELEMENTS;
+        while (remainingRepeats != 0) {
+            const uint8_t repeats = static_cast<uint8_t>(
+                remainingRepeats < MAX_ALIGNED_REPEATS
+                    ? remainingRepeats : MAX_ALIGNED_REPEATS);
+            AscendC::Select(
+                destination[completed], notGreaterMask[completed / 8U],
+                zeroSource, static_cast<half>(1),
+                AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
+                static_cast<uint64_t>(REPEAT_ELEMENTS), repeats, repeatParams);
+            completed += static_cast<uint32_t>(repeats) * REPEAT_ELEMENTS;
+            remainingRepeats -= repeats;
+        }
+        const uint32_t tail = computeLength - completed;
+        if (tail != 0) {
+            // With an odd completed-repeat count, the tail mask starts 16B
+            // into a 32B block.  Start one repeat earlier and run two masked
+            // repeats: the first rewrites already-correct values identically,
+            // the second writes only the valid tail.  No mask repack or UB
+            // overrun is required, and zeroSource still stays at its base.
+            const bool backUp = (completed / REPEAT_ELEMENTS) % 2U != 0;
+            const uint32_t base = backUp ? completed - REPEAT_ELEMENTS : completed;
+            AscendC::Select(
+                destination[base], notGreaterMask[base / 8U],
+                zeroSource, static_cast<half>(1),
+                AscendC::SELMODE::VSEL_TENSOR_SCALAR_MODE,
+                static_cast<uint64_t>(tail),
+                static_cast<uint8_t>(backUp ? 2 : 1), repeatParams);
+        }
+    }
+
+#endif
 
     __aicore__ inline void SelectInt32NotGreaterWithReloadedOne(
         AscendC::LocalTensor<half> destination,
@@ -2932,6 +3206,18 @@ public:
             this->template ProcessResidentReusedInnerRunPeriods<
                 Policy::SIDE>();
         } else if constexpr (Policy::MAINLOOP == MainloopKind::DENSE_TILES) {
+#if CONFIG_FP32_DENSE_INPUT_ORDER
+            if constexpr (AscendC::IsSameType<T, float>::value &&
+                          Policy::METADATA == MetadataKind::BASIC &&
+                          Policy::LOADER == LoaderKind::CONTIGUOUS) {
+                if (inputTransport.template Length<OperandSide::SELF>() >=
+                        FP32_DENSE_L2_BYPASS_MIN_ELEMENTS &&
+                    (AscendC::GetBlockIdx() & 1U) != 0) {
+                    ProcessFp32OtherFirstDenseTiles();
+                    return;
+                }
+            }
+#endif
             this->template ProcessDenseTiles<
                 Policy::LOADER, Policy::SIDE>();
         } else if constexpr (Policy::MAINLOOP == MainloopKind::ALIGNED_ONE_TILE) {
@@ -3091,6 +3377,26 @@ public:
             offset += validLength;
         }
     }
+
+#if CONFIG_FP32_DENSE_INPUT_ORDER
+    __aicore__ inline void ProcessFp32OtherFirstDenseTiles()
+    {
+        // Selected once per core. No parity or cache-policy branch is added
+        // to the tile loop; both inputs retain their original UB slots.
+        uint64_t offset = blockOffset;
+        const uint64_t blockEnd = blockOffset + coreLength;
+        while (offset < blockEnd) {
+            const uint64_t remaining = blockEnd - offset;
+            const uint32_t validLength = remaining < tileElements
+                ? static_cast<uint32_t>(remaining)
+                : tileElements;
+            inputTransport.LoadOtherFirstPair(offset, validLength);
+            Compute();
+            outputTransport.Copy(offset, validLength);
+            offset += validLength;
+        }
+    }
+#endif
 
     __aicore__ inline void ProcessAlignedOneTile()
     {
@@ -5220,6 +5526,15 @@ public:
         const InnerRunTileWork &tile,
         AscendC::LocalTensor<T> reusedLocal)
     {
+#if CONFIG_KEY10_BATCH_PHASE
+        if constexpr (IS_EXACT_INT32_KEY10 &&
+                      ReusedSide == OperandSide::SELF) {
+            if (CanUseKey10BatchPhase(tile)) {
+                ProcessKey10PhasedBatches(tile, reusedLocal);
+                return;
+            }
+        }
+#endif
 #if CONFIG_KEY10_ARCH_VARIANT == 1
         if constexpr (
             ReusedSide == OperandSide::SELF &&
@@ -5263,6 +5578,87 @@ public:
             ReusedSide, false>(tile, reusedLocal);
         }
     }
+
+#if CONFIG_KEY10_BATCH_PHASE
+    __aicore__ inline bool CanUseKey10BatchPhase(const InnerRunTileWork &tile)
+    {
+        return innerRunMetadata.segmentCount == 1 &&
+            tile.segmentOffset == 0 &&
+            tile.validLength == tileElements &&
+            innerRunMetadata.runElements == tileElements &&
+            tile.rowCount == innerRunMetadata.periodRows &&
+            innerRunMetadata.batchRows > 0 &&
+            tile.rowCount / innerRunMetadata.batchRows >= 2 &&
+            tileElements % INT32_MAX_REPEAT_ELEMENTS == 0 &&
+            tileElements * sizeof(int32_t) / UB_ALIGN_BYTES <=
+                MAX_BINARY_REPEAT_STRIDE_BLOCKS &&
+            tile.outputOffset % UB_ALIGN_BYTES == 0;
+    }
+
+    __aicore__ inline void ProcessKey10PhasedBatches(
+        const InnerRunTileWork &tile,
+        AscendC::LocalTensor<T> reusedLocal)
+    {
+        // Keep production's two changing slots, one aliased output slot,
+        // two-dimensional DMA and prefetch-before-compute queue lifecycle.
+        // The only scheduling change is the logical row attached to a slot.
+        constexpr OperandSide ChangingSide = OperandSide::OTHER;
+        const uint64_t changingRowStep =
+            innerRunMetadata.template RowStep<ChangingSide>();
+        const uint32_t batchRows = innerRunMetadata.batchRows;
+        Key10BatchPhase phase;
+        phase.Init(tile.rowCount, batchRows, AscendC::GetBlockIdx());
+        uint64_t completedRows = 0;
+        uint64_t currentRow = phase.row;
+        uint32_t currentRows = batchRows;
+        AscendC::LocalTensor<T> firstChangingProduced =
+            inputTransport.template AllocInnerRunRows<ChangingSide>(
+                tile.otherBase + currentRow * changingRowStep,
+                tile.segmentOffset, currentRows, changingRowStep,
+                tile.validLength);
+        inputTransport.template EnQue<ChangingSide>(firstChangingProduced);
+
+        const uint32_t computeLength =
+            AlignUp(tile.validLength, ComputeAlignmentElements<T>());
+        while (completedRows < tile.rowCount) {
+            const uint64_t rowsAfterCurrent =
+                tile.rowCount - completedRows - currentRows;
+            uint32_t nextRows = 0;
+            if (rowsAfterCurrent > 0) {
+                nextRows = static_cast<uint32_t>(
+                    rowsAfterCurrent < batchRows ? rowsAfterCurrent : batchRows);
+                phase.Advance(completedRows + currentRows, batchRows);
+                AscendC::LocalTensor<T> nextChangingProduced =
+                    inputTransport.template AllocInnerRunRows<ChangingSide>(
+                        tile.otherBase + phase.row * changingRowStep,
+                        tile.segmentOffset, nextRows, changingRowStep,
+                        tile.validLength);
+                inputTransport.template EnQue<ChangingSide>(nextChangingProduced);
+            }
+
+            AscendC::LocalTensor<T> changingLocal =
+                inputTransport.template DeQue<ChangingSide>();
+            AscendC::LocalTensor<uint8_t> outputLocal = outputTransport.Alloc();
+            if (currentRows == 1) {
+                ComputeLoadedInputsOrderedTo<OperandSide::SELF>(
+                    reusedLocal, changingLocal, outputLocal, computeLength);
+            } else {
+                compute.template CompareReusedRows<OperandSide::SELF>(
+                    reusedLocal, changingLocal, outputLocal,
+                    currentRows, tileElements);
+            }
+            inputTransport.template Free<ChangingSide>(changingLocal);
+            outputTransport.EnQue(outputLocal);
+            outputTransport.CopyStridedRows(
+                tile.outputOffset + currentRow * innerRunMetadata.runElements,
+                currentRows, tile.validLength, tileElements,
+                innerRunMetadata.runElements);
+            completedRows += currentRows;
+            currentRows = nextRows;
+            currentRow = phase.row;
+        }
+    }
+#endif
 
     template <OperandSide ReusedSide, bool PackedChangingMte2>
     __aicore__ inline void ProcessPipelinedReusedInnerRunTilesWithLocalImpl(
@@ -5638,7 +6034,13 @@ private:
     CompareCompute<T,
         Policy::IS_REUSED_SELF_SINGLE_BUFFER ||
         (Policy::IS_RESIDENT_REUSE && Policy::IS_COMPACT_GATHER),
-        false, USE_INT32_OUTPUT_SCRATCH_ALIAS> compute;
+        false, USE_INT32_OUTPUT_SCRATCH_ALIAS
+#if CONFIG_KEY10_CURRENT_ZERO
+        // FIXED/REBATCH share this exact device specialization. Other dtype
+        // and key instances keep the original zero storage and lowering.
+        , IS_EXACT_INT32_KEY10
+#endif
+        > compute;
     InputMaterializer<T, USE_INPUT_MATERIALIZER> materializer;
     CompactGatherIndex<
         Policy::IS_COMPACT_GATHER || Policy::IS_CROSS_OUTER_REUSE> gatherIndex;
@@ -5656,12 +6058,40 @@ private:
     MaterializedPeriodMetadata materializedPeriodMetadata;
 };
 
+#if CONFIG_KEY10_PACKED_PANEL
+#include "key10_packed_panel.h"
+#if CONFIG_KEY10_PACKED_OWNER
+#include "key10_packed_owner.h"
+#endif
+#endif
+
 template <BroadcastKey Key, typename T>
 __aicore__ inline void RunKey(
     GM_ADDR self, GM_ADDR other, GM_ADDR output, GM_ADDR tilingGm,
     const BroadcastTiling &tilingData)
 {
     using Policy = KernelPolicy<Key>;
+#if CONFIG_KEY10_PACKED_PANEL
+    if constexpr (Key == BroadcastKey::INNER_RUN_REUSED_SELF_PIPELINE &&
+        AscendC::IsSameType<T, int32_t>::value) {
+#if CONFIG_KEY10_PACKED_OWNER
+        greater_packed_owner::Plan owned;
+        if (greater_packed_owner::MakePlan(tilingData, static_cast<uint64_t>(Key), true, owned)) {
+            Key10PackedOwner op;
+            op.Init(self, other, output, tilingData, owned);
+            op.Run();
+            return;
+        }
+#endif
+        greater_packed_panel::Plan packed;
+        if (greater_packed_panel::MakePlan(tilingData, static_cast<uint64_t>(Key), true, packed)) {
+            Key10PackedPanel op;
+            op.Init(self, other, output, tilingData, packed);
+            op.Run();
+            return;
+        }
+    }
+#endif
     // key 10/11 normally use native FP16/FP32 Compare. Compact INT32 Max/EQ
     // may also instantiate them when its flat materializer and ping-pong UB
     // contract are enabled. Other dtype/key combinations remain compile-time
@@ -5697,6 +6127,15 @@ __aicore__ inline void RunKey(
         Kernel<T, Policy> op;
         op.Init(self, other, output, tilingGm, tilingData);
         op.Run();
+#if CONFIG_GREATER_PHYSICAL_PROBE
+        if (PhysicalProbeMatches<Key, T>(tilingData)) {
+            // Diagnostic only: same complete executor and same owned output.
+            // No extra allocation, Host retiling, or change to cache roles.
+            // Re-entry and signal strength must pass B4 before OJ packaging.
+            op.Run();
+            op.Run();
+        }
+#endif
         if constexpr (
             ComparePolicy<T>::USE_EXACT_INT32_VECTOR &&
             ROUTE_PROBED<Key>) {

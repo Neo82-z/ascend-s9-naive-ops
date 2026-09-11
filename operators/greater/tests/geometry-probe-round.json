@@ -1,0 +1,268 @@
+{
+  "kind": "diagnostic",
+  "operator": "greater",
+  "golden_zip_sha256": "18b81ce64c1c818f202e6ad1813aa49f8c8fb40dc0a1f6a46955c781beb95a7d",
+  "golden_build_reference": "e143ce9",
+  "common_flags": {
+    "ASCEND_S9_GREATER_CROSS_SCALAR_PERIOD": "ON",
+    "ASCEND_S9_GREATER_FP32_DENSE_INPUT_ORDER": "OFF",
+    "ASCEND_S9_GREATER_FP32_DENSE_L2_BYPASS_MASK": "3",
+    "ASCEND_S9_GREATER_FP32_DENSE_TILE_ELEMENTS": "4096",
+    "ASCEND_S9_GREATER_INNER_RUN_CORE_CAP": "0",
+    "ASCEND_S9_GREATER_INNER_RUN_DOUBLE_BUFFER": "ON",
+    "ASCEND_S9_GREATER_INT32_CROSS_OUTER_OUTPUT_GROUP": "1",
+    "ASCEND_S9_GREATER_INT32_KEY10_FULL_PERIOD_PROBE": "OFF",
+    "ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE": "ON",
+    "ASCEND_S9_GREATER_INT32_MAX_TILE_ELEMENTS": "10752",
+    "ASCEND_S9_GREATER_INT32_PIPELINE_CHANGING_L2_BYPASS": "ON",
+    "ASCEND_S9_GREATER_INT32_PIPELINE_CONTIGUOUS_CHANGING": "OFF",
+    "ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH": "ON",
+    "ASCEND_S9_GREATER_INT32_ROUTE_PROBE_MASK": "0",
+    "ASCEND_S9_GREATER_INT32_UB_BROADCAST_FLAT": "ON",
+    "ASCEND_S9_GREATER_INT8_COMPACT_PRIORITY": "ON",
+    "ASCEND_S9_GREATER_KEY10_ARCH": "CURRENT",
+    "ASCEND_S9_GREATER_KEY10_BATCH_PHASE": "OFF",
+    "ASCEND_S9_GREATER_MATERIALIZED_PERIOD": "ON",
+    "ASCEND_S9_GREATER_MTE3_BATCH_ROWS": "8",
+    "ASCEND_S9_GREATER_PHYSICAL_PROBE": "0",
+    "ASCEND_S9_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS": "16777216",
+    "ASCEND_S9_SAVE_KERNEL_TEMPS": "OFF",
+    "ASCEND_S9_GREATER_FP32_DENSE_HALF_CORES": "OFF",
+    "ASCEND_S9_GREATER_KEY10_CURRENT_ZERO": "OFF",
+    "ASCEND_S9_GREATER_PHYSICAL_PROBE_MAX_VALUE": "512"
+  },
+  "main_variants": [
+    "off",
+    "t512",
+    "p128",
+    "n32m"
+  ],
+  "variants": {
+    "off": {
+      "flags": {
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE": "0"
+      },
+      "question": "Same-commit original golden cache/core/batch control",
+      "allowed_object_changes": [],
+      "controls": [
+        "t512-p128-n40m",
+        "t1024-p256-n40m",
+        "t1024-p128-n20m",
+        "dense",
+        "key11"
+      ]
+    },
+    "t512": {
+      "flags": {
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE": "5",
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE_MAX_VALUE": "512"
+      },
+      "question": "INT32 physical key10: tileElements <= 512",
+      "allowed_object_changes": [
+        "int32"
+      ],
+      "controls": [
+        "t512-p128-n40m",
+        "t1024-p256-n40m",
+        "dense",
+        "key11"
+      ]
+    },
+    "p128": {
+      "flags": {
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE": "6",
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE_MAX_VALUE": "128"
+      },
+      "question": "INT32 physical key10: periodRows <= 128",
+      "allowed_object_changes": [
+        "int32"
+      ],
+      "controls": [
+        "t512-p128-n40m",
+        "t1024-p256-n40m",
+        "dense",
+        "key11"
+      ]
+    },
+    "n32m": {
+      "flags": {
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE": "7",
+        "ASCEND_S9_GREATER_PHYSICAL_PROBE_MIN_ELEMENTS": "33554432"
+      },
+      "question": "INT32 physical key10: totalElements >= 33554432",
+      "allowed_object_changes": [
+        "int32"
+      ],
+      "controls": [
+        "t512-p128-n40m",
+        "t1024-p128-n20m",
+        "dense",
+        "key11"
+      ]
+    }
+  },
+  "cases": {
+    "t512-p128-n40m": {
+      "dtype": "int32",
+      "self_shape": [
+        640,
+        1,
+        512
+      ],
+      "other_shape": [
+        640,
+        128,
+        512
+      ],
+      "expected_key": 10,
+      "expected_tile_elements": 512,
+      "expected_run_elements": 512,
+      "expected_period_rows": 128,
+      "expected_batch_rows": {
+        "off": 25,
+        "t512": 25,
+        "p128": 25,
+        "n32m": 25
+      },
+      "expected_block_dim": {
+        "off": 40,
+        "t512": 40,
+        "p128": 40,
+        "n32m": 40
+      },
+      "expected_total_elements": 41943040
+    },
+    "t1024-p256-n40m": {
+      "dtype": "int32",
+      "self_shape": [
+        160,
+        1,
+        1024
+      ],
+      "other_shape": [
+        160,
+        256,
+        1024
+      ],
+      "expected_key": 10,
+      "expected_tile_elements": 1024,
+      "expected_run_elements": 1024,
+      "expected_period_rows": 256,
+      "expected_batch_rows": {
+        "off": 12,
+        "t512": 12,
+        "p128": 12,
+        "n32m": 12
+      },
+      "expected_block_dim": {
+        "off": 40,
+        "t512": 40,
+        "p128": 40,
+        "n32m": 40
+      },
+      "expected_total_elements": 41943040
+    },
+    "t1024-p128-n20m": {
+      "dtype": "int32",
+      "self_shape": [
+        160,
+        1,
+        1024
+      ],
+      "other_shape": [
+        160,
+        128,
+        1024
+      ],
+      "expected_key": 10,
+      "expected_tile_elements": 1024,
+      "expected_run_elements": 1024,
+      "expected_period_rows": 128,
+      "expected_batch_rows": {
+        "off": 12,
+        "t512": 12,
+        "p128": 12,
+        "n32m": 12
+      },
+      "expected_block_dim": {
+        "off": 40,
+        "t512": 40,
+        "p128": 40,
+        "n32m": 40
+      },
+      "expected_total_elements": 20971520
+    },
+    "dense": {
+      "dtype": "float32",
+      "self_shape": [
+        10485792
+      ],
+      "other_shape": [
+        10485792
+      ],
+      "expected_key": 0,
+      "expected_block_dim": {
+        "off": 40,
+        "t512": 40,
+        "p128": 40,
+        "n32m": 40
+      }
+    },
+    "key11": {
+      "dtype": "int32",
+      "self_shape": [
+        43,
+        31,
+        1024
+      ],
+      "other_shape": [
+        43,
+        1,
+        1024
+      ],
+      "expected_key": 11,
+      "expected_block_dim": {
+        "off": 40,
+        "t512": 40,
+        "p128": 40,
+        "n32m": 40
+      }
+    }
+  },
+  "require_golden_device_objects": true,
+  "require_same_host_libraries": true,
+  "required_equal_host_pairs": [
+    [
+      "off",
+      "t512"
+    ],
+    [
+      "off",
+      "p128"
+    ],
+    [
+      "off",
+      "n32m"
+    ]
+  ],
+  "signals": {
+    "t512": {
+      "positive": "t512-p128-n40m",
+      "negative": "t1024-p256-n40m"
+    },
+    "p128": {
+      "positive": "t512-p128-n40m",
+      "negative": "t1024-p256-n40m"
+    },
+    "n32m": {
+      "positive": "t512-p128-n40m",
+      "negative": "t1024-p128-n20m"
+    }
+  },
+  "signal_gate": {
+    "minimum_positive_ratio": 1.5,
+    "maximum_negative_ratio": 1.15,
+    "maximum_off_drift_ratio": 1.1,
+    "note": "Predeclared local signal separation gates; OJ interpretation still needs its own stable control."
+  }
+}
