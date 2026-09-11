@@ -1,8 +1,13 @@
 #include "kernel_operator.h"
 #include "../op_host/index_add_tiling.h"
+#include "../op_host/index_add_bf16_plan.h"
 
 #ifndef CONFIG_ROUTE_PROBE_MASK
 #define CONFIG_ROUTE_PROBE_MASK 0
+#endif
+
+#ifndef CONFIG_BF16_VECTOR_ACCUMULATE
+#define CONFIG_BF16_VECTOR_ACCUMULATE 0
 #endif
 
 namespace device {
@@ -162,6 +167,12 @@ public:
         pipe_.InitBuffer(indexQueue_, 1, tiling_.indexBufferBytes);
         pipe_.InitBuffer(selfQueue_, 1, rowTileBytes);
         pipe_.InitBuffer(sourceQueue_, 1, sourceTileBytes);
+        if constexpr (CONFIG_BF16_VECTOR_ACCUMULATE &&
+                      AscendC::IsSameType<T, bfloat16_t>::value) {
+            // Independent of tile width: 2 * 256 * sizeof(float) = 2048 B.
+            // Uses 2KiB of the Host's existing 8KiB reserve; tiling is unchanged.
+            pipe_.InitBuffer(bf16WorkBuffer_, index_add_plan::BF16_VECTOR_WORK_BYTES);
+        }
         if constexpr (VectorFilter) {
             const uint32_t indexCapacity =
                 tiling_.indexBufferBytes / sizeof(int32_t);
@@ -605,12 +616,28 @@ private:
                 int8Source,
                 rowPitch);
         } else if constexpr (AscendC::IsSameType<T, bfloat16_t>::value) {
-            for (uint32_t inner = 0; inner < validInner; ++inner) {
-                destinationLocal.SetValue(
-                    inner,
-                    AddValues(
-                        destinationLocal.GetValue(inner),
-                        sourceLocal.GetValue(inner)));
+            if constexpr (CONFIG_BF16_VECTOR_ACCUMULATE) {
+                AscendC::LocalTensor<float> lhs = bf16WorkBuffer_.Get<float>();
+                constexpr uint32_t chunk = index_add_plan::BF16_VECTOR_CHUNK;
+                AscendC::LocalTensor<float> rhs = lhs[chunk];
+                // Keep original item order and round back to BF16 after
+                // *every* source update. Accumulating multiple updates in
+                // FP32 would change duplicate-index rounding semantics.
+                for (uint32_t inner = 0; inner < validInner; inner += chunk) {
+                    const uint32_t count = MinU32(chunk, validInner - inner);
+                    AscendC::Cast(lhs, destinationLocal[inner], AscendC::RoundMode::CAST_NONE, count);
+                    AscendC::Cast(rhs, sourceLocal[inner], AscendC::RoundMode::CAST_NONE, count);
+                    AscendC::Add(lhs, lhs, rhs, count);
+                    AscendC::Cast(destinationLocal[inner], lhs, AscendC::RoundMode::CAST_RINT, count);
+                }
+            } else {
+                for (uint32_t inner = 0; inner < validInner; ++inner) {
+                    destinationLocal.SetValue(
+                        inner,
+                        AddValues(
+                            destinationLocal.GetValue(inner),
+                            sourceLocal.GetValue(inner)));
+                }
             }
         } else {
             AscendC::Add(
@@ -768,6 +795,7 @@ private:
     AscendC::TQue<AscendC::TPosition::VECIN, 1> indexQueue_;
     AscendC::TQue<AscendC::TPosition::VECIN, 1> selfQueue_;
     AscendC::TQue<AscendC::TPosition::VECIN, 1> sourceQueue_;
+    AscendC::TBuf<AscendC::TPosition::VECCALC> bf16WorkBuffer_;
     AscendC::TBuf<AscendC::TPosition::VECCALC> int8WorkBuffer_;
     AscendC::TBuf<AscendC::TPosition::VECCALC> indexFilterBuffer_;
 };
