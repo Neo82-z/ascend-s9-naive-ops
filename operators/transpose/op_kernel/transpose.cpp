@@ -1,8 +1,28 @@
 #include "kernel_operator.h"
+
+#ifndef CONFIG_KEY4_SLAB_PROBE
+#define CONFIG_KEY4_SLAB_PROBE 0
+#endif
+#include <limits>
 #include "../op_host/transpose_tiling.h"
 
 #ifndef CONFIG_ROUTE_PROBE_MASK
 #define CONFIG_ROUTE_PROBE_MASK 0
+#endif
+#ifndef CONFIG_KEY2_BATCHED_TAIL_STORE
+#define CONFIG_KEY2_BATCHED_TAIL_STORE 0
+#endif
+#ifndef CONFIG_KEY4_SLAB_BATCHED_TAIL_STORE
+#define CONFIG_KEY4_SLAB_BATCHED_TAIL_STORE 0
+#endif
+static_assert(!CONFIG_KEY4_SLAB_BATCHED_TAIL_STORE ||
+    (!CONFIG_KEY4_SLAB_PROBE && CONFIG_ROUTE_PROBE_MASK == 0),
+    "slab tail optimization must not include diagnostic repetition");
+#ifndef CONFIG_DMA_PIPELINE
+#define CONFIG_DMA_PIPELINE 0
+#endif
+#ifndef CONFIG_PACKED_MATRICES
+#define CONFIG_PACKED_MATRICES 0
 #endif
 
 namespace device {
@@ -17,9 +37,18 @@ __aicore__ inline uint32_t RouteRepeats()
         : 1U;
 }
 
-template <typename T>
+template <bool Bind> struct CopyQueueType;
+template <> struct CopyQueueType<false> {
+    using Type = AscendC::TQue<AscendC::TPosition::VECIN, 1>;
+};
+template <> struct CopyQueueType<true> {
+    using Type = AscendC::TQueBind<AscendC::TPosition::VECIN, AscendC::TPosition::VECOUT, 2>;
+};
+
+template <typename T, bool CopyOnly = false>
 class KernelTranspose {
 public:
+    static constexpr bool BIND_COPY = CONFIG_DMA_PIPELINE && CopyOnly;
     __aicore__ inline void Init(
         GM_ADDR input,
         GM_ADDR output,
@@ -29,7 +58,7 @@ public:
         input_.SetGlobalBuffer(reinterpret_cast<__gm__ T *>(input), tiling_.totalElements);
         output_.SetGlobalBuffer(reinterpret_cast<__gm__ T *>(output), tiling_.totalElements);
         pipe_.InitBuffer(
-            queue_, 1,
+            queue_, BIND_COPY ? 2 : 1,
             tiling_.tileElements * static_cast<uint32_t>(sizeof(T)));
     }
 
@@ -54,7 +83,7 @@ public:
              tileStart += tiling_.tileElements) {
             const uint32_t length = static_cast<uint32_t>(Min(
                 tiling_.tileElements, end - tileStart));
-            AscendC::LocalTensor<T> local = queue_.AllocTensor<T>();
+            AscendC::LocalTensor<T> local = queue_.template AllocTensor<T>();
             uint64_t coordinates[TRANSPOSE_MAX_RANK]{};
             uint64_t resetDistances[TRANSPOSE_MAX_RANK]{};
             uint64_t inputOffset = DecodeOutputOffset(
@@ -159,16 +188,16 @@ private:
         AscendC::GlobalTensor<T> destination,
         uint32_t elements)
     {
-        AscendC::LocalTensor<T> local = queue_.AllocTensor<T>();
+        AscendC::LocalTensor<T> local = queue_.template AllocTensor<T>();
         const AscendC::DataCopyExtParams params{
             1, elements * static_cast<uint32_t>(sizeof(T)), 0, 0, 0};
         const AscendC::DataCopyPadExtParams<T> pad{false, 0, 0, 0};
         AscendC::DataCopyPad(local, source, params, pad);
         queue_.EnQue(local);
-        local = queue_.DeQue<T>();
-        AscendC::PipeBarrier<PIPE_ALL>();
+        local = queue_.template DeQue<T>();
+        if (!BIND_COPY) AscendC::PipeBarrier<PIPE_ALL>();
         AscendC::DataCopyPad(destination, local, params);
-        AscendC::PipeBarrier<PIPE_ALL>();
+        if (!BIND_COPY) AscendC::PipeBarrier<PIPE_ALL>();
         queue_.FreeTensor(local);
     }
 
@@ -176,7 +205,7 @@ private:
     AscendC::GlobalTensor<T> input_;
     AscendC::GlobalTensor<T> output_;
     AscendC::TPipe pipe_;
-    AscendC::TQue<AscendC::TPosition::VECIN, 1> queue_;
+    typename CopyQueueType<BIND_COPY>::Type queue_;
 };
 
 // Key 1 has no input-contiguous output suffix.  Its final output axis still
@@ -354,7 +383,7 @@ template <typename T>
 class KernelTransposeRunGroups {
 public:
     static constexpr uint32_t UB_ALIGN_BYTES = 32;
-    static constexpr uint32_t BUFFER_BYTES = 191U << 10;
+    static constexpr uint32_t BUFFER_BYTES = (CONFIG_DMA_PIPELINE ? 92U : 191U) << 10;
 
     __aicore__ inline void Init(
         GM_ADDR input,
@@ -366,7 +395,8 @@ public:
             reinterpret_cast<__gm__ T *>(input), tiling_.totalElements);
         output_.SetGlobalBuffer(
             reinterpret_cast<__gm__ T *>(output), tiling_.totalElements);
-        pipe_.InitBuffer(queue_, 1, BUFFER_BYTES);
+        bufferBytes_ = tiling_.copyBufferBytes != 0 ? tiling_.copyBufferBytes : BUFFER_BYTES;
+        pipe_.InitBuffer(queue_, CONFIG_DMA_PIPELINE ? 2 : 1, bufferBytes_);
     }
 
     __aicore__ inline void Process()
@@ -377,7 +407,7 @@ public:
         const uint64_t end = MinU64(
             start + tiling_.blockElements, tiling_.totalElements);
         const uint64_t runElements = tiling_.genericInnerRunElements;
-        const uint32_t maxElements = BUFFER_BYTES / sizeof(T);
+        const uint32_t maxElements = bufferBytes_ / sizeof(T);
 
         uint64_t suffixElements = 1;
         uint32_t suffixStart = tiling_.rank;
@@ -432,7 +462,7 @@ public:
                 outerExtent - outerCoordinate;
             const uint64_t localRowBytes = AlignUpU64(
                 runElements * sizeof(T), UB_ALIGN_BYTES);
-            const uint64_t rowsByUb = BUFFER_BYTES / localRowBytes;
+            const uint64_t rowsByUb = bufferBytes_ / localRowBytes;
             const uint32_t rows = static_cast<uint32_t>(MinU64(
                 fullRows, MinU64(rowsToBoundary, rowsByUb)));
             CopyRows(
@@ -493,9 +523,9 @@ private:
             local, input_[inputOffset], copyParams, padParams);
         queue_.EnQue(local);
         local = queue_.DeQue<T>();
-        AscendC::PipeBarrier<PIPE_ALL>();
+        if (!CONFIG_DMA_PIPELINE) AscendC::PipeBarrier<PIPE_ALL>();
         AscendC::DataCopyPad(output_[outputOffset], local, copyParams);
-        AscendC::PipeBarrier<PIPE_ALL>();
+        if (!CONFIG_DMA_PIPELINE) AscendC::PipeBarrier<PIPE_ALL>();
         queue_.FreeTensor(local);
     }
 
@@ -527,7 +557,7 @@ private:
                 1, rowBytes, 0, 0, 0};
             for (uint32_t row = 0; row < rows; ++row) {
                 AscendC::DataCopyPad(
-                    local[static_cast<uint64_t>(row) * runElements],
+                    local[static_cast<uint64_t>(row) * AlignUpU64(rowBytes, 32) / sizeof(T)],
                     input_[inputOffset +
                         static_cast<uint64_t>(row) * sourceRowStep],
                     oneRow,
@@ -536,7 +566,7 @@ private:
         }
         queue_.EnQue(local);
         local = queue_.DeQue<T>();
-        AscendC::PipeBarrier<PIPE_ALL>();
+        if (!CONFIG_DMA_PIPELINE) AscendC::PipeBarrier<PIPE_ALL>();
         // DataCopyPad stores every non-aligned input block in one 32-byte
         // pitched UB row.  Describe those same rows to MTE3 instead of
         // pretending the UB rectangle is byte-packed: MTE3 consumes each
@@ -550,7 +580,7 @@ private:
             0,
         };
         AscendC::DataCopyPad(output_[outputOffset], local, outputCopy);
-        AscendC::PipeBarrier<PIPE_ALL>();
+        if (!CONFIG_DMA_PIPELINE) AscendC::PipeBarrier<PIPE_ALL>();
         queue_.FreeTensor(local);
     }
 
@@ -558,10 +588,11 @@ private:
     AscendC::GlobalTensor<T> input_;
     AscendC::GlobalTensor<T> output_;
     AscendC::TPipe pipe_;
-    AscendC::TQue<AscendC::TPosition::VECIN, 1> queue_;
+    typename CopyQueueType<(CONFIG_DMA_PIPELINE != 0)>::Type queue_;
+    uint32_t bufferBytes_ = BUFFER_BYTES;
 };
 
-template <typename T>
+template <typename T, bool Rectangle = false>
 class KernelTransposeMatrix {
 public:
     static constexpr uint32_t UB_ALIGN_BYTES = 32;
@@ -570,7 +601,7 @@ public:
     // leaving 3 KiB below the 192 KiB AIV UB ceiling.  The former 47 KiB
     // slots left half of UB idle and doubled the number of low-axis tiles for
     // common 1024-row matrices.
-    static constexpr uint32_t MAX_TILE_BYTES = 94U << 10;
+    static constexpr uint32_t MAX_TILE_BYTES = (Rectangle ? 80U : 94U) << 10;
     static constexpr uint32_t MAX_HIGH_TILE = 1024;
 
     __aicore__ inline void Init(
@@ -590,6 +621,20 @@ public:
 
     __aicore__ inline void Process()
     {
+        if constexpr (Rectangle) {
+            ProcessRectangles();
+#if CONFIG_KEY4_SLAB_PROBE
+            static_assert(CONFIG_KEY4_SLAB_PROBE == 1 && CONFIG_ROUTE_PROBE_MASK == 0,
+                "slab probe must be isolated from route repetition");
+            if (tiling_.rectangleSlabRows != 0) {
+                // Re-enter the existing slab traversal; it reconstructs all
+                // cursors and releases all local tensors on each execution.
+                ProcessRectangles();
+                ProcessRectangles();
+            }
+#endif
+            return;
+        }
         constexpr uint32_t dataBlockElements = UB_ALIGN_BYTES / sizeof(T);
         constexpr uint32_t rowUnit = sizeof(T) == 1 ? 32U : 16U;
         const uint32_t block = AscendC::GetBlockIdx();
@@ -665,6 +710,107 @@ public:
     }
 
 private:
+    __aicore__ inline void DecodeRectangleOuter(uint64_t outer)
+    {
+        inputBase_ = 0;
+        outputBase_ = 0;
+        uint64_t outputStride = tiling_.matrixRows;
+        for (int32_t axis = static_cast<int32_t>(tiling_.rank) - 2;
+             axis >= 0; --axis) {
+            if (axis != static_cast<int32_t>(tiling_.rectangleAxis)) {
+                const uint64_t coordinate = outer % tiling_.outputShape[axis];
+                outer /= tiling_.outputShape[axis];
+                inputBase_ += coordinate * tiling_.inputStrideForOutputAxis[axis];
+                outputBase_ += coordinate * outputStride;
+            }
+            outputStride *= tiling_.outputShape[axis];
+        }
+    }
+
+    __aicore__ inline void ProcessFlatRectangles()
+    {
+        constexpr uint32_t rowUnit = sizeof(T) == 1 ? 32U : 16U;
+        const uint64_t ownershipRows = UB_ALIGN_BYTES /
+            GcdU64(UB_ALIGN_BYTES, tiling_.matrixRows * sizeof(T));
+        const uint64_t flatRows = tiling_.totalElements / tiling_.matrixRows;
+        for (uint64_t task = AscendC::GetBlockIdx();
+             task < tiling_.matrixTaskCount; task += tiling_.matrixBlockDim) {
+            uint64_t flatRow = task * ownershipRows;
+            const uint64_t end = MinU64(flatRow + ownershipRows, flatRows);
+            while (flatRow < end) {
+                const uint64_t outer = flatRow / tiling_.matrixColumns;
+                const uint64_t lowStart = flatRow % tiling_.matrixColumns;
+                const uint32_t lowLength = static_cast<uint32_t>(MinU64(
+                    end - flatRow, tiling_.matrixColumns - lowStart));
+                DecodeRectangleOuter(outer);
+                for (uint64_t highStart = 0; highStart < tiling_.matrixRows;
+                     highStart += tiling_.rectangleHighTile) {
+                    const uint32_t highLength = static_cast<uint32_t>(MinU64(
+                        tiling_.rectangleHighTile, tiling_.matrixRows - highStart));
+                    TransposeTile(0, highStart, lowStart, highLength, lowLength,
+                        AlignUpU32(highLength, rowUnit));
+                }
+                flatRow += lowLength;
+            }
+        }
+    }
+
+    __aicore__ inline void ProcessRectangles()
+    {
+        if (tiling_.rectangleSlabRows != 0) {
+            ProcessSlabRectangles();
+            return;
+        }
+        if (tiling_.matrixRowCuts == 0) {
+            ProcessFlatRectangles();
+            return;
+        }
+        constexpr uint32_t rowUnit = sizeof(T) == 1 ? 32U : 16U;
+        const uint64_t parts = static_cast<uint64_t>(tiling_.matrixRowCuts) *
+            tiling_.matrixColumnCuts;
+        for (uint64_t task = AscendC::GetBlockIdx();
+             task < tiling_.matrixTaskCount; task += tiling_.matrixBlockDim) {
+            const uint64_t part = task % parts;
+            DecodeRectangleOuter(task / parts);
+            const uint64_t highStart = part / tiling_.matrixColumnCuts * tiling_.rectangleHighTile;
+            const uint64_t lowStart = part % tiling_.matrixColumnCuts * tiling_.rectangleLowTile;
+            const uint32_t highLength = static_cast<uint32_t>(MinU64(
+                tiling_.rectangleHighTile, tiling_.matrixRows - highStart));
+            const uint32_t lowLength = static_cast<uint32_t>(MinU64(
+                tiling_.rectangleLowTile, tiling_.matrixColumns - lowStart));
+            TransposeTile(0, highStart, lowStart, highLength, lowLength,
+                AlignUpU32(highLength, rowUnit));
+        }
+    }
+
+    __aicore__ inline void ProcessSlabRectangles()
+    {
+        constexpr uint32_t rowUnit = sizeof(T) == 1 ? 32U : 16U;
+        const uint64_t flatRows = tiling_.totalElements / tiling_.rectangleOutputRowStride;
+        for (uint64_t task = AscendC::GetBlockIdx(); task < tiling_.matrixTaskCount;
+             task += tiling_.matrixBlockDim) {
+            uint64_t flatRow = task * tiling_.rectangleSlabRows;
+            const uint64_t end = MinU64(flatRow + tiling_.rectangleSlabRows, flatRows);
+            while (flatRow < end) {
+                const uint64_t prefix = flatRow / tiling_.matrixColumns;
+                const uint64_t lowStart = flatRow % tiling_.matrixColumns;
+                const uint32_t lowLength = static_cast<uint32_t>(MinU64(
+                    tiling_.rectangleLowTile, MinU64(end - flatRow,
+                        tiling_.matrixColumns - lowStart)));
+                for (uint64_t middle = 0; middle < tiling_.rectangleMiddleElements; ++middle) {
+                    DecodeRectangleOuter(prefix * tiling_.rectangleMiddleElements + middle);
+                    for (uint64_t high = 0; high < tiling_.matrixRows; high += tiling_.rectangleHighTile) {
+                        const uint32_t length = static_cast<uint32_t>(MinU64(
+                            tiling_.rectangleHighTile, tiling_.matrixRows - high));
+                        TransposeTile<CONFIG_KEY4_SLAB_BATCHED_TAIL_STORE>(
+                            0, high, lowStart, length, lowLength, AlignUpU32(length, rowUnit));
+                    }
+                }
+                flatRow += lowLength;
+            }
+        }
+    }
+
     __aicore__ inline uint64_t MinU64(uint64_t lhs, uint64_t rhs) const
     {
         return lhs < rhs ? lhs : rhs;
@@ -699,8 +845,9 @@ private:
     {
         const uint64_t outputRowBytes =
             tiling_.matrixRows * static_cast<uint64_t>(sizeof(T));
-        const uint64_t ownershipRows =
-            UB_ALIGN_BYTES / GcdU64(UB_ALIGN_BYTES, outputRowBytes);
+        const uint64_t ownershipRows = tiling_.matrixFlatGroupRows != 0
+            ? tiling_.matrixFlatGroupRows
+            : UB_ALIGN_BYTES / GcdU64(UB_ALIGN_BYTES, outputRowBytes);
         const uint64_t flatOutputRows =
             tiling_.matrixBatches * tiling_.matrixColumns;
         for (uint64_t task = block;
@@ -729,6 +876,19 @@ private:
                         (roundHigh * dataBlockElements) *
                         dataBlockElements;
                     if (maxLow == 0) maxLow = dataBlockElements;
+                    // A coalesced owner may expose wider input rows than
+                    // the old minimum group. Derive the repeat-field bound
+                    // from the installed CANN API, without assuming 8 or 16
+                    // bits. One-repeat 5HD leaves the repeat strides at zero.
+                    if (roundHigh > rowUnit) {
+                        using RepeatStride = decltype(AscendC::TransDataTo5HDParams{}.srcRepStride);
+                        constexpr uint32_t strideLimit =
+                            std::numeric_limits<RepeatStride>::max();
+                        constexpr uint32_t strideScale = sizeof(T) == 4 ? 2U : 1U;
+                        const uint32_t strideLow = strideLimit / strideScale /
+                            dataBlockElements * dataBlockElements;
+                        maxLow = static_cast<uint32_t>(MinU64(maxLow, strideLow));
+                    }
                     for (uint64_t lowStart = columnStart;
                          lowStart < columnEnd;
                          lowStart += maxLow) {
@@ -749,6 +909,7 @@ private:
         }
     }
 
+    template <bool SlabTailStore = false>
     __aicore__ inline void TransposeTile(
         uint64_t batch,
         uint64_t highStart,
@@ -770,7 +931,7 @@ private:
         inputQueue_.FreeTensor(inputLocal);
         outputQueue_.EnQue(outputLocal);
         outputLocal = outputQueue_.DeQue<T>();
-        CopyOutput(
+        CopyOutput<SlabTailStore>(
             batch, highStart, lowStart, highLength, lowLength,
             roundHigh, outputLocal);
         outputQueue_.FreeTensor(outputLocal);
@@ -786,8 +947,10 @@ private:
     {
         AscendC::LocalTensor<T> local = inputQueue_.AllocTensor<T>();
         const uint32_t blockBytes = lowLength * sizeof(T);
+        const uint64_t inputRowStride = Rectangle
+            ? tiling_.rectangleInputRowStride : tiling_.matrixColumns;
         const uint64_t sourceGapBytes =
-            (tiling_.matrixColumns - lowLength) * sizeof(T);
+            (inputRowStride - lowLength) * sizeof(T);
         const AscendC::DataCopyPadExtParams<T> padParams{
             true,
             0,
@@ -795,8 +958,8 @@ private:
             static_cast<T>(0),
         };
         const uint64_t gmOffset =
-            batch * tiling_.matrixRows * tiling_.matrixColumns +
-            highStart * tiling_.matrixColumns + lowStart;
+            (Rectangle ? inputBase_ : batch * tiling_.matrixRows * tiling_.matrixColumns) +
+            highStart * inputRowStride + lowStart;
         if (sourceGapBytes <= 0xffffffffULL) {
             const AscendC::DataCopyExtParams copyParams{
                 static_cast<uint16_t>(highLength),
@@ -812,7 +975,7 @@ private:
                 AscendC::DataCopyPad(
                     local[row * roundLow],
                     input_[gmOffset +
-                        static_cast<uint64_t>(row) * tiling_.matrixColumns],
+                        static_cast<uint64_t>(row) * inputRowStride],
                     oneRow,
                     padParams);
             }
@@ -1002,6 +1165,7 @@ private:
         AscendC::Copy(dstList, dstBackup, 32, 1, copyParams);
     }
 
+    template <bool SlabTailStore = false>
     __aicore__ inline void CopyOutput(
         uint64_t batch,
         uint64_t highStart,
@@ -1013,15 +1177,30 @@ private:
     {
         constexpr uint32_t dataBlockElements = UB_ALIGN_BYTES / sizeof(T);
         const uint32_t blockBytes = highLength * sizeof(T);
+        // MTE3 consumes ceil(blockLen / 32) source blocks even when the
+        // logical GM row is shorter. srcStride is measured *after* that
+        // implicit source padding, not after highLength logical elements.
+        // Slab ownership includes the complete output pitch (all middle
+        // coordinates and high tiles); grouping the same logical writes does
+        // not transfer ownership of a shared GM block to another AIV.
+        // Only ProcessSlabRectangles opts in at compile time. Other rectangle
+        // paths and key2 have no new runtime gate or allocation.
+        constexpr bool batchedTail =
+            (CONFIG_KEY2_BATCHED_TAIL_STORE && !Rectangle) ||
+            (CONFIG_KEY4_SLAB_BATCHED_TAIL_STORE && Rectangle && SlabTailStore);
+        const uint32_t consumedElements = batchedTail
+            ? AlignUpU32(highLength, dataBlockElements) : highLength;
         const uint32_t sourceStrideBlocks =
-            (roundHigh - highLength) / dataBlockElements;
-        const bool sourceGapIsBlockAligned =
+            (roundHigh - consumedElements) / dataBlockElements;
+        const bool sourceGapIsBlockAligned = batchedTail ||
             (roundHigh - highLength) % dataBlockElements == 0;
+        const uint64_t outputRowStride = Rectangle
+            ? tiling_.rectangleOutputRowStride : tiling_.matrixRows;
         const uint64_t destinationGapBytes =
-            (tiling_.matrixRows - highLength) * sizeof(T);
+            (outputRowStride - highLength) * sizeof(T);
         const uint64_t gmOffset =
-            batch * tiling_.matrixRows * tiling_.matrixColumns +
-            lowStart * tiling_.matrixRows + highStart;
+            (Rectangle ? outputBase_ : batch * tiling_.matrixRows * tiling_.matrixColumns) +
+            lowStart * outputRowStride + highStart;
         if (sourceGapIsBlockAligned &&
             destinationGapBytes <= 0xffffffffULL) {
             const AscendC::DataCopyExtParams copyParams{
@@ -1037,7 +1216,7 @@ private:
             for (uint32_t row = 0; row < lowLength; ++row) {
                 AscendC::DataCopyPad(
                     output_[gmOffset +
-                        static_cast<uint64_t>(row) * tiling_.matrixRows],
+                        static_cast<uint64_t>(row) * outputRowStride],
                     local[row * roundHigh],
                     oneRow);
             }
@@ -1051,7 +1230,98 @@ private:
     AscendC::TQue<AscendC::TPosition::VECIN, 1> inputQueue_;
     AscendC::TQue<AscendC::TPosition::VECOUT, 1> outputQueue_;
     AscendC::TBuf<> addressBuffer_;
+    uint64_t inputBase_ = 0;
+    uint64_t outputBase_ = 0;
 };
+
+// Key 5 amortizes queue and DMA setup across contiguous small matrices.
+// Offsets are UB byte offsets; all output batch boundaries belong to one core
+// until the next 32B-aligned packed tile. This never materializes a GM workspace.
+#if CONFIG_PACKED_MATRICES
+template <typename T>
+class KernelTransposePackedMatrices {
+public:
+    __aicore__ inline void Init(GM_ADDR input, GM_ADDR output, const TransposeTiling &tiling)
+    {
+        tiling_ = tiling;
+        input_.SetGlobalBuffer(reinterpret_cast<__gm__ T *>(input), tiling_.totalElements);
+        output_.SetGlobalBuffer(reinterpret_cast<__gm__ T *>(output), tiling_.totalElements);
+        const uint32_t n = tiling_.packedTileElements;
+        pipe_.InitBuffer(inputQueue_, 1, n * sizeof(T));
+        pipe_.InitBuffer(outputQueue_, 1, n * sizeof(T));
+        pipe_.InitBuffer(offsetBuffer_, n * sizeof(int32_t));
+        if constexpr (sizeof(T) == 1) {
+            pipe_.InitBuffer(halfInput_, n * sizeof(half));
+            pipe_.InitBuffer(halfOutput_, n * sizeof(half));
+        }
+    }
+
+    __aicore__ inline void BuildOffsets()
+    {
+        constexpr uint32_t workBytes = sizeof(T) == 1 ? sizeof(half) : sizeof(T);
+        auto offsets = offsetBuffer_.Get<int32_t>();
+        const uint32_t matrix = static_cast<uint32_t>(tiling_.matrixRows * tiling_.matrixColumns);
+        const uint32_t pattern = tiling_.packedPatternElements;
+        for (uint32_t i = 0; i < pattern; ++i) {
+            const uint32_t j = i % matrix;
+            const uint32_t source = i / matrix * matrix +
+                j % tiling_.matrixRows * tiling_.matrixColumns + j / tiling_.matrixRows;
+            offsets.SetValue(i, static_cast<int32_t>(source * workBytes));
+        }
+        AscendC::PipeBarrier<PIPE_ALL>(); // Scalar SetValue -> Vector Adds/Gather
+        for (uint32_t filled = pattern; filled < tiling_.packedTileElements;) {
+            const uint32_t count = Min(filled, tiling_.packedTileElements - filled);
+            AscendC::Adds(offsets[filled], offsets, static_cast<int32_t>(filled * workBytes), count);
+            AscendC::PipeBarrier<PIPE_V>(); // next doubling reads the new prefix
+            filled += count;
+        }
+    }
+
+    __aicore__ inline void Process()
+    {
+        BuildOffsets();
+        for (uint64_t task = AscendC::GetBlockIdx(); task < tiling_.matrixTaskCount;
+             task += tiling_.matrixBlockDim) {
+            const uint64_t start = task * tiling_.packedTileElements;
+            const uint32_t length = static_cast<uint32_t>(Min(
+                tiling_.packedTileElements, tiling_.totalElements - start));
+            auto source = inputQueue_.AllocTensor<T>();
+            const AscendC::DataCopyExtParams params{1, length * static_cast<uint32_t>(sizeof(T)), 0, 0, 0};
+            const AscendC::DataCopyPadExtParams<T> pad{false, 0, 0, 0};
+            AscendC::DataCopyPad(source, input_[start], params, pad);
+            inputQueue_.EnQue(source);
+            source = inputQueue_.DeQue<T>();
+            auto destination = outputQueue_.AllocTensor<T>();
+            auto offsets = offsetBuffer_.Get<uint32_t>();
+            if constexpr (sizeof(T) == 1) {
+                auto expanded = halfInput_.Get<half>();
+                auto reordered = halfOutput_.Get<half>();
+                AscendC::Cast(expanded, source, AscendC::RoundMode::CAST_NONE, length);
+                AscendC::PipeBarrier<PIPE_V>();
+                AscendC::Gather(reordered, expanded, offsets, 0U, length);
+                AscendC::PipeBarrier<PIPE_V>();
+                AscendC::Cast(destination, reordered, AscendC::RoundMode::CAST_RINT, length);
+            } else {
+                AscendC::Gather(destination, source, offsets, 0U, length);
+            }
+            inputQueue_.FreeTensor(source);
+            outputQueue_.EnQue(destination);
+            destination = outputQueue_.DeQue<T>();
+            AscendC::DataCopyPad(output_[start], destination, params);
+            outputQueue_.FreeTensor(destination);
+        }
+    }
+
+private:
+    __aicore__ inline uint64_t Min(uint64_t a, uint64_t b) const { return a < b ? a : b; }
+    TransposeTiling tiling_{};
+    AscendC::TPipe pipe_;
+    AscendC::GlobalTensor<T> input_, output_;
+    AscendC::TQue<AscendC::TPosition::VECIN, 1> inputQueue_;
+    AscendC::TQue<AscendC::TPosition::VECOUT, 1> outputQueue_;
+    AscendC::TBuf<> offsetBuffer_, halfInput_, halfOutput_;
+};
+#endif
 
 }  // namespace device
 
@@ -1064,7 +1334,18 @@ extern "C" __global__ __aicore__ void transpose(
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
     REGISTER_TILING_DEFAULT(TransposeTiling);
     GET_TILING_DATA(tilingData, tiling);
-    if (TILING_KEY_IS(2)) {
+#if CONFIG_PACKED_MATRICES
+    if (TILING_KEY_IS(5)) {
+        device::KernelTransposePackedMatrices<DTYPE_INPUT> op;
+        op.Init(input, output, tilingData);
+        for (uint32_t repeat = 0; repeat < device::RouteRepeats<5>(); ++repeat) op.Process();
+    } else
+#endif
+    if (TILING_KEY_IS(4)) {
+        device::KernelTransposeMatrix<DTYPE_INPUT, true> op;
+        op.Init(input, output, tilingData);
+        for (uint32_t repeat = 0; repeat < device::RouteRepeats<4>(); ++repeat) op.Process();
+    } else if (TILING_KEY_IS(2)) {
         device::KernelTransposeMatrix<DTYPE_INPUT> op;
         op.Init(input, output, tilingData);
         for (uint32_t repeat = 0;
@@ -1099,7 +1380,7 @@ extern "C" __global__ __aicore__ void transpose(
             op.Process();
         }
     } else {
-        device::KernelTranspose<DTYPE_INPUT> op;
+        device::KernelTranspose<DTYPE_INPUT, true> op;
         op.Init(input, output, tilingData);
         if (TILING_KEY_IS(0)) {
             for (uint32_t repeat = 0;

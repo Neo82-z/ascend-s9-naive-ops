@@ -69,7 +69,7 @@ else
 fi
 
 cmake \
-  --preset 910b-release \
+  --preset 910b-validated \
   -B "${build_dir}" \
   -DASCEND_S9_OPERATOR="${operator_name}" \
   -DASCEND_S9_SQUARE_SUM_V1_KEY2_ROUTE_PROBE="${ASCEND_S9_SQUARE_SUM_V1_KEY2_ROUTE_PROBE:-OFF}" \

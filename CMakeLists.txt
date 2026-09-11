@@ -2,6 +2,25 @@ cmake_minimum_required(VERSION 3.19)
 
 project(ascend_s9_naive_ops LANGUAGES C CXX)
 
+option(ASCEND_S9_TRANSPOSE_KEY4_SLAB_PROBE
+  "Diagnostic only: repeat key4 slab executor three times" OFF)
+option(ASCEND_S9_TRANSPOSE_KEY4_SLAB_BATCHED_TAIL_STORE
+  "Batch key4 slab output tails with the implicit 32B UB source pitch" OFF)
+option(ASCEND_S9_TRANSPOSE_RECTANGLE
+  "Lower eligible generic permutations to strided two-axis rectangles" OFF)
+option(ASCEND_S9_TRANSPOSE_COMPACT_AXES
+  "Remove singleton axes before classifying physical transpose layouts" OFF)
+option(ASCEND_S9_TRANSPOSE_GENERAL_RECTANGLES
+  "Cover unaligned generic permutations with complete output slabs" OFF)
+option(ASCEND_S9_TRANSPOSE_PACKED_MATRICES
+  "Transpose multiple small matrices per contiguous GM batch" OFF)
+option(ASCEND_S9_TRANSPOSE_KEY2_COALESCE_OUTPUT_GROUPS
+  "Coalesce safe output row groups for matrices with shared boundary blocks" OFF)
+option(ASCEND_S9_TRANSPOSE_KEY2_BATCHED_TAIL_STORE
+  "Batch matrix output tails using the implicit 32B DataCopyPad source pitch" OFF)
+option(ASCEND_S9_TRANSPOSE_DMA_PIPELINE
+  "Use bound two-slot queues on transpose copy-only paths" OFF)
+
 option(ASCEND_S9_GREATER_KEY10_PACKED_OWNER
   "Integrated packed input/output ownership, 4096 compute and seed template expansion" OFF)
 if(ASCEND_S9_GREATER_KEY10_PACKED_OWNER)
@@ -323,6 +342,17 @@ if(ASCEND_S9_SQUARE_SUM_V1_KEY2_ROUTE_PROBE AND
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AscendS9Operators.cmake")
+if(ASCEND_S9_TRANSPOSE_KEY4_SLAB_BATCHED_TAIL_STORE AND
+   (NOT ASCEND_S9_TRANSPOSE_GENERAL_RECTANGLES OR
+    ASCEND_S9_TRANSPOSE_KEY4_SLAB_PROBE OR
+    NOT ASCEND_S9_TRANSPOSE_ROUTE_PROBE_MASK STREQUAL "0"))
+  message(FATAL_ERROR "Slab tail optimization requires GENERAL_RECTANGLES and all transpose probes OFF")
+endif()
+if(ASCEND_S9_TRANSPOSE_KEY4_SLAB_PROBE AND
+   (NOT ASCEND_S9_TRANSPOSE_ROUTE_PROBE_MASK STREQUAL "0" OR
+    NOT ASCEND_S9_TRANSPOSE_GENERAL_RECTANGLES))
+  message(FATAL_ERROR "Slab probe requires GENERAL_RECTANGLES and route probe mask zero")
+endif()
 ascend_s9_resolve_operator("${ASCEND_S9_OPERATOR}" ASCEND_S9_OPERATOR_DIR)
 
 if(ASCEND_S9_OPERATOR STREQUAL "greater")

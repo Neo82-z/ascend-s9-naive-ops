@@ -1,0 +1,128 @@
+{
+  "operator": "transpose",
+  "golden_zip_sha256": "7439500d021f9903deeba609ee5950209102bfad321e7f2daf2970908c26e86f",
+  "golden_build_reference": "670de4b",
+  "common_flags": {
+    "ASCEND_S9_TRANSPOSE_GENERAL_RECTANGLES": "ON",
+    "ASCEND_S9_TRANSPOSE_KEY2_BATCHED_TAIL_STORE": "ON",
+    "ASCEND_S9_TRANSPOSE_KEY2_COALESCE_OUTPUT_GROUPS": "ON",
+    "ASCEND_S9_TRANSPOSE_KEY4_SLAB_PROBE": "OFF",
+    "ASCEND_S9_TRANSPOSE_RECTANGLE": "OFF",
+    "ASCEND_S9_TRANSPOSE_COMPACT_AXES": "OFF",
+    "ASCEND_S9_TRANSPOSE_DMA_PIPELINE": "OFF",
+    "ASCEND_S9_TRANSPOSE_PACKED_MATRICES": "OFF",
+    "ASCEND_S9_TRANSPOSE_ROUTE_PROBE_MASK": "0",
+    "ASCEND_S9_SAVE_KERNEL_TEMPS": "OFF"
+  },
+  "main_variants": [
+    "off",
+    "group-off",
+    "slab"
+  ],
+  "variants": {
+    "off": {
+      "flags": {},
+      "question": "Same-commit current production configuration",
+      "allowed_object_changes": [],
+      "controls": [
+        "groups",
+        "aligned",
+        "slab",
+        "rectangle"
+      ]
+    },
+    "group-off": {
+      "flags": {
+        "ASCEND_S9_TRANSPOSE_KEY2_COALESCE_OUTPUT_GROUPS": "OFF"
+      },
+      "question": "Contribution of grouped output ownership, tail store still ON",
+      "allowed_object_changes": [],
+      "controls": [
+        "groups",
+        "aligned"
+      ]
+    },
+    "slab": {
+      "flags": {
+        "ASCEND_S9_TRANSPOSE_KEY4_SLAB_PROBE": "ON"
+      },
+      "question": "key4 rectangleSlabRows >0?",
+      "allowed_object_changes": [
+        "float16",
+        "float32",
+        "int32",
+        "int8"
+      ],
+      "controls": [
+        "slab",
+        "rectangle"
+      ]
+    }
+  },
+  "cases": {
+    "groups": {
+      "dtype": "float16",
+      "shape": [
+        2,
+        257,
+        131071
+      ],
+      "dims": [
+        0,
+        2,
+        1
+      ],
+      "expected_key": 2,
+      "expected_effect": [
+        "group-off"
+      ]
+    },
+    "aligned": {
+      "dtype": "float16",
+      "shape": [
+        4096,
+        8192
+      ],
+      "dims": [
+        1,
+        0
+      ],
+      "expected_key": 2,
+      "expected_effect": []
+    },
+    "slab": {
+      "dtype": "float16",
+      "shape": [
+        65,
+        257,
+        128
+      ],
+      "dims": [
+        2,
+        1,
+        0
+      ],
+      "expected_key": 4,
+      "expected_slab": true,
+      "expected_hits": [
+        "slab"
+      ]
+    },
+    "rectangle": {
+      "dtype": "float16",
+      "shape": [
+        64,
+        257,
+        128
+      ],
+      "dims": [
+        2,
+        1,
+        0
+      ],
+      "expected_key": 4,
+      "expected_slab": false,
+      "expected_hits": []
+    }
+  }
+}

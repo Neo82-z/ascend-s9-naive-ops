@@ -6,13 +6,21 @@
 
 - CANN Community Edition 8.5.0
 - Ascend 910B / `ascend910b`
-- 已进入实现的算子：`Greater`、`SquareSumV1`
+- 已实现的算子：`Greater`、`Transpose`、`IndexAdd`、`Concat`、`SquareSumV1`
 - 提交形态：匹配同一 Git commit 的 `op_host`、`op_kernel` 与 `custom_*.run`
+
+当前主分支采用 Greater OWNER、Transpose general rectangles / key2 groups、
+IndexAdd BF16 逐更新向量化；Concat 和 SquareSumV1 保留此前已合入的版本。
+详见 [主分支整合与分支归档](docs/validated-main-integration-20260911.md) 和
+[Greater 完整复盘](operators/greater/notes/2026-09-11-greater-optimization-retrospective.md)。
 
 ## 目录
 
 ```text
 operators/greater/        Greater 的 host、kernel、测试与结果
+operators/transpose/      Transpose 的矩形、分组与尾部搬运
+operators/index_add/      IndexAdd 的物理快路径与 BF16 更新
+operators/concat/         Concat 的连续输入分组与搬运
 operators/square_sum_v1/  SquareSumV1 的 Host tiling、三类 reduction 路径与模型测试
 cmake/                    稳定的工程级 CMake 辅助逻辑
 scripts/                  环境检查、构建、benchmark、提交暂存
@@ -21,7 +29,7 @@ third_party/official-s9/  官方 starter 的下载说明；不提交下载物
 .agents/skills/           仓库级 Codex 工作流
 ```
 
-`Greater` 的工程槽位已经建立。第一版 kernel 由仓库作者亲手完成，agent 默认负责讲解、review、测试与后续优化。在源码存在之前，device preset 会明确失败；不会把未经 910B 验证的占位实现伪装成可用算子。
+各算子均保留通用回退。实验开关与诊断探针默认关闭，已验证的发布组合由独立 preset 明确开启。
 
 ## 本机检查
 
@@ -46,6 +54,13 @@ export ASCEND_CANN_PACKAGE_PATH=/usr/local/Ascend/ascend-toolkit/latest
 ```
 
 构建入口使用 CANN 8.5.0 官方工程化 CMake API。`CMakePresets.json` 只保存可共享配置；个人路径放环境变量或不提交的 `CMakeUserPresets.json`。
+
+`scripts/build.sh` 使用 `910b-validated` preset，避免代码已合入但遗漏生产开关。
+历史 `910b-release` preset 仍供显式实验配方使用。Transpose 的额外 slab 尾写回
+保留为 `910b-transpose-slab-candidate`，已有 B4 收益、尚无 OJ 收益结论。
+当前源码整合没有重建 RUN；已有成绩仍以冻结原 ZIP 为准。旧
+`package-greater-submission.sh` 不表达 OWNER 完整配方，不作为当前 OWNER 打包入口；
+OWNER 复现实验及封装使用 `packed-owner-round.json` 与对应构建、验证、打包脚本，见整合文档。
 
 需要固定个人路径时，可以复制 `CMakeUserPresets.json.example` 为 `CMakeUserPresets.json` 后修改。
 

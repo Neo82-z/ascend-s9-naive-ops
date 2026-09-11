@@ -6,6 +6,28 @@
 #include "register/op_def_registry.h"
 #include "tiling/platform/platform_ascendc.h"
 #include "transpose_tiling.h"
+#include "transpose_compact_plan.h"
+
+#ifndef CONFIG_COMPACT_AXES
+#define CONFIG_COMPACT_AXES 0
+#endif
+
+#ifndef CONFIG_RECTANGLE
+#define CONFIG_RECTANGLE 0
+#endif
+#ifndef CONFIG_GENERAL_RECTANGLES
+#define CONFIG_GENERAL_RECTANGLES 0
+#endif
+#ifndef CONFIG_PACKED_MATRICES
+#define CONFIG_PACKED_MATRICES 0
+#endif
+#ifndef CONFIG_DMA_PIPELINE
+#define CONFIG_DMA_PIPELINE 0
+#endif
+
+#ifndef CONFIG_KEY2_COALESCE_OUTPUT_GROUPS
+#define CONFIG_KEY2_COALESCE_OUTPUT_GROUPS 0
+#endif
 
 namespace {
 
@@ -76,14 +98,13 @@ bool BuildTiling(
     bool &identity,
     bool &groupedSwap)
 {
-    const uint32_t rank = static_cast<uint32_t>(input.GetDimNum());
+    uint32_t rank = static_cast<uint32_t>(input.GetDimNum());
     if (rank > TRANSPOSE_MAX_RANK) return false;
     std::vector<uint32_t> permutation;
     if (!NormalizePermutation(attrs, rank, permutation)) return false;
     uint64_t inputShape[TRANSPOSE_MAX_RANK]{};
     uint64_t inputStride[TRANSPOSE_MAX_RANK]{};
     tiling = TransposeTiling{};
-    tiling.rank = rank;
     tiling.totalElements = 1;
     identity = true;
     groupedSwap = false;
@@ -92,8 +113,13 @@ bool BuildTiling(
         if (extent < 0) return false;
         inputShape[i] = static_cast<uint64_t>(extent);
         if (!CheckedMultiply(tiling.totalElements, inputShape[i], tiling.totalElements)) return false;
-        identity = identity && permutation[i] == i;
     }
+    if (CONFIG_COMPACT_AXES) {
+        rank = transpose_plan::CompactAxes(inputShape, permutation.data(), rank);
+        permutation.resize(rank);
+    }
+    tiling.rank = rank;
+    for (uint32_t i = 0; i < rank; ++i) identity = identity && permutation[i] == i;
     uint64_t stride = 1;
     for (int32_t i = static_cast<int32_t>(rank) - 1; i >= 0; --i) {
         inputStride[i] = stride;
@@ -245,6 +271,115 @@ void ConfigureMatrixCuts(
         std::min<uint64_t>(cores, tiling.matrixTaskCount));
 }
 
+bool ConfigureRectangle(uint32_t cores, uint32_t typeBytes,
+    uint64_t ubBytes, TransposeTiling &tiling)
+{
+    if (!(CONFIG_RECTANGLE || CONFIG_GENERAL_RECTANGLES) || tiling.rank < 3 || tiling.totalElements == 0 ||
+        tiling.genericInnerRunElements != 1) return false;
+    const uint32_t last = tiling.rank - 1;
+    const uint64_t rows = tiling.outputShape[last];
+    const bool alignedRows = rows * typeBytes % 32 == 0;
+    uint32_t axis = 0;
+    while (axis < last && tiling.inputStrideForOutputAxis[axis] != 1) ++axis;
+    if (axis == last || tiling.outputShape[axis] * typeBytes < 32) return false;
+    // If the two rectangle axes are adjacent in output, consecutive rows
+    // are a flat contiguous sequence across every outer-coordinate boundary.
+    // Assign whole groups of that sequence to one core, including any shared
+    // 32B tail block. Other unaligned axis placements retain key1.
+    if (!CONFIG_GENERAL_RECTANGLES && !alignedRows && axis != last - 1) return false;
+    if (ubBytes < 184U * 1024U) return false;
+    const uint32_t rowUnit = typeBytes == 1 ? 32 : 16;
+    const uint32_t highTile = static_cast<uint32_t>(std::min<uint64_t>(rows, 256));
+    const uint32_t roundHigh = static_cast<uint32_t>(AlignUp(highTile, rowUnit));
+    const uint32_t blockElements = 32 / typeBytes;
+    // The new route uses 2 * 80KiB tensor slots plus a 1KiB address table,
+    // safely below the 184KiB TPipe limit including all dtype padding.
+    const uint32_t lowCapacity = (80U * 1024U / typeBytes) /
+        (roundHigh * blockElements) * blockElements;
+    if (lowCapacity == 0) return false;
+    const uint32_t lowTile = static_cast<uint32_t>(std::min<uint64_t>(
+        lowCapacity, AlignUp(tiling.outputShape[axis], blockElements)));
+    uint64_t outputStride = rows;
+    for (uint32_t i = last - 1; i > axis; --i) {
+        if (!CheckedMultiply(outputStride, tiling.outputShape[i], outputStride)) return false;
+    }
+    tiling.rectangleAxis = axis;
+    tiling.rectangleHighTile = highTile;
+    tiling.rectangleLowTile = lowTile;
+    tiling.rectangleInputRowStride = tiling.inputStrideForOutputAxis[last];
+    tiling.rectangleOutputRowStride = outputStride;
+    tiling.matrixRows = rows;
+    tiling.matrixColumns = tiling.outputShape[axis];
+    tiling.matrixBatches = tiling.totalElements / rows / tiling.matrixColumns;
+    tiling.matrixRowCuts = static_cast<uint32_t>(CeilDiv(rows, highTile));
+    tiling.matrixColumnCuts = static_cast<uint32_t>(CeilDiv(tiling.matrixColumns, lowTile));
+    if (CONFIG_GENERAL_RECTANGLES && !alignedRows) {
+        // Output is [prefix, low, middle, high]. A complete middle*high
+        // slab is contiguous even when low and high are not adjacent axes.
+        // Aligned groups of those slabs have disjoint physical GM blocks.
+        const uint64_t ownershipRows = 32 / Gcd(32, outputStride * typeBytes);
+        const uint64_t flatRows = tiling.totalElements / outputStride;
+        const uint64_t desiredRows = AlignUp(CeilDiv(flatRows, cores), ownershipRows);
+        const uint64_t capacityRows = std::max<uint64_t>(ownershipRows,
+            lowTile / ownershipRows * ownershipRows);
+        tiling.rectangleSlabRows = std::min(desiredRows, capacityRows);
+        tiling.rectangleMiddleElements = outputStride / rows;
+        tiling.matrixRowCuts = 0;
+        tiling.matrixTaskCount = CeilDiv(flatRows, tiling.rectangleSlabRows);
+    } else if (alignedRows) {
+        tiling.matrixTaskCount = tiling.matrixBatches * tiling.matrixRowCuts * tiling.matrixColumnCuts;
+    } else {
+        const uint64_t ownershipRows = 32 / Gcd(32, rows * typeBytes);
+        tiling.matrixRowCuts = 0;  // whole, possibly unaligned output rows
+        tiling.matrixTaskCount = CeilDiv(tiling.totalElements / rows, ownershipRows);
+    }
+    tiling.matrixBlockDim = static_cast<uint32_t>(std::min<uint64_t>(cores, tiling.matrixTaskCount));
+    return true;
+}
+
+uint64_t CoalescedMatrixOutputRows(
+    uint64_t rows, uint64_t flatRows, uint32_t typeBytes, uint32_t cores)
+{
+    if (rows == 0 || flatRows == 0 || typeBytes == 0) return 0;
+    const uint64_t ownershipRows = 32U / Gcd(32U, rows * typeBytes);
+    if (!CONFIG_KEY2_COALESCE_OUTPUT_GROUPS) return ownershipRows;
+    const uint64_t rowUnit = typeBytes == 1 ? 32U : 16U;
+    const uint64_t roundHigh = AlignUp(std::min<uint64_t>(rows, 1024U), rowUnit);
+    const uint64_t blockElements = 32U / typeBytes;
+    const uint64_t lowCapacity = (94U * 1024U / typeBytes) /
+        (roundHigh * blockElements) * blockElements;
+    // Use only complete physical ownership groups. Four tasks per AIV keep
+    // small batches balanced; larger groups fill previously idle UB capacity.
+    const uint64_t capacityRows = lowCapacity / ownershipRows * ownershipRows;
+    const uint64_t fairRows = AlignUp(CeilDiv(flatRows,
+        static_cast<uint64_t>(std::max<uint32_t>(cores, 1U)) * 4U), ownershipRows);
+    return std::max<uint64_t>(ownershipRows, std::min(capacityRows, fairRows));
+}
+
+bool ConfigurePackedMatrices(uint32_t cores, uint32_t typeBytes,
+    uint64_t ubBytes, TransposeTiling &tiling)
+{
+    if (!CONFIG_PACKED_MATRICES || !tiling.totalElements) return false;
+    const uint64_t elements = tiling.matrixRows * tiling.matrixColumns;
+    if (!elements || elements > 1024 || tiling.matrixBatches < 8 || ubBytes <= 8192) return false;
+    const uint64_t batchGroup = 32 / Gcd(32, elements * typeBytes);
+    // Includes both queues, offsets and two half buffers for int8. Each
+    // group makes every allocation 32B aligned; reserve 8KiB for TPipe.
+    const uint32_t bytesPerElement = typeBytes == 1 ? 10 : 2 * typeBytes + 4;
+    const uint64_t capacity = (std::min<uint64_t>(ubBytes, 192U * 1024U) - 8192) /
+        (elements * bytesPerElement) / batchGroup * batchGroup;
+    if (capacity < batchGroup) return false;
+    const uint64_t fair = AlignUp(CeilDiv(tiling.matrixBatches, cores), batchGroup);
+    const uint64_t batchCount = std::min(capacity, std::max(fair, batchGroup));
+    if (batchCount < 2) return false;
+    tiling.packedBatchCount = static_cast<uint32_t>(batchCount);
+    tiling.packedTileElements = static_cast<uint32_t>(batchCount * elements);
+    tiling.packedPatternElements = static_cast<uint32_t>(elements / Gcd(elements, 8) * 8);
+    tiling.matrixTaskCount = CeilDiv(tiling.matrixBatches, batchCount);
+    tiling.matrixBlockDim = static_cast<uint32_t>(std::min<uint64_t>(cores, tiling.matrixTaskCount));
+    return true;
+}
+
 }  // namespace
 
 namespace optiling {
@@ -267,6 +402,12 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     if (inputDesc == nullptr) return ge::GRAPH_FAILED;
     const uint32_t typeBytes = TypeSize(inputDesc->GetDataType());
     if (typeBytes == 0) return ge::GRAPH_FAILED;
+    uint64_t totalBytes = 0;
+    if (!CheckedMultiply(tiling.totalElements, typeBytes, totalBytes)) return ge::GRAPH_FAILED;
+    uint64_t ubBytes = 0;
+    platform.GetCoreMemSize(platform_ascendc::CoreMemType::UB, ubBytes);
+    const bool rectangle = !identity && !groupedSwap &&
+        ConfigureRectangle(cores, typeBytes, ubBytes, tiling);
     uint64_t matrixBatchBytes = 0;
     if (groupedSwap &&
         (!CheckedMultiply(
@@ -276,8 +417,11 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
     }
     const bool serializeMatrixBatches = groupedSwap &&
         tiling.matrixBatches > 1 && matrixBatchBytes % 32U != 0;
+    const bool packed = groupedSwap && ConfigurePackedMatrices(cores, typeBytes, ubBytes, tiling);
     uint32_t blockDim = 1;
-    if (groupedSwap && tiling.totalElements != 0) {
+    if (rectangle || packed) {
+        blockDim = tiling.matrixBlockDim;
+    } else if (groupedSwap && tiling.totalElements != 0) {
         ConfigureMatrixCuts(cores, typeBytes, tiling);
         if (serializeMatrixBatches) {
             // A matrix boundary can bisect one 32-byte output block. Flatten
@@ -286,9 +430,6 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
             // A sentinel rowCuts=0 selects that ownership mode on Device;
             // one task may cross a matrix boundary, but the same AIV writes
             // both sides of the shared physical block.
-            const uint64_t outputRowBytes = tiling.matrixRows * typeBytes;
-            const uint64_t ownershipRows =
-                32U / Gcd(32U, outputRowBytes);
             uint64_t flatOutputRows = 0;
             if (!CheckedMultiply(
                     tiling.matrixBatches,
@@ -298,8 +439,10 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
             }
             tiling.matrixRowCuts = 0;
             tiling.matrixColumnCuts = 1;
+            tiling.matrixFlatGroupRows = CoalescedMatrixOutputRows(
+                tiling.matrixRows, flatOutputRows, typeBytes, cores);
             tiling.matrixTaskCount = CeilDiv(
-                flatOutputRows, ownershipRows);
+                flatOutputRows, tiling.matrixFlatGroupRows);
             tiling.matrixBlockDim = static_cast<uint32_t>(
                 std::min<uint64_t>(cores, tiling.matrixTaskCount));
         }
@@ -311,13 +454,20 @@ static ge::graphStatus TilingFunc(gert::TilingContext *context)
         tiling.blockElements = AlignUp(
             CeilDiv(tiling.totalElements, blockDim), alignmentElements);
     }
-    *context->GetTilingData<TransposeTiling>() = tiling;
-    context->SetBlockDim(blockDim);
     const uint32_t tilingKey = identity
         ? 0U
-        : (groupedSwap
+        : (packed ? 5U : (rectangle ? 4U : (groupedSwap
             ? 2U
-            : (tiling.genericInnerRunElements > 1U ? 3U : 1U));
+            : (tiling.genericInnerRunElements > 1U ? 3U : 1U))));
+    if (CONFIG_DMA_PIPELINE && (tilingKey == 0 || tilingKey == 3)) {
+        if (ubBytes < 8192U + 64U) return ge::GRAPH_FAILED;
+        const uint32_t slot = static_cast<uint32_t>(std::min<uint64_t>(
+            92U * 1024U, (ubBytes - 8192U) / 2U / 32U * 32U));
+        tiling.copyBufferBytes = slot;
+        if (tilingKey == 0) tiling.tileElements = std::min(tiling.tileElements, slot / typeBytes);
+    }
+    *context->GetTilingData<TransposeTiling>() = tiling;
+    context->SetBlockDim(blockDim);
     context->SetTilingKey(tilingKey);
     context->GetWorkspaceSizes(1)[0] = 0;
     return ge::GRAPH_SUCCESS;

@@ -1,0 +1,1231 @@
+{
+  "date": "2026-09-11",
+  "purpose": "Recover archived experiment branches; not a production acceptance list",
+  "repositories": [
+    {
+      "name": "ascend-s9-greater-transport-lifecycle-20260911",
+      "refs": [
+        {
+          "ref": "refs/heads/codex/greater-key10-output-slots-20260911",
+          "oid": "650dd02d21014041376bfd524c2e2072e9f9e8dc",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-output-slots-20260911"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-scratch-bank-20260911",
+          "oid": "1f3acaae64a899ba239297378d7c609f1a2430bd",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-scratch-bank-20260911"
+        },
+        {
+          "ref": "refs/heads/codex/greater-transport-lifecycle-20260911",
+          "oid": "a8f8582e0c5c1dc592fc28a297607701c501da70",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-transport-lifecycle-20260911"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-transport-lifecycle-20260911",
+          "oid": "10d72a2d759b6574160e67315c5cf37ada355a42",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-transport-lifecycle-20260911"
+        }
+      ]
+    },
+    {
+      "name": "ascend-s9-naive-ops",
+      "refs": [
+        {
+          "ref": "refs/heads/codex/b1-physical-audit-record",
+          "oid": "092d07c6ed958dd9633fc893b23eb8c2becf2278",
+          "archive_ref": "refs/archive/20260911/heads/codex/b1-physical-audit-record"
+        },
+        {
+          "ref": "refs/heads/codex/b1-three-hour-article-audit-dev",
+          "oid": "7d548577f97cdd063e5f7cde254e829d1d22470d",
+          "archive_ref": "refs/archive/20260911/heads/codex/b1-three-hour-article-audit-dev"
+        },
+        {
+          "ref": "refs/heads/codex/b4-five-ops-package-20260909",
+          "oid": "54e38d03ad2b27abb0b90f1d14e9da68b7702b22",
+          "archive_ref": "refs/archive/20260911/heads/codex/b4-five-ops-package-20260909"
+        },
+        {
+          "ref": "refs/heads/codex/concat-dense-input-groups-20260904",
+          "oid": "53a7eed5fd4dde827c2cbecb3a4c84f7d38ec632",
+          "archive_ref": "refs/archive/20260911/heads/codex/concat-dense-input-groups-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/cross-outer-balanced-b1",
+          "oid": "89b5bb1844db347e26012aaed7da605f502c0a59",
+          "archive_ref": "refs/archive/20260911/heads/codex/cross-outer-balanced-b1"
+        },
+        {
+          "ref": "refs/heads/codex/distributed-gather-plan",
+          "oid": "fa285ca0ff4409f39e4191620246742383ea710c",
+          "archive_ref": "refs/archive/20260911/heads/codex/distributed-gather-plan"
+        },
+        {
+          "ref": "refs/heads/codex/four-ops-article-5798",
+          "oid": "757dc9525d689626a414132deb7e666f995d7924",
+          "archive_ref": "refs/archive/20260911/heads/codex/four-ops-article-5798"
+        },
+        {
+          "ref": "refs/heads/codex/four-ops-b4-physical-opt",
+          "oid": "b6f3b5ae247fccdc191fdd04c605135545d69ef1",
+          "archive_ref": "refs/archive/20260911/heads/codex/four-ops-b4-physical-opt"
+        },
+        {
+          "ref": "refs/heads/codex/four-ops-compact-plans-20260908",
+          "oid": "c707e41669c4a98d29e5cfa8351b29dedb253d43",
+          "archive_ref": "refs/archive/20260911/heads/codex/four-ops-compact-plans-20260908"
+        },
+        {
+          "ref": "refs/heads/codex/four-ops-oj",
+          "oid": "c1abba75d54bdc4db915f354d5f3d1cd96e10f1d",
+          "archive_ref": "refs/archive/20260911/heads/codex/four-ops-oj"
+        },
+        {
+          "ref": "refs/heads/codex/four-ops-oj-specialization",
+          "oid": "5871cf44f45c0b87e0162f6bfc7b939ecde10cb0",
+          "archive_ref": "refs/archive/20260911/heads/codex/four-ops-oj-specialization"
+        },
+        {
+          "ref": "refs/heads/codex/four-ops-physical-v2",
+          "oid": "1f377d7c3f5bcfbb98ecd0ec2663d6f6cc816de5",
+          "archive_ref": "refs/archive/20260911/heads/codex/four-ops-physical-v2"
+        },
+        {
+          "ref": "refs/heads/codex/greater-5h-20260905",
+          "oid": "b704c631100dc93c463ea92348894f08e724ebc9",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-5h-20260905"
+        },
+        {
+          "ref": "refs/heads/codex/greater-article-fr-l2",
+          "oid": "49f9e4aad899f266c87bdcdc80e398edc6af9666",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-article-fr-l2"
+        },
+        {
+          "ref": "refs/heads/codex/greater-b4-oj-transfer",
+          "oid": "c74ec7c972dfb9e3c0f2878a55a99e9a5c7ff5ad",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-b4-oj-transfer"
+        },
+        {
+          "ref": "refs/heads/codex/greater-bandwidth-atlas-20260830",
+          "oid": "f6272a75983857d3332f1460f5235112075c9f47",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-bandwidth-atlas-20260830"
+        },
+        {
+          "ref": "refs/heads/codex/greater-bf16-compact-flat",
+          "oid": "7557bdccaffb8a3f697d72769980624119950971",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-bf16-compact-flat"
+        },
+        {
+          "ref": "refs/heads/codex/greater-bf16-direct-gt-probe",
+          "oid": "e6f5b3e5eefd8d23b5545b712db7ef024be77d39",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-bf16-direct-gt-probe"
+        },
+        {
+          "ref": "refs/heads/codex/greater-bf16-inqueue-widen",
+          "oid": "3055b3300a975deead84bf331a4c17abe3d9702f",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-bf16-inqueue-widen"
+        },
+        {
+          "ref": "refs/heads/codex/greater-blocked-cartesian",
+          "oid": "3133b70c69e6c1dc388b60cec0d7be419a8645d5",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-blocked-cartesian"
+        },
+        {
+          "ref": "refs/heads/codex/greater-c220-register-predicate",
+          "oid": "a427e7007e7a83778f158e83dce5f8da4cf029dc",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-c220-register-predicate"
+        },
+        {
+          "ref": "refs/heads/codex/greater-case4-int8-compact-priority",
+          "oid": "b704c631100dc93c463ea92348894f08e724ebc9",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-case4-int8-compact-priority"
+        },
+        {
+          "ref": "refs/heads/codex/greater-case4-memory-role-b1",
+          "oid": "17b307f3c9b61921726314944da68c56ba0b66f2",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-case4-memory-role-b1"
+        },
+        {
+          "ref": "refs/heads/codex/greater-compact-period-pair-all",
+          "oid": "1df025a607fca34b3112ffdea0f1063300a7c46e",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-compact-period-pair-all"
+        },
+        {
+          "ref": "refs/heads/codex/greater-compact-select-one",
+          "oid": "52170f942b3840c49426f0226a4863951d97714a",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-compact-select-one"
+        },
+        {
+          "ref": "refs/heads/codex/greater-confirmed-geometry-20260909",
+          "oid": "cc47fcd7fa00ef66400a36cab038e4224f6c7ece",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-confirmed-geometry-20260909"
+        },
+        {
+          "ref": "refs/heads/codex/greater-cross-outer-balanced",
+          "oid": "f5f86add5e173751bdb331ce8659de2237d67bd1",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-cross-outer-balanced"
+        },
+        {
+          "ref": "refs/heads/codex/greater-cross-outer-device",
+          "oid": "e28a23e5aa7800664cbb70c6415ee1c334c69532",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-cross-outer-device"
+        },
+        {
+          "ref": "refs/heads/codex/greater-cross-outer-isolated",
+          "oid": "da622801c408c81968fcac8feb5f4d09ecd12169",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-cross-outer-isolated"
+        },
+        {
+          "ref": "refs/heads/codex/greater-current-zero-batch",
+          "oid": "51954b5d2c5b9fcd2f515a68cbdfa94a336ce354",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-current-zero-batch"
+        },
+        {
+          "ref": "refs/heads/codex/greater-e143-outer-reuse-package",
+          "oid": "ba6077565350e2b1fdda75068f0ef58b18019c24",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-e143-outer-reuse-package"
+        },
+        {
+          "ref": "refs/heads/codex/greater-fp32-l2-pipeline",
+          "oid": "98326829894076a0a8aec1618e32419e5cbcf2ac",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-fp32-l2-pipeline"
+        },
+        {
+          "ref": "refs/heads/codex/greater-fp32-output-l2-bypass",
+          "oid": "75b252d840170328dd4e07648034e18560b3ad5b",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-fp32-output-l2-bypass"
+        },
+        {
+          "ref": "refs/heads/codex/greater-gm-packed-small-expand-b1",
+          "oid": "38e56715b4e216b330716669fe04a11dca1809d8",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-gm-packed-small-expand-b1"
+        },
+        {
+          "ref": "refs/heads/codex/greater-int32-cmpmask-chain",
+          "oid": "fa3fff3a1a1e2a01e9eac7e871f8f8f908f2e2be",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-int32-cmpmask-chain"
+        },
+        {
+          "ref": "refs/heads/codex/greater-int32-direct-gt-probe",
+          "oid": "64037c1ac8648d0329b8a1ee7e1d1329df27be17",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-int32-direct-gt-probe"
+        },
+        {
+          "ref": "refs/heads/codex/greater-int8-compact-period",
+          "oid": "cc57544375e000dc8a7129446be9353526c8f2d3",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-int8-compact-period"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-200us",
+          "oid": "95ed094b3d7f5f9b055ab669c8fd423b47c0bb9c",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-200us"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-amplified-probes",
+          "oid": "2596b251614518956162b2f57110604e0732e2ef",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-amplified-probes"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-arch-ab",
+          "oid": "d11d1376fed5657eed5ace6b0a7caa505fb52c47",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-arch-ab"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-bank-phase-b4",
+          "oid": "69558f79c8d063edc62d72a6fc52dfb4dd1d853d",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-bank-phase-b4"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-compact-zero-20260909",
+          "oid": "c7716715a730fc2a1b28a1a59a0f2af1ed8eea1c",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-compact-zero-20260909"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-contiguous-b4",
+          "oid": "623255a2039a3ed6ff0cb2b70f4c948788b30eb6",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-contiguous-b4"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-cross-outer",
+          "oid": "6d7f2e8597e5fe8a899ba81a9f915f5931015331",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-cross-outer"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-cross-outer-b4",
+          "oid": "d586c615b8b9f296ca5493de281bb6a46ab193c5",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-cross-outer-b4"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-destructive-stream",
+          "oid": "a149aac5f0b781a61a3dfd39835c2b304df0f4c5",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-destructive-stream"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-expanded-envelope",
+          "oid": "05ee45758eec6ed4db26446fb20b04e42bcf20cc",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-expanded-envelope"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-full-chain-probes",
+          "oid": "05f51cfc5805e73cc68575c6bd1f8a33c7d59df1",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-full-chain-probes"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-full-period-probe",
+          "oid": "a4a082714d52f202a7b7a65ae29e3fb970803d91",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-full-period-probe"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-geometry-probes-20260910",
+          "oid": "e1f855890d3c623f7d7bd41a5f48f9b13dc95116",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-geometry-probes-20260910"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-host-invariants",
+          "oid": "6b8016f30b1d27eb416720565cef07fc0f50b816",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-host-invariants"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-isa-lab",
+          "oid": "75513bdb6c30288f067d4b44a0a9f626c6d43bbf",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-isa-lab"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-l2-audit",
+          "oid": "064a969ad88b0fc6edfe8b384390b129209cf6ef",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-l2-audit"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-l2-schedule-b1",
+          "oid": "bc0c666171bd412c23a0db782ba05b6e19cf742e",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-l2-schedule-b1"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-late-output-wait",
+          "oid": "2b7e8341eab807b6e65e5b005633163df73c6177",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-late-output-wait"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-leaf-interior-probes",
+          "oid": "cf832916b6610dced4dc4028a192af935c2c2b43",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-leaf-interior-probes"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-locality-auto-oj",
+          "oid": "ee85e475cfde7efe2e09707d7f87fe7fd312bb13",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-locality-auto-oj"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-locality-b4",
+          "oid": "70622e8605797469e3977d14623aef3673667124",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-locality-b4"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-locality-cache-b4",
+          "oid": "5b1d93c765246d81c22d67c67e319639cb7e3dea",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-locality-cache-b4"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-locality-capacity-b4",
+          "oid": "b1f618f9e914bbe888e4adde28cdddaba1f71bab",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-locality-capacity-b4"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-locality-exact-auto-b1",
+          "oid": "870020137ed5a610f7988b725737011532e8b2c8",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-locality-exact-auto-b1"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-locality-order-b1",
+          "oid": "fea95650824e18782e764e7a870bfc99c442eea0",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-locality-order-b1"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-mask-staging",
+          "oid": "386aa9307ac384d0caf8942a42ece3cbf7e7f699",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-mask-staging"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-multi-b4",
+          "oid": "71748875d69e967d393f4668c9b04763e751737c",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-multi-b4"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-official-audit",
+          "oid": "35f84b1e25f88c9dd149f9072ca7e48701008e56",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-official-audit"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-output-db",
+          "oid": "0c57660ba1290bc1eedd632afaafcff4c2e2e6fc",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-output-db"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-output-phase",
+          "oid": "e32494930b43af41a4fa4f6c616ddc56ed982264",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-output-phase"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-packed-owner-20260911",
+          "oid": "2cb096b7e5724745d7fa6a9a9b271199950a3630",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-packed-owner-20260911"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-packed-panel-20260910",
+          "oid": "928930e2070fe9000f774f47378a77c1ae1df7be",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-packed-panel-20260910"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-packed-superrow",
+          "oid": "b8be873540961e6dc6c40abcaad88c1301eb7627",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-packed-superrow"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-panel-owner",
+          "oid": "764aeb9f89232a8cfc831a3b60efaf2b0f7712f2",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-panel-owner"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-panel-pipeline",
+          "oid": "673bddf8add7147001a7fe9bf75c118a09f0b93e",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-panel-pipeline"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-panel-release",
+          "oid": "8f1093f0ea4dbb3427be038168b0b6fef3619a0d",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-panel-release"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-panel-zero",
+          "oid": "3492548086c149ec3a1924e7e19718da2a7267d7",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-panel-zero"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-period-carry",
+          "oid": "fefe525c7b80875532c2e5b67572254dc4aa8160",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-period-carry"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-period-panel",
+          "oid": "a783004493404fc3f716695e024783e03fd21273",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-period-panel"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-period-panel-b1",
+          "oid": "f285254362499e9060e291db021e1f5d17058360",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-period-panel-b1"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-raw-max",
+          "oid": "ade5724d8a997a614112be9b52521c7b32dddb2c",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-raw-max"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-reuse-major-b1",
+          "oid": "cda3f9c23a3e8a5c8e825579236d111514a08d79",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-reuse-major-b1"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-reused-group",
+          "oid": "3812c8b770077605d1382a2028ca655fe57313d0",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-reused-group"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-row-layout-probes-20260910",
+          "oid": "d2cfde023dd7f29d21d6a3557520daf345e46af8",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-row-layout-probes-20260910"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-static-reverse",
+          "oid": "c6b6babd312e4902a2ef6a78c132afd44ff85bdd",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-static-reverse"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-superrow-audit",
+          "oid": "2beb90b24a7cac27b32d44508eac92c424862e5d",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-superrow-audit"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-superrow-group2-count",
+          "oid": "bafe5b28fc069f15c1e0059367671b625f4d9bad",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-superrow-group2-count"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-superrow-serial-output",
+          "oid": "5e202a478e6f4bb13d7d47d26930e3f063982ce5",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-superrow-serial-output"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-synthetic-roofline",
+          "oid": "ea6f3b485c03ece0ce9274a5ad99530f4dadbb87",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-synthetic-roofline"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-tile-probe-b4-20260910",
+          "oid": "ed4e81e10415c60bd972625b6b185c60460a4ad2",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-tile-probe-b4-20260910"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-ub-epoch-input-normal",
+          "oid": "1c13c93231da96e944a7bf216365c39e030a9a30",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-ub-epoch-input-normal"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-ub-mask-epoch",
+          "oid": "5b34dd697e8a6897035689153fd7850b3e2eb204",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-ub-mask-epoch"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-ub-mask-epoch-model",
+          "oid": "c4b4eb6ea949b74e4942037c35e6eeba4d1bbadc",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-ub-mask-epoch-model"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-ub-mask-micro4",
+          "oid": "24ddbf80f77fbbfaa27261e9487ba3175684184b",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-ub-mask-micro4"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-ub-mask-pad-records",
+          "oid": "d52524b9d3019d3fd7808cc90325560200d21c7d",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-ub-mask-pad-records"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-wavefront-b1",
+          "oid": "2a386d722351337969c0f2c82f384517a029a27b",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-wavefront-b1"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-zero-alias-b4",
+          "oid": "a57272f698f0df5ea8390574cba30c657acce070",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-zero-alias-b4"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key10-zero-row-b4",
+          "oid": "4e74e5645ddf07342b6925d9e20be438f5bbb289",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key10-zero-row-b4"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key11-other-first",
+          "oid": "04875ed6a0f876add22196560d4cb98bcf65f401",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key11-other-first"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key21-candidate",
+          "oid": "9827e1f5ff6ce5eb9b7b2074c6da211271d98cc0",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key21-candidate"
+        },
+        {
+          "ref": "refs/heads/codex/greater-key22-bank-map",
+          "oid": "dd9a0351cdda19974d0b46e1098c7c0653e801a4",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-key22-bank-map"
+        },
+        {
+          "ref": "refs/heads/codex/greater-late-epilogue-20260830",
+          "oid": "54573085866a56368c561bdc9bdeccf8ec671cd6",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-late-epilogue-20260830"
+        },
+        {
+          "ref": "refs/heads/codex/greater-memory-role-next",
+          "oid": "7b542b22c7031074fee83e5a2d2b377dc5978857",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-memory-role-next"
+        },
+        {
+          "ref": "refs/heads/codex/greater-minimal-gather-index-20260830",
+          "oid": "75dd666e3cb5c8bc998dfad984723c895f703588",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-minimal-gather-index-20260830"
+        },
+        {
+          "ref": "refs/heads/codex/greater-narrow-cross-outer",
+          "oid": "fe2e5fd51dc1cb07264b2e388923843e09de0b34",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-narrow-cross-outer"
+        },
+        {
+          "ref": "refs/heads/codex/greater-narrow-cross-outer-boundary-audit",
+          "oid": "8b7afbfaedb808c4c835f45f85961e94acd1723c",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-narrow-cross-outer-boundary-audit"
+        },
+        {
+          "ref": "refs/heads/codex/greater-narrow-cross-outer-multiperiod",
+          "oid": "0b00224f6322ad4995f62edbbc593d410a185d44",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-narrow-cross-outer-multiperiod"
+        },
+        {
+          "ref": "refs/heads/codex/greater-narrow-cross-outer-underfilled-outer",
+          "oid": "4be56d6cbb249f6ec6afedf36d468fea60929ba0",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-narrow-cross-outer-underfilled-outer"
+        },
+        {
+          "ref": "refs/heads/codex/greater-narrow-whole-period-compute",
+          "oid": "0cc7330e6bcae3028aaf361a246fd1d3387a3469",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-narrow-whole-period-compute"
+        },
+        {
+          "ref": "refs/heads/codex/greater-native-ledger-parser",
+          "oid": "cff3fc0cfab9398308c60d50e77f49ac9dc20aa6",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-native-ledger-parser"
+        },
+        {
+          "ref": "refs/heads/codex/greater-native-ledger-runner",
+          "oid": "d18482f80b9d832198c794578921d10f2caad43b",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-native-ledger-runner"
+        },
+        {
+          "ref": "refs/heads/codex/greater-outer-reuse-independent",
+          "oid": "1964234f9e66c4810e57f123d1df394d931a5e12",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-outer-reuse-independent"
+        },
+        {
+          "ref": "refs/heads/codex/greater-packed-superrow-ledger",
+          "oid": "4c78f501cccbade446c64f3037e4363eb29b813a",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-packed-superrow-ledger"
+        },
+        {
+          "ref": "refs/heads/codex/greater-physical-planner",
+          "oid": "8b06149a4bf764750864af4ca998f331642bd931",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-physical-planner"
+        },
+        {
+          "ref": "refs/heads/codex/greater-physical-probes-20260909",
+          "oid": "3abdfa39d8ca8b497c12a16eca18e07ddb700979",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-physical-probes-20260909"
+        },
+        {
+          "ref": "refs/heads/codex/greater-resident-fixed-schedule",
+          "oid": "28e2c950eaf89eec663be38d15dac696a31d94a6",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-resident-fixed-schedule"
+        },
+        {
+          "ref": "refs/heads/codex/greater-resident-level0-alignment",
+          "oid": "f41c1a0978bdba7dbecf691900ce4ee1e4193c66",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-resident-level0-alignment"
+        },
+        {
+          "ref": "refs/heads/codex/greater-resident-materialized-cache-20260830",
+          "oid": "f8f75707b9613983704c2530d29a1c630de23d3f",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-resident-materialized-cache-20260830"
+        },
+        {
+          "ref": "refs/heads/codex/greater-resident-normal-vsel",
+          "oid": "052ca394f820f9d323742bce6c73808b0b578f8c",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-resident-normal-vsel"
+        },
+        {
+          "ref": "refs/heads/codex/greater-resident-period-group4",
+          "oid": "fcaf44c64851884f7dfe673ecaf376391b77b372",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-resident-period-group4"
+        },
+        {
+          "ref": "refs/heads/codex/greater-resident-physical-group8",
+          "oid": "b9edee5b2a320d73388efefaa9a1a2240f9ff9f2",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-resident-physical-group8"
+        },
+        {
+          "ref": "refs/heads/codex/greater-resident-precast",
+          "oid": "d5a05e620b6ac9151221df8aa7f414c0c417f0dc",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-resident-precast"
+        },
+        {
+          "ref": "refs/heads/codex/greater-resident-wide-compute",
+          "oid": "985b48893d33d279cd038637879c902cee1937a6",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-resident-wide-compute"
+        },
+        {
+          "ref": "refs/heads/codex/greater-reused-other-compact",
+          "oid": "e5c68f562a56a7b9f9849c14ee6ac82ce2f4f1b3",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-reused-other-compact"
+        },
+        {
+          "ref": "refs/heads/codex/greater-reused-padding-audit",
+          "oid": "c6f4437c17fc9da158fd16049375185d1dd94bf5",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-reused-padding-audit"
+        },
+        {
+          "ref": "refs/heads/codex/greater-row-pitched-oj",
+          "oid": "710c51388aeb21cb865a232929e1107da04a6854",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-row-pitched-oj"
+        },
+        {
+          "ref": "refs/heads/codex/greater-small-expand-b4-release",
+          "oid": "38e56715b4e216b330716669fe04a11dca1809d8",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-small-expand-b4-release"
+        },
+        {
+          "ref": "refs/heads/codex/greater-stream-geometry-20260909",
+          "oid": "07579cbe4ea5b9a61326834319e95a15a05dc8ed",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-stream-geometry-20260909"
+        },
+        {
+          "ref": "refs/heads/codex/greater-superrow-group2-b4-package",
+          "oid": "b1d21723dad0fea4bf16dae98979e34f99d6154b",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-superrow-group2-b4-package"
+        },
+        {
+          "ref": "refs/heads/codex/greater-superrow-short-controls",
+          "oid": "637b08208b535b7dea5368f0ab141cb42732a0f2",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-superrow-short-controls"
+        },
+        {
+          "ref": "refs/heads/codex/greater-superrow-wide-count",
+          "oid": "e870e11efcffccd1b1852d879d547d8517695fe9",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-superrow-wide-count"
+        },
+        {
+          "ref": "refs/heads/codex/greater-uint32-order-probe",
+          "oid": "560ae4a3c5394937ad47d1440e6f588bb341c24b",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-uint32-order-probe"
+        },
+        {
+          "ref": "refs/heads/codex/greater-window-phase40",
+          "oid": "43adf8c3e6290a5fb27a40e266ea7844af5b1ba4",
+          "archive_ref": "refs/archive/20260911/heads/codex/greater-window-phase40"
+        },
+        {
+          "ref": "refs/heads/codex/index-add-bf16-vector-stoploss-20260909",
+          "oid": "6b94d91cbd7d9946174213003485a58c4c0dfb35",
+          "archive_ref": "refs/archive/20260911/heads/codex/index-add-bf16-vector-stoploss-20260909"
+        },
+        {
+          "ref": "refs/heads/codex/index-add-inner-owned-20260903",
+          "oid": "592053e65d1ad36cc4d2a6fb14e5393b477f6bd5",
+          "archive_ref": "refs/archive/20260911/heads/codex/index-add-inner-owned-20260903"
+        },
+        {
+          "ref": "refs/heads/codex/index-add-inplace-output-20260903",
+          "oid": "99c0b32f9ad7caa3882fb49e8c8a5b24eef7cd3a",
+          "archive_ref": "refs/archive/20260911/heads/codex/index-add-inplace-output-20260903"
+        },
+        {
+          "ref": "refs/heads/codex/index-add-key3-vector-filter-32k-20260904",
+          "oid": "888edcbdd920d1b0176ddc29a40ab94cf7144158",
+          "archive_ref": "refs/archive/20260911/heads/codex/index-add-key3-vector-filter-32k-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/index-add-key4-gate-20260903",
+          "oid": "7eb4cb2fff51d0293567eb82370bdb12a307b4ff",
+          "archive_ref": "refs/archive/20260911/heads/codex/index-add-key4-gate-20260903"
+        },
+        {
+          "ref": "refs/heads/codex/index-add-key4-stride-fix",
+          "oid": "067869dba337dfa7613181282e42c1bff796fb0b",
+          "archive_ref": "refs/archive/20260911/heads/codex/index-add-key4-stride-fix"
+        },
+        {
+          "ref": "refs/heads/codex/index-add-key5-physical-gate-b1",
+          "oid": "489960c7769b1920fa59a88f4909df906a069767",
+          "archive_ref": "refs/archive/20260911/heads/codex/index-add-key5-physical-gate-b1"
+        },
+        {
+          "ref": "refs/heads/codex/index-add-packed-direct-20260904",
+          "oid": "195244e961e3dc7f7f06413300e61e0800cb8661",
+          "archive_ref": "refs/archive/20260911/heads/codex/index-add-packed-direct-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/index-add-packed-source-l2-20260904",
+          "oid": "e1ed49909f15a091d1e67bd6e34fb4b9091b205b",
+          "archive_ref": "refs/archive/20260911/heads/codex/index-add-packed-source-l2-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/index-add-packed-source-l2-phase512-20260904",
+          "oid": "9fd5ee8bda944d379392bf84f9c39e97a5126388",
+          "archive_ref": "refs/archive/20260911/heads/codex/index-add-packed-source-l2-phase512-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/index-add-physical-fastpaths-20260904",
+          "oid": "cbcff0d50fd196b4bd55cf554d6f22a41333b97a",
+          "archive_ref": "refs/archive/20260911/heads/codex/index-add-physical-fastpaths-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/index-add-resident-axis-20260904",
+          "oid": "5b27386c8ec6fc6c8ed073aaf3bda0350a929739",
+          "archive_ref": "refs/archive/20260911/heads/codex/index-add-resident-axis-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/index-add-resident-vector-filter-20260904",
+          "oid": "7d52bec706e447f35a9fedcac38427366dc0154b",
+          "archive_ref": "refs/archive/20260911/heads/codex/index-add-resident-vector-filter-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/index-add-source-batch-v2-20260903",
+          "oid": "e332a8c8dafefe713f6b5abd061c0b55a65b455c",
+          "archive_ref": "refs/archive/20260911/heads/codex/index-add-source-batch-v2-20260903"
+        },
+        {
+          "ref": "refs/heads/codex/index-add-source-l2-bypass-20260904",
+          "oid": "6a73e936abf6878741e5e57c73aecf975462585e",
+          "archive_ref": "refs/archive/20260911/heads/codex/index-add-source-l2-bypass-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/index-add-source-owned-atomic",
+          "oid": "9cc3ab345c5d4f7a5200d8b955b63e2832601d99",
+          "archive_ref": "refs/archive/20260911/heads/codex/index-add-source-owned-atomic"
+        },
+        {
+          "ref": "refs/heads/codex/index-add-vector-index-filter-20260904",
+          "oid": "ce4cfa1aeb279ff9503474f8f63a08069ddcce15",
+          "archive_ref": "refs/archive/20260911/heads/codex/index-add-vector-index-filter-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/int32-gather-u8-production",
+          "oid": "aaf4c88d455bad71cfa63f353d1e8c1f90c6afce",
+          "archive_ref": "refs/archive/20260911/heads/codex/int32-gather-u8-production"
+        },
+        {
+          "ref": "refs/heads/codex/integrate-validated-main-20260908",
+          "oid": "880f028d4259c10ec88cebbfc1d439042c77ccc8",
+          "archive_ref": "refs/archive/20260911/heads/codex/integrate-validated-main-20260908"
+        },
+        {
+          "ref": "refs/heads/codex/key10-b4-bandwidth-roofline",
+          "oid": "b760b8925fbbf5b5ebadeb2bf92f707a816e8acf",
+          "archive_ref": "refs/archive/20260911/heads/codex/key10-b4-bandwidth-roofline"
+        },
+        {
+          "ref": "refs/heads/codex/square-case5-core-sweep-b1",
+          "oid": "3ae880f93e3cdc7937666b17ca9b1683bf447b43",
+          "archive_ref": "refs/archive/20260911/heads/codex/square-case5-core-sweep-b1"
+        },
+        {
+          "ref": "refs/heads/codex/square-key1-flat-run",
+          "oid": "242b52ead22d04893e83329ace464c585028d0bf",
+          "archive_ref": "refs/archive/20260911/heads/codex/square-key1-flat-run"
+        },
+        {
+          "ref": "refs/heads/codex/square-split-reduction-20260908",
+          "oid": "cdb69c7363eb27e8a3f3c0106a067b674fd35b50",
+          "archive_ref": "refs/archive/20260911/heads/codex/square-split-reduction-20260908"
+        },
+        {
+          "ref": "refs/heads/codex/square-sum-v1-opt",
+          "oid": "323bc40a930effa51baa783e4d225e7c02341ebf",
+          "archive_ref": "refs/archive/20260911/heads/codex/square-sum-v1-opt"
+        },
+        {
+          "ref": "refs/heads/codex/transpose-5h-20260905",
+          "oid": "044aeb0fab3aaf642c1fcb69478a92038454a660",
+          "archive_ref": "refs/archive/20260911/heads/codex/transpose-5h-20260905"
+        },
+        {
+          "ref": "refs/heads/codex/transpose-b4-physical-stop-20260904",
+          "oid": "f505ff77de6f3d7415f137287f48d4f057953ae4",
+          "archive_ref": "refs/archive/20260911/heads/codex/transpose-b4-physical-stop-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/transpose-concat-transport-20260908",
+          "oid": "9277163960bfc48801643e4472dfacfa5269cb75",
+          "archive_ref": "refs/archive/20260911/heads/codex/transpose-concat-transport-20260908"
+        },
+        {
+          "ref": "refs/heads/codex/transpose-key1-direct-pitched-store-20260904",
+          "oid": "c6fce4ab7b41544d75bd4d024320b4fa91c12739",
+          "archive_ref": "refs/archive/20260911/heads/codex/transpose-key1-direct-pitched-store-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/transpose-key1-fp16-transpose-pack-20260904",
+          "oid": "4ae24949dc0364249e22aa981e5aa551db384294",
+          "archive_ref": "refs/archive/20260911/heads/codex/transpose-key1-fp16-transpose-pack-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/transpose-key1-input-l2-bypass-20260904",
+          "oid": "f5346c0012a0e74152adf934c72c71d5c3d8f3b2",
+          "archive_ref": "refs/archive/20260911/heads/codex/transpose-key1-input-l2-bypass-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/transpose-key2-address-cache-20260904",
+          "oid": "db1b6015a01f7712fbeec9eaeafada866b354a4e",
+          "archive_ref": "refs/archive/20260911/heads/codex/transpose-key2-address-cache-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/transpose-key2-balanced-cuts-20260904",
+          "oid": "2b32da5b685c4a6fb46253012ab0964b4ae69321",
+          "archive_ref": "refs/archive/20260911/heads/codex/transpose-key2-balanced-cuts-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/transpose-key2-balanced-tile-20260904",
+          "oid": "7f5c23cec7a6f3ed1358ba90632724e8661acacc",
+          "archive_ref": "refs/archive/20260911/heads/codex/transpose-key2-balanced-tile-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/transpose-key2-inplace-address-20260904",
+          "oid": "1a72d9c1e24221f6932565e179482da26556b021",
+          "archive_ref": "refs/archive/20260911/heads/codex/transpose-key2-inplace-address-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/transpose-key2-input-l2-bypass-20260904",
+          "oid": "613d73b79784ce44b168acf6cd290970320eb40b",
+          "archive_ref": "refs/archive/20260911/heads/codex/transpose-key2-input-l2-bypass-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/transpose-key2-input-prefetch-20260904",
+          "oid": "7460eb94b0edd13be54248416dca9a79d02cfb67",
+          "archive_ref": "refs/archive/20260911/heads/codex/transpose-key2-input-prefetch-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/transpose-key2-output-l2-bypass-20260904",
+          "oid": "b69255687ce5f4c25e42a8c4b9a38475dcc4a325",
+          "archive_ref": "refs/archive/20260911/heads/codex/transpose-key2-output-l2-bypass-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/transpose-key2-pitched-store-20260909",
+          "oid": "d7501cc940cc08136747466790372f40db5cdb1c",
+          "archive_ref": "refs/archive/20260911/heads/codex/transpose-key2-pitched-store-20260909"
+        },
+        {
+          "ref": "refs/heads/codex/transpose-key2-prefetch-guarded-b4",
+          "oid": "7460eb94b0edd13be54248416dca9a79d02cfb67",
+          "archive_ref": "refs/archive/20260911/heads/codex/transpose-key2-prefetch-guarded-b4"
+        },
+        {
+          "ref": "refs/heads/codex/transpose-key2-row-major-cuts-20260904",
+          "oid": "127e5f3d068829f82bb7fc4b558e52067bc4c877",
+          "archive_ref": "refs/archive/20260911/heads/codex/transpose-key2-row-major-cuts-20260904"
+        },
+        {
+          "ref": "refs/heads/codex/transpose-physical-probes-20260909",
+          "oid": "e546036a07c4fd6dba2d1ba79a78e69b4603abfc",
+          "archive_ref": "refs/archive/20260911/heads/codex/transpose-physical-probes-20260909"
+        },
+        {
+          "ref": "refs/heads/codex/transpose-slab-tail-store-20260909",
+          "oid": "3c6f4b074d943095c3b3dc0cdedbbaa6f2e7a7c8",
+          "archive_ref": "refs/archive/20260911/heads/codex/transpose-slab-tail-store-20260909"
+        },
+        {
+          "ref": "refs/heads/main",
+          "oid": "880f028d4259c10ec88cebbfc1d439042c77ccc8",
+          "archive_ref": "refs/archive/20260911/heads/main"
+        },
+        {
+          "ref": "refs/remotes/b4/key10-arch-ab",
+          "oid": "feb588dcf042b457e5e2de7e356909185b2269ba",
+          "archive_ref": "refs/archive/20260911/remotes/b4/key10-arch-ab"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/b1-physical-audit-record",
+          "oid": "092d07c6ed958dd9633fc893b23eb8c2becf2278",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/b1-physical-audit-record"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/four-ops-b4-physical-opt",
+          "oid": "b6f3b5ae247fccdc191fdd04c605135545d69ef1",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/four-ops-b4-physical-opt"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/four-ops-oj-specialization",
+          "oid": "5871cf44f45c0b87e0162f6bfc7b939ecde10cb0",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/four-ops-oj-specialization"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/four-ops-physical-v2",
+          "oid": "1f377d7c3f5bcfbb98ecd0ec2663d6f6cc816de5",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/four-ops-physical-v2"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-article-fr-l2",
+          "oid": "49f9e4aad899f266c87bdcdc80e398edc6af9666",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-article-fr-l2"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-bf16-compact-flat",
+          "oid": "7557bdccaffb8a3f697d72769980624119950971",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-bf16-compact-flat"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-blocked-cartesian",
+          "oid": "3133b70c69e6c1dc388b60cec0d7be419a8645d5",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-blocked-cartesian"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-case4-int8-compact-priority",
+          "oid": "b704c631100dc93c463ea92348894f08e724ebc9",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-case4-int8-compact-priority"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-case4-memory-role-b1",
+          "oid": "17b307f3c9b61921726314944da68c56ba0b66f2",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-case4-memory-role-b1"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-compact-period-pair-all",
+          "oid": "1df025a607fca34b3112ffdea0f1063300a7c46e",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-compact-period-pair-all"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-cross-outer-device",
+          "oid": "e28a23e5aa7800664cbb70c6415ee1c334c69532",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-cross-outer-device"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-fp32-l2-pipeline",
+          "oid": "98326829894076a0a8aec1618e32419e5cbcf2ac",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-fp32-l2-pipeline"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-fp32-output-l2-bypass",
+          "oid": "75b252d840170328dd4e07648034e18560b3ad5b",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-fp32-output-l2-bypass"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-int32-cmpmask-chain",
+          "oid": "dcad1b5bae37dede8fe9cbd277971bc0ef5c91a2",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-int32-cmpmask-chain"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-int32-direct-gt-probe",
+          "oid": "64037c1ac8648d0329b8a1ee7e1d1329df27be17",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-int32-direct-gt-probe"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-int8-compact-period",
+          "oid": "cc57544375e000dc8a7129446be9353526c8f2d3",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-int8-compact-period"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-key10-200us",
+          "oid": "95ed094b3d7f5f9b055ab669c8fd423b47c0bb9c",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-key10-200us"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-key10-amplified-probes",
+          "oid": "2596b251614518956162b2f57110604e0732e2ef",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-key10-amplified-probes"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-key10-arch-ab",
+          "oid": "d11d1376fed5657eed5ace6b0a7caa505fb52c47",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-key10-arch-ab"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-key10-bank-phase-b4",
+          "oid": "69558f79c8d063edc62d72a6fc52dfb4dd1d853d",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-key10-bank-phase-b4"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-key10-contiguous-b4",
+          "oid": "623255a2039a3ed6ff0cb2b70f4c948788b30eb6",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-key10-contiguous-b4"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-key10-cross-outer-b4",
+          "oid": "d586c615b8b9f296ca5493de281bb6a46ab193c5",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-key10-cross-outer-b4"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-key10-destructive-stream",
+          "oid": "a149aac5f0b781a61a3dfd39835c2b304df0f4c5",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-key10-destructive-stream"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-key10-full-chain-probes",
+          "oid": "05f51cfc5805e73cc68575c6bd1f8a33c7d59df1",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-key10-full-chain-probes"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-key10-leaf-interior-probes",
+          "oid": "cf832916b6610dced4dc4028a192af935c2c2b43",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-key10-leaf-interior-probes"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-key10-locality-exact-auto-b1",
+          "oid": "870020137ed5a610f7988b725737011532e8b2c8",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-key10-locality-exact-auto-b1"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-key10-multi-b4",
+          "oid": "71748875d69e967d393f4668c9b04763e751737c",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-key10-multi-b4"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-key10-period-panel",
+          "oid": "a783004493404fc3f716695e024783e03fd21273",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-key10-period-panel"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-key10-period-panel-b1",
+          "oid": "f285254362499e9060e291db021e1f5d17058360",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-key10-period-panel-b1"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-key10-static-reverse",
+          "oid": "c6b6babd312e4902a2ef6a78c132afd44ff85bdd",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-key10-static-reverse"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-key10-wavefront-b1",
+          "oid": "2a386d722351337969c0f2c82f384517a029a27b",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-key10-wavefront-b1"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-key10-zero-alias-b4",
+          "oid": "a57272f698f0df5ea8390574cba30c657acce070",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-key10-zero-alias-b4"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-key10-zero-row-b4",
+          "oid": "4e74e5645ddf07342b6925d9e20be438f5bbb289",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-key10-zero-row-b4"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-key21-candidate",
+          "oid": "9827e1f5ff6ce5eb9b7b2074c6da211271d98cc0",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-key21-candidate"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-late-epilogue-20260830",
+          "oid": "54573085866a56368c561bdc9bdeccf8ec671cd6",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-late-epilogue-20260830"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-memory-role-next",
+          "oid": "7b542b22c7031074fee83e5a2d2b377dc5978857",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-memory-role-next"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-minimal-gather-index-20260830",
+          "oid": "75dd666e3cb5c8bc998dfad984723c895f703588",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-minimal-gather-index-20260830"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-narrow-cross-outer-boundary-audit",
+          "oid": "8b7afbfaedb808c4c835f45f85961e94acd1723c",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-narrow-cross-outer-boundary-audit"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-narrow-cross-outer-underfilled-outer",
+          "oid": "4be56d6cbb249f6ec6afedf36d468fea60929ba0",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-narrow-cross-outer-underfilled-outer"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-narrow-whole-period-compute",
+          "oid": "0cc7330e6bcae3028aaf361a246fd1d3387a3469",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-narrow-whole-period-compute"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-outer-reuse-independent",
+          "oid": "1964234f9e66c4810e57f123d1df394d931a5e12",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-outer-reuse-independent"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-resident-fixed-schedule",
+          "oid": "28e2c950eaf89eec663be38d15dac696a31d94a6",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-resident-fixed-schedule"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-resident-materialized-cache-20260830",
+          "oid": "f8f75707b9613983704c2530d29a1c630de23d3f",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-resident-materialized-cache-20260830"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-resident-normal-vsel",
+          "oid": "052ca394f820f9d323742bce6c73808b0b578f8c",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-resident-normal-vsel"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-resident-physical-group8",
+          "oid": "b9edee5b2a320d73388efefaa9a1a2240f9ff9f2",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-resident-physical-group8"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-resident-precast",
+          "oid": "d5a05e620b6ac9151221df8aa7f414c0c417f0dc",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-resident-precast"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-resident-wide-compute",
+          "oid": "985b48893d33d279cd038637879c902cee1937a6",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-resident-wide-compute"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/greater-uint32-order-probe",
+          "oid": "560ae4a3c5394937ad47d1440e6f588bb341c24b",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/greater-uint32-order-probe"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/index-add-key3-vector-filter-32k-20260904",
+          "oid": "888edcbdd920d1b0176ddc29a40ab94cf7144158",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/index-add-key3-vector-filter-32k-20260904"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/index-add-key5-physical-gate-b1",
+          "oid": "31b4db4adae7dc1820552b3e208f1eb8ee869d5e",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/index-add-key5-physical-gate-b1"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/index-add-packed-source-l2-20260904",
+          "oid": "e1ed49909f15a091d1e67bd6e34fb4b9091b205b",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/index-add-packed-source-l2-20260904"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/index-add-packed-source-l2-phase512-20260904",
+          "oid": "9fd5ee8bda944d379392bf84f9c39e97a5126388",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/index-add-packed-source-l2-phase512-20260904"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/index-add-physical-fastpaths-20260904",
+          "oid": "cbcff0d50fd196b4bd55cf554d6f22a41333b97a",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/index-add-physical-fastpaths-20260904"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/index-add-resident-axis-20260904",
+          "oid": "9e803ebffc378e088ae168dbd98ae315fdef5fae",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/index-add-resident-axis-20260904"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/index-add-resident-vector-filter-20260904",
+          "oid": "7d52bec706e447f35a9fedcac38427366dc0154b",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/index-add-resident-vector-filter-20260904"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/index-add-source-owned-atomic",
+          "oid": "359148c4d6eb1c1a31a6e80205b5c8642fe9cba5",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/index-add-source-owned-atomic"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/index-add-vector-index-filter-20260904",
+          "oid": "ce4cfa1aeb279ff9503474f8f63a08069ddcce15",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/index-add-vector-index-filter-20260904"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/key10-b4-bandwidth-roofline",
+          "oid": "d872d4b92bbd87184591e42aff416402116bfc03",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/key10-b4-bandwidth-roofline"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/square-key1-flat-run",
+          "oid": "242b52ead22d04893e83329ace464c585028d0bf",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/square-key1-flat-run"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/transpose-key1-fp16-transpose-pack-20260904",
+          "oid": "90cbfdf7fe4531f7f1c07bd335ed787a4096a9da",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/transpose-key1-fp16-transpose-pack-20260904"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/transpose-key2-balanced-tile-20260904",
+          "oid": "7f5c23cec7a6f3ed1358ba90632724e8661acacc",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/transpose-key2-balanced-tile-20260904"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/transpose-key2-input-l2-bypass-20260904",
+          "oid": "613d73b79784ce44b168acf6cd290970320eb40b",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/transpose-key2-input-l2-bypass-20260904"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/transpose-key2-output-l2-bypass-20260904",
+          "oid": "b69255687ce5f4c25e42a8c4b9a38475dcc4a325",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/transpose-key2-output-l2-bypass-20260904"
+        },
+        {
+          "ref": "refs/remotes/origin/codex/transpose-key2-prefetch-guarded-b4",
+          "oid": "7460eb94b0edd13be54248416dca9a79d02cfb67",
+          "archive_ref": "refs/archive/20260911/remotes/origin/codex/transpose-key2-prefetch-guarded-b4"
+        },
+        {
+          "ref": "refs/remotes/origin/main",
+          "oid": "880f028d4259c10ec88cebbfc1d439042c77ccc8",
+          "archive_ref": "refs/archive/20260911/remotes/origin/main"
+        }
+      ]
+    }
+  ]
+}

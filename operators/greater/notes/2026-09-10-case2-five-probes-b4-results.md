@@ -1,5 +1,7 @@
 # Greater Case2五项探针：B4验证与交付
 
+后续OJ返回见[五项探针OJ记录](2026-09-10-case2-five-probes-oj.md)：roweq的Case2为346.12μs、T768为344.17μs、P64为346.19μs、N64M为349.29μs，均优先判阴性；T768总分601.68μs的新低保留为观测，尚未证明稳定加速。仅rowpad待返回。
+
 ## 结论
 
 本轮按固定源码/RUN提交`74b2b2b2be22afeb7cdd0f545adc34157aba96da`完成OFF及五个独立探针的B4构建、验证、打包与本地下载复核。25/25精度组合、40个profiling应用、10/10正负信号全部通过，最大首尾OFF漂移0.9372%。
@@ -54,3 +56,7 @@ R1000/T1024代理的OFF均值两组分别334.006、333.3715μs；R1024/T1024代�
 证据路径：[greater-key10-five-probes-b4-20260910](/Users/neo/Downloads/greater-key10-five-probes-b4-20260910/README.md)，[核验结果](/Users/neo/Downloads/greater-key10-five-probes-b4-20260910/verification.json)，[原始结果](/Users/neo/Downloads/greater-key10-five-probes-b4-20260910/evidence/measurements/result.json)。
 
 远端工作目录`/cache/greater-case2-five-probes-20260910`，exit-code=0，completion.json已归档。结束时NPU健康且无运行中进程。没有自动提交OJ或关闭服务器。
+
+## OJ返回与后续研究
+
+五项OJ结果已全部返回，rowpad阳性，与roweq阴性互补支持R<T。该更新不改变本页B4原始数据。见[OJ记录](/Users/neo/code/ascend-s9-greater-key10-row-layout-probes-20260910/operators/greater/notes/2026-09-10-case2-five-probes-oj.md)、[架构与API复核](/Users/neo/code/ascend-s9-greater-key10-row-layout-probes-20260910/operators/greater/notes/2026-09-10-case2-architecture-api-review.md)。
