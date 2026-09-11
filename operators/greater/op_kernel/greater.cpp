@@ -1,6 +1,18 @@
 #include "kernel_operator.h"
 #include "../op_host/greater_tiling.h"
 
+#ifndef CONFIG_KEY10_PACKED_OWNER
+#define CONFIG_KEY10_PACKED_OWNER 0
+#endif
+#if CONFIG_KEY10_PACKED_OWNER
+#if !CONFIG_KEY10_PACKED_PANEL
+#error "Packed owner requires the validated packed-panel fallback"
+#endif
+#define GREATER_PACKED_INLINE __aicore__ inline
+#include "../op_host/key10_packed_owner_plan.h"
+#undef GREATER_PACKED_INLINE
+#endif
+
 #ifndef CONFIG_KEY10_PACKED_PANEL
 #define CONFIG_KEY10_PACKED_PANEL 0
 #endif
@@ -6048,6 +6060,9 @@ private:
 
 #if CONFIG_KEY10_PACKED_PANEL
 #include "key10_packed_panel.h"
+#if CONFIG_KEY10_PACKED_OWNER
+#include "key10_packed_owner.h"
+#endif
 #endif
 
 template <BroadcastKey Key, typename T>
@@ -6059,6 +6074,15 @@ __aicore__ inline void RunKey(
 #if CONFIG_KEY10_PACKED_PANEL
     if constexpr (Key == BroadcastKey::INNER_RUN_REUSED_SELF_PIPELINE &&
         AscendC::IsSameType<T, int32_t>::value) {
+#if CONFIG_KEY10_PACKED_OWNER
+        greater_packed_owner::Plan owned;
+        if (greater_packed_owner::MakePlan(tilingData, static_cast<uint64_t>(Key), true, owned)) {
+            Key10PackedOwner op;
+            op.Init(self, other, output, tilingData, owned);
+            op.Run();
+            return;
+        }
+#endif
         greater_packed_panel::Plan packed;
         if (greater_packed_panel::MakePlan(tilingData, static_cast<uint64_t>(Key), true, packed)) {
             Key10PackedPanel op;

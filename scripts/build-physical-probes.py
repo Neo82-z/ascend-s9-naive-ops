@@ -80,6 +80,7 @@ def main():
     p.add_argument('--variants',default='all',help='all, main, or comma-separated variant names')
     p.add_argument('--output-root',type=Path,required=True)
     p.add_argument('--golden-zip',type=Path)
+    p.add_argument('--reference-zip',type=Path,help='Optional immutable incremental control required by recipe')
     p.add_argument('--build',action='store_true',help='default is a local JSON plan only')
     p.add_argument('--jobs',type=int,default=4)
     args=p.parse_args()
@@ -125,6 +126,9 @@ def main():
     if names[0]!='off':p.error('Build off first')
     if not args.golden_zip or sha(args.golden_zip)!=recipe['golden_zip_sha256']:
         p.error('Pass the original golden ZIP matching the recipe SHA256')
+    if recipe.get('reference_zip_sha256') and (not args.reference_zip or
+            sha(args.reference_zip)!=recipe['reference_zip_sha256']):
+        p.error('Pass the immutable incremental reference ZIP matching the recipe SHA256')
     output.mkdir(parents=True,exist_ok=False)
     (output/'plan.json').write_text(json.dumps(plan,indent=2)+'\n')
     device=subprocess.check_output(['npu-smi','info'],text=True)
@@ -141,6 +145,19 @@ def main():
     gold_vendor=gold/'installed-opp/vendors/customize'
     gold_record={'objects':objects(gold_vendor,args.operator),'installed':inventory(gold_vendor)}
     (gold/'identity.json').write_text(json.dumps(gold_record,indent=2)+'\n')
+    reference_record=None
+    if recipe.get('reference_zip_sha256'):
+        reference=output/'reference';reference.mkdir()
+        with zipfile.ZipFile(args.reference_zip) as archive:
+            runs=[n for n in archive.namelist() if n.endswith('.run')]
+            if len(runs)!=1:raise RuntimeError('Expected one immutable reference RUN')
+            package=reference/'original.run';package.write_bytes(archive.read(runs[0]))
+        run(['bash',str(package),'--quiet','--install-path='+str(reference/'installed-opp')],
+            reference/'install.log',root)
+        vendor=reference/'installed-opp/vendors/customize'
+        reference_record={'zip_sha256':sha(args.reference_zip),'run_sha256':sha(package),
+            'objects':objects(vendor,args.operator),'installed':inventory(vendor)}
+        (reference/'identity.json').write_text(json.dumps(reference_record,indent=2)+'\n')
     source_hashes={}
     for folder in ('op_host','op_kernel'):
         for file in (root/f'operators/{args.operator}/{folder}').rglob('*'):
@@ -178,6 +195,16 @@ def main():
                 raise RuntimeError('OFF device objects differ from immutable golden RUN')
         else:
             item['object_audit']=audit(item,control,recipe,name)
+        if 'allowed_golden_device_changes' in recipe:
+            changed={d for d,h in item['objects'].items() if h!=gold_record['objects'].get(d)}
+            if item['objects'].keys()!=gold_record['objects'].keys() or changed-set(recipe['allowed_golden_device_changes']):
+                raise RuntimeError('Non-target objects changed from original golden')
+        if reference_record is not None:
+            item['reference_object_equal']={d:h==reference_record['objects'].get(d) for d,h in item['objects'].items()}
+            if item['objects'].keys()!=reference_record['objects'].keys() or {
+                    d for d,equal in item['reference_object_equal'].items() if not equal
+                    }-set(recipe['allowed_reference_device_changes']):
+                raise RuntimeError('Non-target objects changed from immutable reference')
         (directory/'manifest.json').write_text(json.dumps(item,indent=2)+'\n')
         records[name]=item
         print(name+': built and installed; B4 correctness/signal checks still required',flush=True)

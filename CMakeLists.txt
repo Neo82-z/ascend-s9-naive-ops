@@ -2,6 +2,14 @@ cmake_minimum_required(VERSION 3.19)
 
 project(ascend_s9_naive_ops LANGUAGES C CXX)
 
+option(ASCEND_S9_GREATER_KEY10_PACKED_OWNER
+  "Integrated packed input/output ownership, 4096 compute and seed template expansion" OFF)
+if(ASCEND_S9_GREATER_KEY10_PACKED_OWNER)
+  set(CONFIG_KEY10_PACKED_OWNER_VALUE 1)
+else()
+  set(CONFIG_KEY10_PACKED_OWNER_VALUE 0)
+endif()
+
 option(ASCEND_S9_GREATER_KEY10_PACKED_PANEL
   "INT32 key10 packed transport with cyclic reused template and bounded compute scratch" OFF)
 if(ASCEND_S9_GREATER_KEY10_PACKED_PANEL)
@@ -295,6 +303,9 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AscendS9Operators.cmake")
 ascend_s9_resolve_operator("${ASCEND_S9_OPERATOR}" ASCEND_S9_OPERATOR_DIR)
 
 if(ASCEND_S9_OPERATOR STREQUAL "greater")
+  if(ASCEND_S9_GREATER_KEY10_PACKED_OWNER AND NOT ASCEND_S9_GREATER_KEY10_PACKED_PANEL)
+    message(FATAL_ERROR "Packed owner requires PACKED_PANEL for the validated fallback")
+  endif()
   if(ASCEND_S9_GREATER_KEY10_PACKED_PANEL AND
      (NOT ASCEND_S9_GREATER_INT32_REUSED_ROW_BATCH OR
       NOT ASCEND_S9_GREATER_INT32_MAX_EQ_COMPARE OR
